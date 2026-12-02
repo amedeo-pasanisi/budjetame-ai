@@ -57,7 +57,7 @@ type RecurringDefinitionFormProps = {
  * never enters the Backlog and a link can never pay it), Un-skip restores
  * it. The rows come from their own per-definition read; a toggle states
  * the row's skipped state and swaps in the refreshed read, and the write
- * refreshes the derived state (badge, next due date) on the cards behind.
+ * refreshes the derived state (badge, due date, Due Month) on the cards behind.
  * Cancel — like the shell's backdrop and Escape — abandons the draft
  * without saving. Field Errors (ADR-0029) reveal inline under each wrong
  * field on a Save attempt; frozen/read-only rendering never validates. A

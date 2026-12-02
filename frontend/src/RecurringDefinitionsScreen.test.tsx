@@ -1,8 +1,9 @@
 /** Recurring definitions screen (issues #56, #60; ADR-0033): one screen for
  * both sides of the Recurring tab — the whole suite runs once per side,
  * against that side's mocked API calls, catalog strings and Ledger jump
- * kind. The list renders every definition sorted by next due date, each
- * row showing name, amount, interval, and the next due date; the Backlog
+ * kind. The list groups the definitions into one section per Due Month
+ * (#134), each row showing name, amount, interval, and the date of its
+ * oldest Unpaid Occurrence — the one that places it; the Backlog
  * badge (issues #58, #62) rides on the API's derived state.
  *
  * Row structure (ADR-0026): like the Wallets rows (issue #93), a row is a
@@ -94,7 +95,8 @@ import {
 
 const createdAt = '2026-08-19T10:00:00Z'
 
-// Deliberately unsorted: the screen's one order is next due date ascending.
+// Deliberately unsorted: the screen's one order is the oldest Unpaid
+// Occurrence's date ascending, grouped into Due Month sections (#134).
 const template = {
   frozen: false as const,
   created_at: createdAt,
@@ -232,20 +234,101 @@ describe.each(SIDES)(
     })
 
     describe('rows', () => {
-      it('renders every definition sorted by next due date with name, amount, interval, and due date', async () => {
+      it('renders every definition in order with name, amount, interval, and due date', async () => {
         renderScreen()
         await screen.findByText('Coffee')
 
         const rows = ['Coffee', 'Rent', 'Insurance'].map(mainSurface)
-        // Each row shows the amount and the interval with the next due date.
+        // Each row shows the amount and the interval with the due date.
         const texts = rows.map((row) => row.textContent ?? '')
         expect(texts[0]).toContain('€2.50')
-        expect(texts[0]).toContain('Every 5 days · next due 2026-08-20')
+        expect(texts[0]).toContain('Every 5 days · due 2026-08-20')
         expect(texts[1]).toContain('€850.00')
-        expect(texts[1]).toContain('Every month · next due 2026-09-01')
+        expect(texts[1]).toContain('Every month · due 2026-09-01')
         // Thousands are grouped on both sides: the live euro formatter.
         expect(texts[2]).toContain('€1,200.00')
-        expect(texts[2]).toContain('Every year · next due 2026-12-01')
+        expect(texts[2]).toContain('Every year · due 2026-12-01')
+      })
+
+      it('groups the definitions into one section per Due Month, oldest first (#134)', async () => {
+        renderScreen()
+        await screen.findByText('Coffee')
+
+        const headings = screen.getAllByRole('heading', { level: 3 })
+        expect(headings.map((heading) => heading.textContent)).toEqual([
+          'August 2026',
+          'September 2026',
+          'December 2026',
+        ])
+        const september = screen.getByRole('region', { name: 'September 2026' })
+        expect(within(september).getByText('Rent')).toBeInTheDocument()
+        expect(within(september).queryByText('Coffee')).not.toBeInTheDocument()
+      })
+
+      it('places a definition by its oldest Unpaid Occurrence, not its next due date (#134)', async () => {
+        fetchAll.mockResolvedValue([
+          ...definitions,
+          // Paid ahead: September is covered, October is the first owed.
+          {
+            ...definitions[0],
+            id: 5,
+            name: 'Phone',
+            next_due_date: '2026-09-10',
+            next_unpaid_occurrence_date: '2026-10-10',
+          },
+          // Two months late: it sits once, under its oldest unpaid month.
+          {
+            ...definitions[0],
+            id: 6,
+            name: 'Gym',
+            next_due_date: '2026-09-05',
+            next_unpaid_occurrence_date: '2026-07-05',
+            backlog_count: 2,
+          },
+        ])
+        renderScreen()
+        await screen.findByText('Coffee')
+
+        expect(
+          screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
+        ).toEqual(['July 2026', 'August 2026', 'September 2026', 'October 2026', 'December 2026'])
+        const july = screen.getByRole('region', { name: 'July 2026' })
+        expect(within(july).getByText('Gym')).toBeInTheDocument()
+        expect(screen.getAllByText('Gym')).toHaveLength(1)
+        // The card shows the date that places it, and keeps its badge.
+        expect(mainSurface('Gym').textContent).toContain('Every month · due 2026-07-05')
+        expect(mainSurface('Gym').textContent).toContain('2 unpaid')
+        const october = screen.getByRole('region', { name: 'October 2026' })
+        expect(within(october).getByText('Phone')).toBeInTheDocument()
+        expect(mainSurface('Phone').textContent).toContain('Every month · due 2026-10-10')
+      })
+
+      it('orders the rows inside a section by date, then by name (#134)', async () => {
+        fetchAll.mockResolvedValue([
+          { ...definitions[0], id: 7, name: 'Water', next_unpaid_occurrence_date: '2026-09-01' },
+          { ...definitions[0], id: 8, name: 'Internet', next_unpaid_occurrence_date: '2026-09-20' },
+          { ...definitions[0], id: 5, name: 'Phone', next_due_date: '2026-08-10', next_unpaid_occurrence_date: '2026-09-10' },
+          ...definitions,
+        ])
+        renderScreen()
+        await screen.findByText('Coffee')
+
+        const september = screen.getByRole('region', { name: 'September 2026' })
+        expect(
+          within(september)
+            .getAllByRole('listitem')
+            .map((item) => item.textContent?.match(/^(Rent|Water|Phone|Internet)/)?.[0]),
+        ).toEqual(['Rent', 'Water', 'Phone', 'Internet'])
+      })
+
+      it('names the sections and the due date in Italian under the it locale (#134)', async () => {
+        renderWithIntl(<RecurringDefinitionsScreen side={side} />, { locale: 'it' })
+        await screen.findByText('Coffee')
+
+        expect(
+          screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
+        ).toEqual(['agosto 2026', 'settembre 2026', 'dicembre 2026'])
+        expect(screen.getByText(/· scadenza 2026-09-01$/)).toBeInTheDocument()
       })
 
       it('fetches the frozen definitions too, for the collapsed Frozen Recurring section', async () => {
@@ -328,8 +411,12 @@ describe.each(SIDES)(
           }),
         )
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-        // Gym's next due (2026-08-24) sorts it after Coffee (2026-08-20) and
-        // before Rent (2026-09-01).
+        // Gym's oldest Unpaid Occurrence (2026-08-24) sorts it after Coffee
+        // (2026-08-20), in the same August section, and before Rent
+        // (2026-09-01).
+        expect(
+          within(screen.getByRole('region', { name: 'August 2026' })).getByText('Gym'),
+        ).toBeInTheDocument()
         expect(
           mainSurface('Gym').compareDocumentPosition(mainSurface('Rent')),
         ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)

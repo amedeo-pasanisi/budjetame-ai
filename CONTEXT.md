@@ -64,6 +64,10 @@ _Avoid_: occurrence list, schedule, calendar
 A Recurring Cost's or Recurring Income's Unpaid, un-Skipped Occurrences whose due date is today or earlier — the red "N unpaid" badge on the Recurring screen. A definition with a non-empty Backlog shows that badge.
 _Avoid_: arrears, overdue list, overdue
 
+**Due Month**:
+The month of a Recurring Cost's or Recurring Income's oldest Unpaid, un-Skipped Occurrence — past, current or future. The Recurring screen groups its active definitions into one section per Due Month, oldest first; each definition appears once, and paying or skipping that Occurrence moves it to the month of the next one. A frozen definition has no Due Month.
+_Avoid_: payment month, overdue section, next due month
+
 **Budget**:
 The per-month spending frame that answers "how much can I spend today": each day the Daily Allowance accrues into Spendable Today and Discretionary Expenses drain it. Each month is its own frame — the Budget resets on the 1st. It is purely derived from Recurring definitions and Transactions, never stored, and recomputes retroactively when they change.
 _Avoid_: allowance, daily budget, pocket money

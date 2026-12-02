@@ -5,7 +5,7 @@ import type { LedgerFilterRequest } from './App'
 import { TOKEN_KEY, formatEuros, type RecurringDefinition } from './api'
 import { useDataVersion } from './api/dataVersion'
 import { RecurringDefinitionModal } from './RecurringDefinitionModal'
-import { intervalText, sortByNextDue } from './recurringDisplay'
+import { dueMonthSections, intervalText, sortByDueDate } from './recurringDisplay'
 import { SIDES, type RecurringSide } from './recurringSide'
 import { useUndo } from './undoContext'
 
@@ -17,16 +17,18 @@ type ModalDraft =
   | { kind: 'edit'; definition: RecurringDefinition }
 
 /** One side of the Recurring tab — Costs or Incomes, one screen, the side
- * as a value (issues #56, #60; ADR-0011, ADR-0033): every definition
- * sorted by next due date — the screen's one order — each row showing
- * name, amount, interval, the next due date (derived on the backend), and
- * the Backlog badge (issues #58, #62): the red "N unpaid" badge that
- * answers the original question — what remains to pay, or to receive
- * (ADR-0025). Create, edit, and freeze live in a modal.
+ * as a value (issues #56, #60; ADR-0011, ADR-0033): the active definitions
+ * grouped into one section per Due Month (issue #134) — the month of each
+ * one's oldest Unpaid, un-Skipped Occurrence, oldest month first — each
+ * row showing name, amount, interval, the date of that Occurrence (derived
+ * on the backend; the same date that places the row, so header and card
+ * always agree), and the Backlog badge (issues #58, #62): the red "N
+ * unpaid" badge that answers the original question — what remains to pay,
+ * or to receive (ADR-0025). Create, edit, and freeze live in a modal.
  *
  * Row structure (ADR-0026): like the Wallets rows (issue #93), a row is a
  * main tap surface with a sibling trailing ✎ button inside one card —
- * nested buttons are illegal. The tap surface (name, amount, next due,
+ * nested buttons are illegal. The tap surface (name, amount, due date,
  * badge) sends the ledger jump (issue #90): the shell opens the
  * Transactions tab pre-filtered to this definition's linked Transactions.
  * The ✎ button opens the edit modal — whose Occurrences section carries
@@ -47,7 +49,7 @@ export function RecurringDefinitionsScreen({
    * surface (ADR-0026). Optional so tests can render the screen bare. */
   requestLedgerFilter?: (request: LedgerFilterRequest) => void
 }) {
-  const { formatMessage } = useIntl()
+  const { formatMessage, formatDate } = useIntl()
   const { api, messages, jumpKind, undoKind } = SIDES[side]
   /** One of the side's screen strings. */
   const text = (key: string, values?: Record<string, string | number | null>) =>
@@ -78,13 +80,23 @@ export function RecurringDefinitionsScreen({
     [definitions],
   )
 
+  // The active list as Due Month sections (issue #134), derived at render
+  // time from the one order.
+  const sections = useMemo(() => dueMonthSections(active ?? []), [active])
+  /** "2026-12" → "December 2026" / "dicembre 2026": the section header,
+   * always with the year, in the Account's Locale. */
+  const monthLabel = (month: string) => {
+    const [year, monthIndex] = month.split('-').map(Number)
+    return formatDate(new Date(year, monthIndex - 1, 1), { month: 'long', year: 'numeric' })
+  }
+
   useEffect(() => {
     let cancelled = false
     api
       .fetchAll(token, true)
       .then((loaded) => {
         if (cancelled) return
-        setDefinitions(sortByNextDue(loaded))
+        setDefinitions(sortByDueDate(loaded))
       })
       .catch(() => {
         if (!cancelled) setLoadError(loadErrorText)
@@ -104,7 +116,7 @@ export function RecurringDefinitionsScreen({
       if (current === null) {
         return [saved]
       }
-      return sortByNextDue(
+      return sortByDueDate(
         current.some((existing) => existing.id === saved.id)
           ? current.map((existing) => (existing.id === saved.id ? saved : existing))
           : [...current, saved],
@@ -137,7 +149,7 @@ export function RecurringDefinitionsScreen({
     const definition = restored.entity
     setDefinitions((current) => {
       if (current === null) return [definition]
-      return sortByNextDue(
+      return sortByDueDate(
         current.some((existing) => existing.id === definition.id)
           ? current.map((existing) => (existing.id === definition.id ? definition : existing))
           : [...current, definition],
@@ -146,7 +158,7 @@ export function RecurringDefinitionsScreen({
   }, [restored, undoKind])
 
   /** One row's card: the main tap surface (the ledger jump) and the
-   * trailing ✎ button. Frozen rows read the frozen next-due text and carry
+   * trailing ✎ button. Frozen rows read the frozen text and carry
    * no badge: a frozen definition's Timeline generates nothing (ADR-0028). */
   const row = (definition: RecurringDefinition) => (
     <li key={definition.id}>
@@ -162,12 +174,12 @@ export function RecurringDefinitionsScreen({
             </span>
             <span className="block truncate text-xs text-slate-500">
               {definition.frozen
-                ? text('nextDueFrozen', {
+                ? text('frozenLine', {
                     interval: intervalText(definition.interval_value, definition.interval_unit),
                   })
-                : text('nextDue', {
+                : text('due', {
                     interval: intervalText(definition.interval_value, definition.interval_unit),
-                    date: definition.next_due_date,
+                    date: definition.next_unpaid_occurrence_date,
                   })}
             </span>
           </span>
@@ -215,9 +227,24 @@ export function RecurringDefinitionsScreen({
         <p className="mt-3 text-sm text-slate-500">{text('empty')}</p>
       ) : (
         <>
-          {active !== null && active.length > 0 && (
-            <ul className="mt-4 space-y-2">{active.map(row)}</ul>
-          )}
+          {/* One section per Due Month (issue #134), in the Wallets
+              sections' markup: a past month's header reads like any other
+              — the badge stays the only Backlog signal (ADR-0025). */}
+          {sections.map((section) => (
+            <section
+              key={section.month}
+              aria-labelledby={`recurring-${side}-${section.month}`}
+              className="mt-5"
+            >
+              <h3
+                id={`recurring-${side}-${section.month}`}
+                className="text-sm font-medium text-slate-700"
+              >
+                {monthLabel(section.month)}
+              </h3>
+              <ul className="mt-2 space-y-3">{section.items.map(row)}</ul>
+            </section>
+          ))}
 
           {frozen !== null && frozen.length > 0 && (
             <div className="mt-5">

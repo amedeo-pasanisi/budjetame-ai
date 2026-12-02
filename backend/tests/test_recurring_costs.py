@@ -151,8 +151,8 @@ async def test_create_with_a_yearly_interval(client: AsyncClient) -> None:
 
 
 async def test_list_is_sorted_by_next_due_date(client: AsyncClient) -> None:
-    """The list sorts by next due date ascending — the one order the screen
-    needs (issue #56)."""
+    """The list sorts by next due date ascending (issue #56); the screen
+    re-orders it into Due Month sections on its own (issue #134)."""
     token = await _login(client)
     latest = await client.post(
         "/recurring-costs",
@@ -184,7 +184,7 @@ async def test_list_is_sorted_by_next_due_date(client: AsyncClient) -> None:
     assert response.status_code == 200
     body = response.json()
     # Earlier tests left other costs around: only the relative order of these
-    # three matters (the screen's one order — next due date ascending).
+    # three matters (the list's order — next due date ascending).
     ids = [cost["id"] for cost in body]
     earliest_id, middle_id, latest_id = (
         earliest.json()["id"],

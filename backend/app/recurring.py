@@ -113,7 +113,8 @@ def make_router(kind: Kind) -> APIRouter:
         session: Session = Depends(get_session),
     ) -> list[RecurringDefinitionOut]:
         """Every definition of the Account, sorted by next due date ascending
-        (ties by name) — the one order the Recurring screen needs. Active
+        (ties by name). The Recurring screen re-orders it by the oldest
+        Unpaid Occurrence's date for its Due Month sections (issue #134). Active
         definitions by default; `include_frozen=true` also returns frozen
         definitions (with `frozen: True`) so the history screen can reach
         their linked Transactions."""

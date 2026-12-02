@@ -323,8 +323,8 @@ export const enMessages = {
   'recurringCosts.empty': 'No recurring costs yet. Add your first one to track what\'s due.',
   'recurringCosts.loadError': 'Could not load your recurring costs.',
   'recurringCosts.frozen.header': 'Frozen recurring costs ({count})',
-  'recurringCosts.nextDueFrozen': '{interval} · Frozen',
-  'recurringCosts.nextDue': '{interval} · next due {date}',
+  'recurringCosts.frozenLine': '{interval} · Frozen',
+  'recurringCosts.due': '{interval} · due {date}',
   'recurringCosts.backlog': '{count} unpaid',
   'recurringCosts.editLabel': 'Edit {name}',
 
@@ -335,8 +335,8 @@ export const enMessages = {
   'recurringIncomes.empty': 'No recurring incomes yet. Add your first one to track what\'s due.',
   'recurringIncomes.loadError': 'Could not load your recurring incomes.',
   'recurringIncomes.frozen.header': 'Frozen recurring incomes ({count})',
-  'recurringIncomes.nextDueFrozen': '{interval} · Frozen',
-  'recurringIncomes.nextDue': '{interval} · next due {date}',
+  'recurringIncomes.frozenLine': '{interval} · Frozen',
+  'recurringIncomes.due': '{interval} · due {date}',
   'recurringIncomes.backlog': '{count} unpaid',
   'recurringIncomes.editLabel': 'Edit {name}',
 
@@ -900,8 +900,8 @@ export const itMessages: Record<string, string> = {
   'recurringCosts.empty': 'Ancora nessuna uscita ricorrente. Aggiungine una per tenere traccia delle scadenze.',
   'recurringCosts.loadError': 'Impossibile caricare le uscite ricorrenti.',
   'recurringCosts.frozen.header': 'Uscite ricorrenti congelate ({count})',
-  'recurringCosts.nextDueFrozen': '{interval} · Congelato',
-  'recurringCosts.nextDue': '{interval} · prossima scadenza {date}',
+  'recurringCosts.frozenLine': '{interval} · Congelato',
+  'recurringCosts.due': '{interval} · scadenza {date}',
   'recurringCosts.backlog': '{count} non pagate',
   'recurringCosts.editLabel': 'Modifica {name}',
 
@@ -912,8 +912,8 @@ export const itMessages: Record<string, string> = {
   'recurringIncomes.empty': 'Ancora nessuna entrata ricorrente. Aggiungine una per tenere traccia delle scadenze.',
   'recurringIncomes.loadError': 'Impossibile caricare le entrate ricorrenti.',
   'recurringIncomes.frozen.header': 'Entrate ricorrenti congelate ({count})',
-  'recurringIncomes.nextDueFrozen': '{interval} · Congelato',
-  'recurringIncomes.nextDue': '{interval} · prossima scadenza {date}',
+  'recurringIncomes.frozenLine': '{interval} · Congelato',
+  'recurringIncomes.due': '{interval} · scadenza {date}',
   'recurringIncomes.backlog': '{count} non pagate',
   'recurringIncomes.editLabel': 'Modifica {name}',
 
