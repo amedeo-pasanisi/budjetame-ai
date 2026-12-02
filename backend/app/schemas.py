@@ -470,7 +470,9 @@ class DashboardSummary(BaseModel):
 class MonthBucket(BaseModel):
     """One bucket of a Dashboard trend (T12): a Europe/Rome month and the
     total Expenses (`kind` expense) or Incomes (`kind` income) recorded in
-    it."""
+    it — or, on the savings trend (issue #135), the month's Monthly
+    Savings, the one signed amount: negative when the month exceeded its
+    Budget."""
 
     month: str
     amount: Decimal
@@ -483,10 +485,12 @@ class MonthBucket(BaseModel):
 
 class Trend(BaseModel):
     """A monthly trend over an inclusive month range (T12): one bucket per
-    month, oldest first, zero-filled for months with no Transactions of the
-    trend's kind, bucketed in Europe/Rome server-side (US28). `expense-trend`
-    serves Expenses and `income-trend` Incomes — same shape, the frontend
-    toggles between them."""
+    month, oldest first, bucketed in Europe/Rome server-side (US28).
+    `expense-trend` serves Expenses and `income-trend` Incomes — same shape,
+    zero-filled for months with no Transactions of the trend's kind, the
+    frontend toggles between them. `savings-trend` reuses the shape for
+    Monthly Savings (issue #135): derived from the Budget rather than
+    summed from one Transaction type, and signed."""
 
     from_month: str
     to_month: str

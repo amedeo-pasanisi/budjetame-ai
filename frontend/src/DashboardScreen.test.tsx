@@ -17,7 +17,7 @@ import { todayInRome } from './transactions'
 import type { BudgetView, CategoryExpense, RecurringCost, RecurringIncome } from './api'
 
 vi.mock('./api', async () => {
-  const { formatEuros, formatMonth, formatShortMonth } = await import('./api/format')
+  const { formatEuros, formatSignedEuros, formatMonth, formatShortMonth } = await import('./api/format')
   class ApiError extends Error {
     status: number
 
@@ -36,6 +36,7 @@ vi.mock('./api', async () => {
           : fallback
         : fallback,
     formatEuros,
+    formatSignedEuros,
     formatMonth,
     formatShortMonth,
     fetchDashboardSummary: vi.fn(),
@@ -448,6 +449,101 @@ describe('Dashboard trend', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Apr 2026: €0.00/ }))
     expect(await screen.findByText('€0.00')).toBeInTheDocument()
+  })
+
+  it('offers a Savings view on the trend card only — the pie keeps its two sides', async () => {
+    renderWithIntl(<DashboardScreen />)
+    await screen.findByText(/Expenses Trend ·/)
+
+    const trendSides = within(screen.getByRole('group', { name: 'Trend side' })).getAllByRole('button')
+    expect(trendSides.map((button) => button.textContent)).toEqual(['Expenses', 'Incomes', 'Savings'])
+    const pieSides = within(screen.getByRole('group', { name: 'Pie side' })).getAllByRole('button')
+    expect(pieSides.map((button) => button.textContent)).toEqual(['Expenses', 'Incomes'])
+  })
+
+  it('toggles to the Savings trend: signed bars on both sides of a zero line, signed chip (issue #135)', async () => {
+    fetchTrendMock.mockImplementation(async (_token, kind, fromMonth, toMonth) => ({
+      from_month: fromMonth,
+      to_month: toMonth,
+      months:
+        kind === 'savings'
+          ? [
+              { month: '2026-03', amount: '150.00' },
+              { month: '2026-04', amount: '-100.00' },
+            ]
+          : [{ month: '2026-03', amount: '42.00' }],
+    }))
+    renderWithIntl(<DashboardScreen />)
+    await screen.findByText(/Expenses Trend ·/)
+
+    fireEvent.click(within(screen.getByRole('group', { name: 'Trend side' })).getByRole('button', { name: 'Savings' }))
+
+    expect(await screen.findByText(/Savings Trend ·/)).toBeInTheDocument()
+    expect(fetchTrendMock).toHaveBeenCalledWith('', 'savings', trendFromMonth, currentMonth)
+
+    // A month under its Budget reads "+", a month over it "-".
+    const underBudget = screen.getByRole('button', { name: 'Mar 2026: +€150.00' })
+    const overBudget = screen.getByRole('button', { name: 'Apr 2026: -€100.00' })
+    // Each column's first rect is its coloured bar: green rises above the
+    // zero line, red hangs below it — the red bar starts exactly where
+    // the green one ends.
+    const underBar = underBudget.parentElement!.querySelector('rect')!
+    const overBar = overBudget.parentElement!.querySelector('rect')!
+    expect(underBar).toHaveClass('fill-emerald-600')
+    expect(overBar).toHaveClass('fill-rose-600')
+    const zeroLine = Number(underBar.getAttribute('y')) + Number(underBar.getAttribute('height'))
+    expect(Number(overBar.getAttribute('y'))).toBeCloseTo(zeroLine)
+    expect(Number(overBar.getAttribute('height'))).toBeGreaterThan(0)
+
+    // The chip carries the signed amount alone, with no word beside it.
+    fireEvent.click(overBudget)
+    expect(await screen.findByText('-€100.00')).toBeInTheDocument()
+    fireEvent.click(underBudget)
+    expect(await screen.findByText('+€150.00')).toBeInTheDocument()
+  })
+
+  it('shows the Savings empty state only when every month is exactly €0', async () => {
+    fetchTrendMock.mockImplementation(async (_token, _kind, fromMonth, toMonth) => ({
+      from_month: fromMonth,
+      to_month: toMonth,
+      months: [
+        { month: '2026-03', amount: '0.00' },
+        { month: '2026-04', amount: '0.00' },
+      ],
+    }))
+    renderWithIntl(<DashboardScreen />)
+    await screen.findByText(/Expenses Trend ·/)
+
+    fireEvent.click(within(screen.getByRole('group', { name: 'Trend side' })).getByRole('button', { name: 'Savings' }))
+
+    expect(await screen.findByText(/^No budget activity between /)).toBeInTheDocument()
+  })
+
+  it('a range of months over Budget only is no empty state: the bars hang from a zero line at the top', async () => {
+    fetchTrendMock.mockImplementation(async (_token, _kind, fromMonth, toMonth) => ({
+      from_month: fromMonth,
+      to_month: toMonth,
+      months: [{ month: '2026-03', amount: '-70.00' }],
+    }))
+    renderWithIntl(<DashboardScreen />)
+    await screen.findByText(/Expenses Trend ·/)
+
+    fireEvent.click(within(screen.getByRole('group', { name: 'Trend side' })).getByRole('button', { name: 'Savings' }))
+
+    const overBudget = await screen.findByRole('button', { name: 'Mar 2026: -€70.00' })
+    expect(screen.queryByText(/No budget activity/)).not.toBeInTheDocument()
+    // The column target spans the plot from its top edge: the bar starts there too.
+    const bar = overBudget.parentElement!.querySelector('rect')!
+    expect(bar.getAttribute('y')).toBe(overBudget.getAttribute('y'))
+  })
+
+  it('names the Savings view "Risparmi" in Italian', async () => {
+    renderWithIntl(<DashboardScreen />, { locale: 'it' })
+
+    const group = await screen.findByRole('group', { name: 'Lato trend' })
+    fireEvent.click(within(group).getByRole('button', { name: 'Risparmi' }))
+
+    expect(await screen.findByText(/^Risparmi · /)).toBeInTheDocument()
   })
 
   it('shows an error state on a failed trend load', async () => {

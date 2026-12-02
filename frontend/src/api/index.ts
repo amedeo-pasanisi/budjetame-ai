@@ -65,6 +65,7 @@ export {
   type MonthBucket,
   type Trend,
   type TrendKind,
+  type TrendView,
   fetchBudget,
   fetchDashboardSummary,
   fetchTrend,

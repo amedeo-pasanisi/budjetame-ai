@@ -9,6 +9,7 @@ import {
   fetchRecurringIncomes,
   fetchTrend,
   formatEuros,
+  formatSignedEuros,
   formatMonth,
   formatShortMonth,
   type BudgetView,
@@ -17,10 +18,11 @@ import {
   type MonthBucket,
   type Trend,
   type TrendKind,
+  type TrendView,
 } from './api'
 import { useDataVersion } from './api/dataVersion'
 import { todayInRome } from './transactions'
-import { chipLeftForBar, chipTopForBar, trendChartGeometry } from './trendChart'
+import { chipLeftForBar, chipTopForBar, trendChartGeometry, trendChartScale } from './trendChart'
 
 /** The Dashboard: Net Worth, the Budget card for the current month, the
  * reference month's category pies and its monthly trend over a user-picked
@@ -49,11 +51,12 @@ export function DashboardScreen() {
   const [hasDefinitions, setHasDefinitions] = useState<boolean | null>(null)
   const [trendFrom, setTrendFrom] = useState(() => monthsAgo(currentMonth, 5))
   const [trendTo, setTrendTo] = useState(currentMonth)
-  // The trend card's side toggle: Expenses by default, Incomes on demand.
-  const [trendKind, setTrendKind] = useState<TrendKind>('expense')
+  // The trend card's view toggle: Expenses by default, Incomes or Savings
+  // (issue #135) on demand.
+  const [trendKind, setTrendKind] = useState<TrendView>('expense')
   // The loaded trend together with the kind it was fetched for — a stale
   // trend must never be titled with the toggle's current side.
-  const [trend, setTrend] = useState<{ kind: TrendKind; data: Trend } | null>(null)
+  const [trend, setTrend] = useState<{ kind: TrendView; data: Trend } | null>(null)
   const [trendError, setTrendError] = useState<string | null>(null)
   // The cache clock (ADR-0022): a write anywhere re-runs every fetch effect
   // in the background, so a tab switched back to is never stale.
@@ -325,7 +328,7 @@ function PieCard({
         <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">
           {monthLabel(month)} · {formatMessage({ id: kind === 'expense' ? 'dashboard.pie.expensesByCategory' : 'dashboard.pie.incomesByCategory' })}
         </p>
-        <KindToggle kind={kind} onKindChange={setKind} label={formatMessage({ id: 'dashboard.pie.sideLabel' })} />
+        <KindToggle options={PIE_KINDS} kind={kind} onKindChange={setKind} label={formatMessage({ id: 'dashboard.pie.sideLabel' })} />
       </div>
 
       {/* The card's own month selector, like the trend card's From/To range
@@ -431,16 +434,45 @@ function DonutChart({
   )
 }
 
-/** The Expenses | Incomes side toggle shared by the pie and the trend
- * cards: a segmented control with the active side highlighted — the same
- * pattern as the Recurring tab's Costs | Incomes toggle. */
-function KindToggle({
+/** The pie's sides, and the trend card's views: the trend adds Savings
+ * (issue #135), which the pie cannot show — Monthly Savings is a
+ * difference, with no Categories to slice. */
+const PIE_KINDS = ['expense', 'income'] as const satisfies readonly TrendKind[]
+const TREND_VIEWS = ['expense', 'income', 'savings'] as const satisfies readonly TrendView[]
+
+/** Each view's name, capitalised for titles and toggles and lower-case
+ * for running text. */
+const VIEW_LABEL: Record<TrendView, string> = {
+  expense: 'kind.expense',
+  income: 'kind.income',
+  savings: 'kind.savings',
+}
+const VIEW_LABEL_LOWER: Record<TrendView, string> = {
+  expense: 'kind.expense.lower',
+  income: 'kind.income.lower',
+  savings: 'kind.savings.lower',
+}
+
+/** The trend card's empty state, per view. */
+const TREND_EMPTY: Record<TrendView, string> = {
+  expense: 'dashboard.trend.noExpenses',
+  income: 'dashboard.trend.noIncomes',
+  savings: 'dashboard.trend.noSavings',
+}
+
+/** The side toggle shared by the pie and the trend cards — Expenses |
+ * Incomes on the pie, plus Savings on the trend: a segmented control with
+ * the active option highlighted — the same pattern as the Recurring tab's
+ * Costs | Incomes toggle. */
+function KindToggle<K extends TrendView>({
+  options,
   kind,
   onKindChange,
   label,
 }: {
-  kind: TrendKind
-  onKindChange: (kind: TrendKind) => void
+  options: readonly K[]
+  kind: K
+  onKindChange: (kind: K) => void
   label: string
 }) {
   const { formatMessage } = useIntl()
@@ -450,7 +482,7 @@ function KindToggle({
       role="group"
       aria-label={label}
     >
-      {(['expense', 'income'] as const).map((option) => (
+      {options.map((option) => (
         <button
           key={option}
           type="button"
@@ -460,7 +492,7 @@ function KindToggle({
             kind === option ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
           }`}
         >
-          {option === 'expense' ? formatMessage({ id: 'kind.expense' }) : formatMessage({ id: 'kind.income' })}
+          {formatMessage({ id: VIEW_LABEL[option] })}
         </button>
       ))}
     </div>
@@ -494,8 +526,9 @@ function PieLegend({ slices, total }: { slices: CategoryExpense[]; total: number
 }
 
 /** The monthly trend over a user-picked month range (T12, US28), toggled
- * between Expenses and Incomes: a From/To range picker and a bar chart —
- * X-axis months, Y-axis totals, bucketed server-side in Europe/Rome. While
+ * between Expenses, Incomes and Savings (issue #135 — each month's Monthly
+ * Savings, signed): a From/To range picker and a bar chart — X-axis
+ * months, Y-axis totals, bucketed server-side in Europe/Rome. While
  * a new range's data is in flight, the loaded trend is still the old
  * range's — never title it with the new one. */
 function TrendCard({
@@ -508,9 +541,9 @@ function TrendCard({
   onToChange,
   error,
 }: {
-  trend: { kind: TrendKind; data: Trend } | null
-  kind: TrendKind
-  onKindChange: (kind: TrendKind) => void
+  trend: { kind: TrendView; data: Trend } | null
+  kind: TrendView
+  onKindChange: (kind: TrendView) => void
   fromMonth: string
   toMonth: string
   onFromChange: (month: string) => void
@@ -528,7 +561,7 @@ function TrendCard({
   const empty =
     loaded &&
     trend.data.months.every((bucket) => Number.parseFloat(bucket.amount) === 0)
-  const side = kind === 'expense' ? formatMessage({ id: 'kind.expense' }) : formatMessage({ id: 'kind.income' })
+  const side = formatMessage({ id: VIEW_LABEL[kind] })
 
   return (
     <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -536,7 +569,7 @@ function TrendCard({
         <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">
           {formatMessage({ id: 'dashboard.trend.title' }, { side, from: monthLabel(fromMonth), to: monthLabel(toMonth) })}
         </p>
-        <KindToggle kind={kind} onKindChange={onKindChange} label={formatMessage({ id: 'dashboard.trend.sideLabel' })} />
+        <KindToggle options={TREND_VIEWS} kind={kind} onKindChange={onKindChange} label={formatMessage({ id: 'dashboard.trend.sideLabel' })} />
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-3">
@@ -571,7 +604,7 @@ function TrendCard({
         <p className="mt-4 text-sm text-slate-500">{formatMessage({ id: 'dashboard.loading' })}</p>
       ) : empty ? (
         <p className="mt-4 text-sm text-slate-500">
-          {formatMessage({ id: kind === 'expense' ? 'dashboard.trend.noExpenses' : 'dashboard.trend.noIncomes' }, { from: monthLabel(fromMonth), to: monthLabel(toMonth) })}
+          {formatMessage({ id: TREND_EMPTY[kind] }, { from: monthLabel(fromMonth), to: monthLabel(toMonth) })}
         </p>
       ) : (
         <TrendChart months={trend.data.months} kind={kind} />
@@ -589,17 +622,49 @@ const TOP_PAD = 20
 const LABEL_HEIGHT = 16
 const CHART_HEIGHT = 150
 
+/** A non-zero bar is never thinner than this, so a few cents still show. */
+const MIN_BAR_HEIGHT = 2
+
 /** The tapped bar's value chip floats this high above the bar's top. */
 const CHIP_GAP = 4
 
-/** The Y axis gridlines at 0/¼/½/¾/1 of the tallest bar. */
-const GRIDLINE_FRACTIONS = [0, 0.25, 0.5, 0.75, 1]
+/** A bar's fill, at rest and while selected, and its chip's. Expenses and
+ * Incomes keep the indigo of the Android twin; the Savings view colours by
+ * sign (issue #135): green for a month under its Budget, red for a month
+ * over it. */
+const BAR_FILL = {
+  plain: { rest: 'fill-indigo-600', selected: 'fill-indigo-700', chip: 'bg-indigo-700' },
+  underBudget: { rest: 'fill-emerald-600', selected: 'fill-emerald-700', chip: 'bg-emerald-700' },
+  overBudget: { rest: 'fill-rose-600', selected: 'fill-rose-700', chip: 'bg-rose-700' },
+  // A month of exactly €0 is neither: it draws no bar, and its chip is neutral.
+  even: { rest: 'fill-slate-200', selected: 'fill-slate-200', chip: 'bg-slate-700' },
+} as const
+
+function barFill(kind: TrendView, value: number) {
+  if (kind !== 'savings') return BAR_FILL.plain
+  if (value === 0) return BAR_FILL.even
+  return value < 0 ? BAR_FILL.overBudget : BAR_FILL.underBudget
+}
+
+/** A gridline's € label: whole euros, the sign ahead of the symbol. */
+function tickLabel(value: number): string {
+  if (value === 0) return '0'
+  const euros = `€${Math.round(Math.abs(value))}`
+  return value < 0 ? `-${euros}` : euros
+}
 
 /**
  * A dependency-free SVG bar chart: one bar per month, scaled to the
  * tallest, with a Y axis (gridlines + € labels) so the euro magnitude is
  * readable at a glance (T12 AC: X months, Y totals). Wide ranges scroll
  * horizontally so every month stays readable.
+ *
+ * The Savings view (issue #135) draws signed bars: a solid zero line sits
+ * where the data puts it (trendChartScale), a month under its Budget
+ * rises green above it and a month over it hangs red below it, and every
+ * amount — the chip's and the column's accessible name — carries its
+ * sign. Expenses and Incomes are never negative, so their zero line is
+ * the plot's bottom edge and they draw exactly as before.
  *
  * The plot always fills the card's inner width (issue #95): the content
  * width is max(fixed geometry, measured card width). A short range
@@ -616,11 +681,14 @@ const GRIDLINE_FRACTIONS = [0, 0.25, 0.5, 0.75, 1]
  * just above that bar: the amount alone (zero months read "€0.00" the
  * same way), its bottom CHIP_GAP above the bar's top and clamped inside
  * the chart's edges by the pure rules in trendChart.ts (a
- * near-full-height bar's chip never clips above the chart). Tapping the
+ * near-full-height bar's chip never clips above the chart). A bar that
+ * hangs below the zero line has its top *on* that line, so its chip
+ * floats above the zero line — inside the chart, clear of the month
+ * labels under the plot. Tapping the
  * same column again hides it; the chip handles no pointers itself, so
  * clicks pass through to the columns underneath.
  */
-function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendKind }) {
+function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendView }) {
   const { formatMessage } = useIntl()
   const [selected, setSelected] = useState<number | null>(null)
   // The card's measured inner width: the plot fills it when it is wider
@@ -634,7 +702,8 @@ function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendKind }
   const [chipSize, setChipSize] = useState<{ width: number; height: number } | null>(null)
   const chipRef = useRef<HTMLParagraphElement | null>(null)
   const values = months.map((bucket) => Number.parseFloat(bucket.amount))
-  const max = Math.max(...values, 1)
+  // Only the Savings view's amounts are signed, and only they say so.
+  const formatAmount = kind === 'savings' ? formatSignedEuros : formatEuros
   // The content width is max(fixed geometry, measured card width): a
   // short range spreads its bars across the whole card, a wide one keeps
   // the fixed geometry and scrolls horizontally.
@@ -648,9 +717,15 @@ function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendKind }
     contentWidth,
   })
   const plotHeight = CHART_HEIGHT - TOP_PAD - LABEL_HEIGHT
+  const scale = trendChartScale({
+    values,
+    plotTop: TOP_PAD,
+    plotHeight,
+    minBarHeight: MIN_BAR_HEIGHT,
+  })
   const selectedBucket =
     selected !== null && selected < months.length ? months[selected] : null
-  const chipAmount = selectedBucket !== null ? formatEuros(selectedBucket.amount) : null
+  const chipAmount = selectedBucket !== null ? formatAmount(selectedBucket.amount) : null
 
   // Measure the scroll frame once laid out and again whenever it resizes
   // (ResizeObserver; jsdom has no layout, so tests keep fixed geometry).
@@ -680,14 +755,13 @@ function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendKind }
   // chart). It handles no pointers — taps land on the columns under it.
   let chip: ReactNode = null
   if (selectedBucket !== null && selected !== null) {
-    const barHeight = (Number.parseFloat(selectedBucket.amount) / max) * plotHeight
-    const barTop = TOP_PAD + plotHeight - barHeight
+    const barTop = scale.bar(values[selected]).y
     const size = chipSize ?? { width: 0, height: 0 }
     chip = (
       <p
         ref={chipRef}
         aria-hidden="true"
-        className="pointer-events-none absolute rounded-[3px] bg-indigo-700 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-white"
+        className={`pointer-events-none absolute rounded-[3px] px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-white ${barFill(kind, values[selected]).chip}`}
         style={{
           top: chipTopForBar(barTop, size.height, CHIP_GAP),
           left: chipLeftForBar(geometry.barCenter(selected), size.width, contentWidth),
@@ -710,19 +784,22 @@ function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendKind }
           height={CHART_HEIGHT}
           className="block"
           role="img"
-          aria-label={formatMessage({ id: 'dashboard.trend.ariaLabel' }, { kind: formatMessage({ id: kind === 'expense' ? 'kind.expense.lower' : 'kind.income.lower' }) })}
+          aria-label={formatMessage({ id: 'dashboard.trend.ariaLabel' }, { kind: formatMessage({ id: VIEW_LABEL_LOWER[kind] }) })}
         >
-          {GRIDLINE_FRACTIONS.map((fraction) => {
-            const y = TOP_PAD + plotHeight * (1 - fraction)
+          {scale.ticks.map((tick) => {
+            const y = scale.y(tick)
+            // The Savings view's zero line is the bars' baseline, wherever
+            // it sits: drawn solid and darker than the dashed gridlines.
+            const baseline = kind === 'savings' && tick === 0
             return (
-              <g key={fraction}>
+              <g key={tick}>
                 <line
                   x1={LEFT_PAD}
                   x2={contentWidth}
                   y1={y}
                   y2={y}
-                  className="stroke-slate-200"
-                  strokeDasharray="3 3"
+                  className={baseline ? 'stroke-slate-400' : 'stroke-slate-200'}
+                  strokeDasharray={baseline ? undefined : '3 3'}
                 />
                 <text
                   x={LEFT_PAD - 4}
@@ -730,34 +807,28 @@ function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendKind }
                   textAnchor="end"
                   className="fill-slate-400 text-[8px]"
                 >
-                  {fraction === 0 ? '0' : `€${Math.round(max * fraction)}`}
+                  {tickLabel(tick)}
                 </text>
               </g>
             )
           })}
           {months.map((bucket, index) => {
-            const value = Number.parseFloat(bucket.amount)
-            const barHeight = (value / max) * plotHeight
+            const value = values[index]
+            const bar = scale.bar(value)
+            const fill = barFill(kind, value)
             const x = geometry.barLeft(index)
-            const y = TOP_PAD + plotHeight - barHeight
             return (
               <g key={bucket.month}>
-                {/* The coloured bar, a zero month's light stub. The tap
+                {/* The coloured bar — a zero month's has no height. The tap
                  * target below is painted after it (topmost), so a finger
                  * on the bar itself hits the target, never the bar. */}
                 <rect
                   x={x}
-                  y={y}
+                  y={bar.y}
                   width={BAR_WIDTH}
-                  height={Math.max(barHeight, value > 0 ? 2 : 0)}
+                  height={bar.height}
                   rx={3}
-                  className={
-                    selected === index
-                      ? 'fill-indigo-700'
-                      : value > 0
-                        ? 'fill-indigo-600'
-                        : 'fill-slate-200'
-                  }
+                  className={selected === index ? fill.selected : fill.rest}
                 />
                 <text
                   x={geometry.barCenter(index)}
@@ -791,7 +862,7 @@ function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendKind }
                   fill="transparent"
                   role="button"
                   tabIndex={0}
-                  aria-label={formatMessage({ id: 'dashboard.trend.barAria' }, { month: monthLabel(bucket.month), amount: formatEuros(bucket.amount) })}
+                  aria-label={formatMessage({ id: 'dashboard.trend.barAria' }, { month: monthLabel(bucket.month), amount: formatAmount(bucket.amount) })}
                   aria-pressed={selected === index}
                   className="cursor-pointer"
                   onClick={() => setSelected(selected === index ? null : index)}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   chipLeftForBar,
   chipTopForBar,
+  trendChartScale,
   trendChartGeometry,
 } from './trendChart'
 
@@ -134,5 +135,58 @@ describe('the tapped bar\'s value chip — pure placement rules', () => {
     expect(chipLeftForBar(223, 46, 234)).toBe(188)
     // A mid-plot bar keeps the chip centered on it (never clamped).
     expect(chipLeftForBar(100, 58, 234)).toBe(71)
+  })
+})
+
+/**
+ * The plot's vertical scale (issue #135): the Savings view's bars are
+ * signed, so the zero line sits where the data puts it — at the bottom
+ * while nothing is negative (the Expenses and Incomes layout, unchanged),
+ * at the top when nothing is positive, in between otherwise. Worked on a
+ * plot 100 px high whose top edge is at y = 20.
+ */
+describe('trendChartScale', () => {
+  const scale = (values: number[]) =>
+    trendChartScale({ values, plotTop: 20, plotHeight: 100 })
+
+  it('keeps the zero line at the bottom while nothing is negative', () => {
+    const s = scale([10, 40, 0])
+    expect(s.zeroY).toBe(120)
+    expect(s.bar(40)).toEqual({ y: 20, height: 100 })
+    expect(s.bar(10)).toEqual({ y: 95, height: 25 })
+    expect(s.bar(0)).toEqual({ y: 120, height: 0 })
+    expect(s.ticks).toEqual([0, 10, 20, 30, 40])
+  })
+
+  it('puts the zero line where mixed signs put it: bars rise above it and hang below it', () => {
+    const s = scale([300, -100])
+    // 300 of the 400 span lies above zero: three quarters of the plot.
+    expect(s.zeroY).toBe(95)
+    expect(s.bar(300)).toEqual({ y: 20, height: 75 })
+    expect(s.bar(-100)).toEqual({ y: 95, height: 25 })
+    // Gridlines step by a quarter of the larger side, on both sides of 0.
+    expect(s.ticks).toEqual([-75, 0, 75, 150, 225, 300])
+  })
+
+  it('puts the zero line at the top when nothing is positive', () => {
+    const s = scale([-50, -200])
+    expect(s.zeroY).toBe(20)
+    expect(s.bar(-200)).toEqual({ y: 20, height: 100 })
+    expect(s.bar(-50)).toEqual({ y: 20, height: 25 })
+    expect(s.ticks).toEqual([-200, -150, -100, -50, 0])
+  })
+
+  it('gives a non-zero bar its least height, growing away from the zero line', () => {
+    const s = trendChartScale({ values: [1000, 1, -1, 0], plotTop: 20, plotHeight: 100, minBarHeight: 2 })
+    const zeroY = s.zeroY
+    expect(s.bar(1)).toEqual({ y: zeroY - 2, height: 2 })
+    expect(s.bar(-1)).toEqual({ y: zeroY, height: 2 })
+    expect(s.bar(0)).toEqual({ y: zeroY, height: 0 })
+  })
+
+  it('never scales to less than one euro, so an all-zero range still has a plot', () => {
+    expect(scale([0, 0]).zeroY).toBe(120)
+    expect(scale([0.5]).bar(0.5)).toEqual({ y: 70, height: 50 })
+    expect(scale([-0.5]).bar(-0.5)).toEqual({ y: 20, height: 50 })
   })
 })

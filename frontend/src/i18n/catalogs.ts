@@ -78,6 +78,7 @@ export const enMessages = {
   'dashboard.trend.title': '{side} Trend · {from} – {to}',
   'dashboard.trend.noExpenses': 'No expenses recorded between {from} and {to}.',
   'dashboard.trend.noIncomes': 'No incomes recorded between {from} and {to}.',
+  'dashboard.trend.noSavings': 'No budget activity between {from} and {to}.',
   'dashboard.trend.ariaLabel': 'Monthly {kind} trend',
   'dashboard.trend.barAria': '{month}: {amount}',
   // Kind toggle values
@@ -85,6 +86,8 @@ export const enMessages = {
   'kind.income': 'Incomes',
   'kind.expense.lower': 'expenses',
   'kind.income.lower': 'incomes',
+  'kind.savings': 'Savings',
+  'kind.savings.lower': 'savings',
 
   // -- Transactions screen --
   'transactions.title': 'Transactions',
@@ -657,12 +660,15 @@ export const itMessages: Record<string, string> = {
   'dashboard.trend.title': '{side} · {from} – {to}',
   'dashboard.trend.noExpenses': 'Nessuna spesa tra {from} e {to}.',
   'dashboard.trend.noIncomes': 'Nessuna entrata tra {from} e {to}.',
+  'dashboard.trend.noSavings': 'Nessuna attività di budget tra {from} e {to}.',
   'dashboard.trend.ariaLabel': 'Trend mensile {kind}',
   'dashboard.trend.barAria': '{month}: {amount}',
   'kind.expense': 'Spese',
   'kind.income': 'Entrate',
   'kind.expense.lower': 'spese',
   'kind.income.lower': 'entrate',
+  'kind.savings': 'Risparmi',
+  'kind.savings.lower': 'risparmi',
 
   // -- Transactions screen --
   'transactions.title': 'Transazioni',

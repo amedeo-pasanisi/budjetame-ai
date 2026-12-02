@@ -25,11 +25,18 @@ export type CategoryExpense = {
 export type MonthBucket = {
   month: string
   /** The bucket's total — Expenses for `kind: 'expense'`, Incomes for
-   * `kind: 'income'`. */
+   * `kind: 'income'` — or, for the `savings` view, the month's Monthly
+   * Savings: the one signed amount, negative when the month exceeded its
+   * Budget (issue #135). */
   amount: string
 }
 
 export type TrendKind = 'expense' | 'income'
+
+/** What the trend card can show (issue #135): either side of the ledger,
+ * or Monthly Savings — the Budget's leftover per month. The category pie
+ * stays on `TrendKind`: a difference has no Categories to slice. */
+export type TrendView = TrendKind | 'savings'
 
 export type Trend = {
   from_month: string
@@ -88,11 +95,12 @@ export async function fetchDashboardSummary(
 }
 
 /** The trend over an inclusive month range (T12, US28): the frontend picks
- * the kind with the trend card's toggle — `expense` hits `/expense-trend`,
- * `income` hits `/income-trend`. */
+ * the view with the trend card's toggle — `expense` hits `/expense-trend`,
+ * `income` hits `/income-trend`, `savings` hits `/savings-trend` (issue
+ * #135), whose amounts are signed. */
 export async function fetchTrend(
   token: string,
-  kind: TrendKind,
+  kind: TrendView,
   fromMonth: string,
   toMonth: string,
 ): Promise<Trend> {

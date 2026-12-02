@@ -88,6 +88,40 @@ def income_trend(
     )
 
 
+@router.get("/savings-trend", response_model=Trend)
+def savings_trend(
+    from_month: str,
+    to_month: str,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+) -> Trend:
+    """Monthly Savings over the inclusive month range (issue #135): the
+    third trend, same shape and range rules as the other two, but each
+    bucket is signed — the month's Monthly Spendable minus its
+    Discretionary Expenses, negative when the month exceeded its Budget.
+    Unlike them the range may run into the future: a month not yet started
+    answers with the Budget it will have."""
+    start_month, end_month = _range_or_422(from_month, to_month)
+    buckets = dashboard_service.savings_trend(
+        session, account.id, start_month, end_month
+    )
+    return Trend(
+        from_month=start_month.iso,
+        to_month=end_month.iso,
+        months=[MonthBucket(**bucket) for bucket in buckets],
+    )
+
+
+def _range_or_422(from_month: str, to_month: str) -> tuple[Month, Month]:
+    """An inclusive `YYYY-MM` month range, or 422: a malformed month, or a
+    `from_month` after `to_month`."""
+    start_month = _month_or_422(from_month)
+    end_month = _month_or_422(to_month)
+    if start_month > end_month:
+        raise HTTPException(status_code=422, detail="from_month must not be after to_month")
+    return start_month, end_month
+
+
 def _trend(
     session: Session,
     account: Account,
@@ -95,12 +129,10 @@ def _trend(
     from_month: str,
     to_month: str,
 ) -> Trend:
-    """The two trend endpoints' shared body: validate the range, bucket the
-    given Transaction type's totals server-side in Europe/Rome."""
-    start_month = _month_or_422(from_month)
-    end_month = _month_or_422(to_month)
-    if start_month > end_month:
-        raise HTTPException(status_code=422, detail="from_month must not be after to_month")
+    """The Expense and Income trend endpoints' shared body: validate the
+    range, bucket the given Transaction type's totals server-side in
+    Europe/Rome."""
+    start_month, end_month = _range_or_422(from_month, to_month)
     buckets = dashboard_service.month_trend(
         session, account.id, start_month, end_month, transaction_type
     )

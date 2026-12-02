@@ -88,6 +88,10 @@ _Avoid_: available today, remaining budget, balance left
 The part of the Monthly Spendable still spendable in the current month: the Monthly Spendable minus the Discretionary Expenses dated from the 1st through today. It includes today's unspent bucket and every future day's accrual, and it may go negative when the month's spending already exceeds the whole frame; a future-dated Discretionary Expense reduces it only once its date arrives.
 _Avoid_: remaining budget, money left, unspent
 
+**Monthly Savings**:
+What a month's Budget left over: the Monthly Spendable minus all of that month's Discretionary Expenses — the Remaining Monthly Spendable as it stood on the month's last day. It is one signed figure: positive when the month stayed under its Budget, negative when it exceeded it. For the month still running it is the Remaining Monthly Spendable so far, and for a month not yet started it is that month's Monthly Spendable minus any Discretionary Expense already dated in it. It is a Budget figure, not a measure of what the Wallets gained: a one-off Income never raises it, and a Recurring Cost Occurrence due in the month counts whether paid or not. Like the Budget it is never stored, so a past month's figure changes when a Recurring definition, a skip, a link or a Transaction of that month changes.
+_Avoid_: savings (alone), net, cash flow, profit, loss (as a separate thing), savings rate
+
 **Discretionary Expense**:
 An Expense that does not pay a Recurring Cost Occurrence — i.e. it is not linked to a Recurring Cost. The only thing that drains Spendable Today.
 _Avoid_: free spending, unlinked expense, fun spending
@@ -251,6 +255,7 @@ _Avoid_: language setting, regional format, i18n setting
 - Monthly Spendable counts Occurrences by due date, paid or not — Skipped ones never count; Expenses linked to a Recurring Cost never drain Spendable Today, and one-off Incomes never fill it.
 - Each month's Budget starts fresh at 0; Spendable Today may go negative within the month and is displayed as 0 until future accruals repay it.
 - Remaining Monthly Spendable is the Monthly Spendable minus the Discretionary Expenses dated from the 1st through today; it may be negative, and a future-dated Discretionary Expense reduces it only once its date arrives.
+- Monthly Savings is a month's Monthly Spendable minus all of its Discretionary Expenses, signed; it is derived, never stored, and a month in which no Occurrence was due still has one — minus its Discretionary Expenses.
 - Imports never set the link.
 - An Export never carries the link either: an exported row has no Recurring link and no Place — coordinates only — and Opening Balance Transactions are not exported.
 - All data is scoped to its owning Account; foreign data gets a 403.

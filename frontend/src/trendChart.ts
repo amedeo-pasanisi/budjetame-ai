@@ -117,3 +117,71 @@ export function chipLeftForBar(
     Math.max(contentWidth - chipWidth, 0),
   )
 }
+
+/**
+ * The plot's vertical scale in pixels (issue #135). The Expenses and
+ * Incomes views only ever draw upwards from a baseline at the plot's
+ * bottom; the Savings view's Monthly Savings are signed, so its bars rise
+ * above a zero line and hang below it. One rule serves all three: the
+ * scale runs from the smallest value (or 0) to the largest (or 0), and
+ * the zero line sits where that puts it — at the bottom while nothing is
+ * negative, at the top when nothing is positive, never forced to the
+ * middle, so a range of months well under their Budget and one barely
+ * over it does not waste half the plot on that one.
+ */
+export interface TrendChartScale {
+  /** The y of the zero line, px. */
+  zeroY: number
+  /** The rectangle of the bar for [value]: from the zero line up to the
+   * value when positive, from the zero line down to it when negative. A
+   * zero value has no bar (height 0); any other is at least
+   * [minBarHeight] high, growing away from the zero line, so a few cents
+   * still show. */
+  bar(value: number): { y: number; height: number }
+  /** The values the gridlines sit at, lowest first: 0 and every step of a
+   * quarter of the scale's larger side that falls inside the scale. */
+  ticks: number[]
+  /** The y of [value], px. */
+  y(value: number): number
+}
+
+export function trendChartScale({
+  values,
+  plotTop,
+  plotHeight,
+  minBarHeight = 0,
+}: {
+  /** The bars' values, euros; negative only in the Savings view. */
+  values: number[]
+  /** The plot's top edge, px. */
+  plotTop: number
+  /** The plot's height, px. */
+  plotHeight: number
+  /** The least height of a non-zero bar, px. */
+  minBarHeight?: number
+}): TrendChartScale {
+  let top = Math.max(...values, 0)
+  let bottom = Math.min(...values, 0)
+  // Never scale to less than one euro on a one-sided range, so an all-zero
+  // range still has a plot and cents do not fill the chart.
+  if (bottom === 0) top = Math.max(top, 1)
+  else if (top === 0) bottom = Math.min(bottom, -1)
+  const span = top - bottom
+  const y = (value: number) => plotTop + ((top - value) / span) * plotHeight
+  const zeroY = y(0)
+  const step = Math.max(top, -bottom) / 4
+  const ticks: number[] = []
+  for (let k = Math.ceil(bottom / step); k <= Math.floor(top / step); k += 1) {
+    ticks.push(k === 0 ? 0 : k * step)
+  }
+  return {
+    zeroY,
+    y,
+    ticks,
+    bar: (value) => {
+      if (value === 0) return { y: zeroY, height: 0 }
+      const height = Math.max(Math.abs(y(value) - zeroY), minBarHeight)
+      return { y: value > 0 ? zeroY - height : zeroY, height }
+    },
+  }
+}

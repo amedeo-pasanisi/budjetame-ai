@@ -213,6 +213,30 @@ def monthly_budget(session: Session, account_id: int, month: Month | None = None
     }
 
 
+def savings_trend(
+    session: Session, account_id: int, from_month: Month, to_month: Month
+) -> list[dict]:
+    """Monthly Savings over the inclusive month range, oldest first (issue
+    #135): one signed bucket per month, each the month's Budget read as it
+    stood on its last day — Monthly Spendable minus all of its
+    Discretionary Expenses (CONTEXT.md). The figure *is* that month's
+    Remaining Monthly Spendable, so every bucket comes from
+    `monthly_budget` and inherits its rules with nothing restated here:
+    the running month is the figure so far, and a month not yet started is
+    its Monthly Spendable minus any Discretionary Expense already dated in
+    it. Derived on every read, never stored (ADR-0001), so a past month
+    moves when its definitions, skips, links or Transactions change."""
+    return [
+        {
+            "month": month.iso,
+            "amount": monthly_budget(session, account_id, month)[
+                "remaining_monthly_spendable"
+            ],
+        }
+        for month in _month_range(from_month, to_month)
+    ]
+
+
 def _occurrence_totals(
     session: Session, account_id: int, first_day: date, last_day: date
 ) -> tuple[Decimal, Decimal]:

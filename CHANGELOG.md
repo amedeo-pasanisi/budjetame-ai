@@ -5,6 +5,25 @@ All notable changes to Budjetame. Format follows
 [SemVer](https://semver.org/). Each release is a `vX.Y.Z` tag, recorded
 here and on GitHub Releases.
 
+## [Unreleased]
+
+### Added
+
+- **The dashboard's trend card has a Savings view** (#135): the toggle is
+  now Expenses | Incomes | Savings ("Risparmi"). Savings shows each
+  month's Monthly Savings — the Monthly Spendable minus that month's
+  Discretionary Expenses, the Remaining Monthly Spendable as it stood on
+  the month's last day — as one bar per month over the card's From/To
+  range: green above a zero line for a month that stayed under its Budget,
+  red below it for a month that exceeded it, the zero line sitting where
+  the data puts it. Tapping a bar shows the signed amount ("+€150.00",
+  "-€100.00"). It is a Budget figure, not cash: a one-off Income never
+  raises it and a Recurring Cost due in the month counts whether paid or
+  not; like the Budget it is derived on every read, so past months move
+  when their definitions or Transactions change. The running month shows
+  the figure so far and a future month the Budget it will have. Served by
+  the new `GET /dashboard/savings-trend`. Web only for now.
+
 ## [v1.12.0] — 2026-12-02
 
 ### Changed

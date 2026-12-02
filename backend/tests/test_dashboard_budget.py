@@ -1009,3 +1009,177 @@ async def test_a_freeze_mid_month_keeps_the_occurrences_before_it(
         assert after["recurring_costs_total"] == f"{10 * len(kept)}.00"
     finally:
         delete_account(database_url, account_id)
+
+
+# --- Issue #135: the Savings trend (Monthly Savings per month) ---
+
+
+def _months_ago(count: int) -> str:
+    """The Europe/Rome month `count` months before the current one (a
+    negative count reaches into the future), as YYYY-MM."""
+    year, month = (int(part) for part in _current_month().split("-"))
+    total = year * 12 + (month - 1) - count
+    return f"{total // 12:04d}-{total % 12 + 1:02d}"
+
+
+async def _savings_trend(
+    client: AsyncClient, token: str, from_month: str, to_month: str
+) -> dict:
+    response = await client.get(
+        f"/dashboard/savings-trend?from_month={from_month}&to_month={to_month}",
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_savings_trend_is_each_months_spendable_minus_its_discretionary_expenses(
+    client: AsyncClient, database_url: str
+) -> None:
+    """Monthly Savings (CONTEXT.md, issue #135) is what a month's Budget
+    left over: its Monthly Spendable minus all of its Discretionary
+    Expenses, one signed bucket per month, oldest first. The issue's worked
+    example: Recurring Incomes 2,000 and Recurring Costs 1,200 make a
+    Monthly Spendable of 800 — spending 650 leaves +150, spending 900
+    leaves −100, spending nothing leaves the whole 800. It is a Budget
+    figure, not cash: a one-off Income never raises it, and the Expense
+    that pays the Recurring Cost never lowers it further."""
+    email = "savings-trend-example@budjetame.dev"
+    account_id = insert_foreign_account(database_url, email)
+    try:
+        token = await _login(client, email=email, password="whatever")
+        wallet = await _create_wallet(client, token, "Savings Trend Wallet")
+        m3, m2, m1 = _months_ago(3), _months_ago(2), _months_ago(1)
+        await _create_recurring_income(
+            client, token, amount="2000.00", start_date=f"{m3}-01"
+        )
+        cost = await _create_recurring_cost(
+            client, token, amount="1200.00", start_date=f"{m3}-01"
+        )
+        await _create_expense(client, token, wallet, "650.00", f"{m3}-15")
+        await _create_expense(client, token, wallet, "900.00", f"{m2}-15")
+        # Neither of these moves m3: a one-off Income is no Budget income,
+        # and the linked Expense pays an Occurrence that already counted.
+        response = await client.post(
+            "/transactions",
+            json={
+                "type": "income",
+                "amount": "500.00",
+                "date": f"{m3}-20",
+                "wallet_id": wallet,
+            },
+            headers=_auth(token),
+        )
+        assert response.status_code == 201
+        await _create_expense(
+            client, token, wallet, "1200.00", f"{m3}-02", recurring_cost_id=cost
+        )
+
+        trend = await _savings_trend(client, token, m3, m1)
+
+        assert trend["from_month"] == m3
+        assert trend["to_month"] == m1
+        assert [b["month"] for b in trend["months"]] == [m3, m2, m1]
+        assert [b["amount"] for b in trend["months"]] == [
+            "150.00",
+            "-100.00",
+            "800.00",
+        ]
+    finally:
+        delete_account(database_url, account_id)
+
+
+async def test_savings_trend_requires_authentication(client: AsyncClient) -> None:
+    response = await client.get(
+        "/dashboard/savings-trend?from_month=2026-01&to_month=2026-02"
+    )
+    assert response.status_code == 401
+
+
+async def test_savings_trend_rejects_bad_ranges(client: AsyncClient) -> None:
+    """The same range rules as the other two trends: a malformed month or
+    a `from_month` after `to_month` is 422."""
+    token = await _login(client)
+    for query in (
+        "from_month=2026-13&to_month=2026-12",
+        "from_month=2026-01&to_month=nope",
+        "from_month=2026-03&to_month=2026-02",
+    ):
+        response = await client.get(
+            f"/dashboard/savings-trend?{query}", headers=_auth(token)
+        )
+        assert response.status_code == 422, query
+
+
+async def test_savings_trend_follows_the_budgets_occurrence_rules(
+    client: AsyncClient, database_url: str
+) -> None:
+    """Monthly Savings inherits the Budget's rules (issue #135): a
+    Recurring Cost Occurrence due in the month counts though never paid, a
+    Skipped one never counts, and a month in which no Occurrence was due
+    still gets its bucket — minus its Discretionary Expenses."""
+    email = "savings-trend-rules@budjetame.dev"
+    account_id = insert_foreign_account(database_url, email)
+    try:
+        token = await _login(client, email=email, password="whatever")
+        wallet = await _create_wallet(client, token, "Savings Rules Wallet")
+        m2, m1 = _months_ago(2), _months_ago(1)
+        # Everything starts on the 1st of last month: nothing is due in m2.
+        await _create_recurring_income(
+            client, token, amount="1000.00", start_date=f"{m1}-01"
+        )
+        await _create_recurring_cost(
+            client, token, amount="300.00", start_date=f"{m1}-01"
+        )
+        skipped = await _create_recurring_cost(
+            client, token, amount="200.00", start_date=f"{m1}-01"
+        )
+        response = await client.put(
+            f"/recurring-costs/{skipped}/occurrences/{m1}-01",
+            json={"skipped": True},
+            headers=_auth(token),
+        )
+        assert response.status_code == 200
+        await _create_expense(client, token, wallet, "70.00", f"{m2}-15")
+
+        trend = await _savings_trend(client, token, m2, m1)
+
+        # m2: no Budget at all, 70 spent. m1: 1000 − 300 (unpaid, counts);
+        # the skipped 200 is not owed.
+        assert [b["amount"] for b in trend["months"]] == ["-70.00", "700.00"]
+    finally:
+        delete_account(database_url, account_id)
+
+
+async def test_savings_trend_reads_the_running_and_a_future_month_as_computed(
+    client: AsyncClient, database_url: str
+) -> None:
+    """The range may reach the running month and beyond it (issue #135):
+    the running month answers with its Remaining Monthly Spendable so far,
+    a month not yet started with its Monthly Spendable minus any
+    Discretionary Expense already dated in it — and each bucket is the
+    very figure the Budget card shows for that month."""
+    email = "savings-trend-future@budjetame.dev"
+    account_id = insert_foreign_account(database_url, email)
+    try:
+        token = await _login(client, email=email, password="whatever")
+        wallet = await _create_wallet(client, token, "Savings Future Wallet")
+        current, upcoming = _current_month(), _months_ago(-1)
+        await _create_recurring_income(client, token, amount="3000.00")
+        await _create_expense(client, token, wallet, "100.00", _today())
+        await _create_expense(client, token, wallet, "40.00", f"{upcoming}-15")
+
+        trend = await _savings_trend(client, token, current, upcoming)
+
+        assert [b["month"] for b in trend["months"]] == [current, upcoming]
+        assert [b["amount"] for b in trend["months"]] == ["2900.00", "2960.00"]
+        for bucket in trend["months"]:
+            response = await client.get(
+                "/dashboard/budget",
+                params={"month": bucket["month"]},
+                headers=_auth(token),
+            )
+            assert response.status_code == 200
+            assert response.json()["remaining_monthly_spendable"] == bucket["amount"]
+    finally:
+        delete_account(database_url, account_id)

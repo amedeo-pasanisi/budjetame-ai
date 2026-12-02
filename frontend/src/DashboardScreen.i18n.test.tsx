@@ -17,7 +17,7 @@ import { setLocale } from './api/format'
 import type { BudgetView } from './api'
 
 vi.mock('./api', async () => {
-  const { formatEuros, formatMonth, formatShortMonth } = await import('./api/format')
+  const { formatEuros, formatSignedEuros, formatMonth, formatShortMonth } = await import('./api/format')
   class ApiError extends Error {
     status: number
     constructor(message: string, status: number) {
@@ -33,6 +33,7 @@ vi.mock('./api', async () => {
         ? error.status === 409 ? conflict : fallback
         : fallback,
     formatEuros,
+    formatSignedEuros,
     formatMonth,
     formatShortMonth,
     fetchDashboardSummary: vi.fn(),
