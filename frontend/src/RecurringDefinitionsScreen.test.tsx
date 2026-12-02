@@ -327,7 +327,7 @@ describe.each(SIDES)(
 
         expect(
           screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
-        ).toEqual(['agosto 2026', 'settembre 2026', 'dicembre 2026'])
+        ).toEqual(['Agosto 2026', 'Settembre 2026', 'Dicembre 2026'])
         expect(screen.getByText(/· scadenza 2026-09-01$/)).toBeInTheDocument()
       })
 

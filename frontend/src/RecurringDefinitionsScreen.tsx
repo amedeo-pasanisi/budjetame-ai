@@ -49,7 +49,7 @@ export function RecurringDefinitionsScreen({
    * surface (ADR-0026). Optional so tests can render the screen bare. */
   requestLedgerFilter?: (request: LedgerFilterRequest) => void
 }) {
-  const { formatMessage, formatDate } = useIntl()
+  const { formatMessage, formatDate, locale } = useIntl()
   const { api, messages, jumpKind, undoKind } = SIDES[side]
   /** One of the side's screen strings. */
   const text = (key: string, values?: Record<string, string | number | null>) =>
@@ -83,11 +83,17 @@ export function RecurringDefinitionsScreen({
   // The active list as Due Month sections (issue #134), derived at render
   // time from the one order.
   const sections = useMemo(() => dueMonthSections(active ?? []), [active])
-  /** "2026-12" → "December 2026" / "dicembre 2026": the section header,
-   * always with the year, in the Account's Locale. */
+  /** "2026-12" → "December 2026" / "Dicembre 2026": the section header,
+   * always with the year, in the Account's Locale. It opens with a capital
+   * letter in every locale, like the other section headers — Italian
+   * writes month names lowercase, so the formatted text is capitalised. */
   const monthLabel = (month: string) => {
     const [year, monthIndex] = month.split('-').map(Number)
-    return formatDate(new Date(year, monthIndex - 1, 1), { month: 'long', year: 'numeric' })
+    const label = formatDate(new Date(year, monthIndex - 1, 1), {
+      month: 'long',
+      year: 'numeric',
+    })
+    return label.charAt(0).toLocaleUpperCase(locale) + label.slice(1)
   }
 
   useEffect(() => {
