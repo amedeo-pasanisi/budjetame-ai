@@ -5,13 +5,13 @@ All notable changes to Budjetame. Format follows
 [SemVer](https://semver.org/). Each release is a `vX.Y.Z` tag, recorded
 here and on GitHub Releases.
 
-## [Unreleased]
+## [v1.12.0] — 2026-12-02
 
 ### Changed
 
 - **The Recurring screen is grouped into one section per Due Month**
   (#134): on both the Costs and the Incomes side, the active definitions
-  sit under a month header ("December 2026" / "dicembre 2026") styled like
+  sit under a month header ("December 2026" / "Dicembre 2026") styled like
   the Wallets and Categories sections. A definition's Due Month is the
   month of its oldest Unpaid, un-Skipped Occurrence — past, current or
   future — so one that is months late appears once, under its oldest
@@ -618,3 +618,4 @@ behind the live deployment at budjetame.de.
 [v1.9.2]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.9.2
 [v1.10.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.10.0
 [v1.11.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.11.0
+[v1.12.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.12.0
