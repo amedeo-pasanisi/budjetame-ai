@@ -333,7 +333,11 @@ async def test_expense_on_contact_wallet_counts_in_monthly_stats(
     response = await client.post(
         "/transactions",
         json={
-            "type": "expense", "amount": "10.00", "date": "2027-01-06",
+            # A month no other test writes into: the seed Account's ledger
+            # is shared across the suite, and the dashboard tests write on
+            # days computed from today (next month's 1st), which collided
+            # with a near-future literal once the calendar reached it.
+            "type": "expense", "amount": "10.00", "date": "2099-01-06",
             "wallet_id": chiara, "category_id": food,
         },
         headers=_auth(token),
@@ -341,7 +345,7 @@ async def test_expense_on_contact_wallet_counts_in_monthly_stats(
     assert response.status_code == 201
 
     summary = await client.get(
-        "/dashboard/summary?month=2027-01", headers=_auth(token)
+        "/dashboard/summary?month=2099-01", headers=_auth(token)
     )
 
     assert summary.status_code == 200
