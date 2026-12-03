@@ -4,10 +4,12 @@ import {
   formatLedgerDate,
   type Category,
   type DraftBundleChoices,
+  type DraftSharedExpense,
   type DraftTransaction,
   type Wallet,
 } from './api'
 import { DraftBundleCard } from './DraftBundleCard'
+import { DraftSharedExpenseCard } from './DraftSharedExpenseCard'
 import {
   draftIsForeign,
   draftIsTransfer,
@@ -32,7 +34,11 @@ import { descriptionText } from './transactions'
  * or it stays, and whoever disagrees talks to that Member. The Drafts one
  * Shared Expense means for the Account are one bundle and one card
  * (issue #142, `DraftBundleCard`), Approved whole; any other foreign Draft
- * is a row whose Edit opens the form to set what is the Account's own. */
+ * is a row whose Edit opens the form to set what is the Account's own.
+ *
+ * A Draft Shared Expense (issue #149) is pinned here too, after the Draft
+ * Transactions: what the Assistant wrote for a Group, seen by its author
+ * only until Approved (`DraftSharedExpenseCard`). */
 export function DraftTransactionsBlock({
   drafts,
   wallets,
@@ -42,6 +48,10 @@ export function DraftTransactionsBlock({
   onApproveBundle,
   onEdit,
   onDiscard,
+  sharedExpenses = [],
+  onApproveSharedExpense = () => {},
+  onEditSharedExpense = () => {},
+  onDiscardSharedExpense = () => {},
 }: {
   drafts: DraftTransaction[]
   wallets: Wallet[]
@@ -55,9 +65,14 @@ export function DraftTransactionsBlock({
   onApproveBundle: (bundleKey: string, choices: DraftBundleChoices) => Promise<void>
   onEdit: (draft: DraftTransaction) => void
   onDiscard: (draft: DraftTransaction) => void
+  /** The Account's Draft Shared Expenses and their three taps. */
+  sharedExpenses?: DraftSharedExpense[]
+  onApproveSharedExpense?: (draft: DraftSharedExpense) => void
+  onEditSharedExpense?: (draft: DraftSharedExpense) => void
+  onDiscardSharedExpense?: (draft: DraftSharedExpense) => void
 }) {
   const { formatMessage } = useIntl()
-  if (drafts.length === 0) return null
+  if (drafts.length === 0 && sharedExpenses.length === 0) return null
   const items = draftItems(drafts)
 
   const missing = (id: string) => (
@@ -96,7 +111,7 @@ export function DraftTransactionsBlock({
     >
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-indigo-900">
-          {formatMessage({ id: 'drafts.title' })} ({items.length})
+          {formatMessage({ id: 'drafts.title' })} ({items.length + sharedExpenses.length})
         </h3>
         <p className="truncate text-xs text-indigo-700">{formatMessage({ id: 'drafts.hint' })}</p>
       </div>
@@ -194,6 +209,15 @@ export function DraftTransactionsBlock({
             </li>
           )
         })}
+        {sharedExpenses.map((draft) => (
+          <DraftSharedExpenseCard
+            key={`shared-expense-${draft.id}`}
+            draft={draft}
+            onApprove={onApproveSharedExpense}
+            onEdit={onEditSharedExpense}
+            onDiscard={onDiscardSharedExpense}
+          />
+        ))}
       </ul>
     </section>
   )
