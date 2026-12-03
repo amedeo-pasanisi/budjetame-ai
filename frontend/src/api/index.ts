@@ -50,6 +50,7 @@ export {
   fetchGroupInvitation,
   fetchGroups,
   joinGroup,
+  leaveGroup,
   removeGroupMember,
   renameGroupMember,
   resolveGroupMember,

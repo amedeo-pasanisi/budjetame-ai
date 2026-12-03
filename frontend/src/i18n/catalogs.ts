@@ -293,6 +293,17 @@ export const enMessages = {
   'group.invitation.revoke.hint': 'The current link stops working and a new one replaces it.',
   'group.invitation.revoking': 'Revoking…',
   'group.invitation.revokeError': 'Could not revoke the link.',
+  'group.leave.title': 'Leave group',
+  'group.leave.hint':
+    'Your name stays in the group with its shares. You keep your wallets and transactions.',
+  'group.leave.action': 'Leave group',
+  'group.leave.confirm': 'Tap again to leave',
+  'group.leave.confirm.hint':
+    'You will no longer see this group, and its pending drafts are removed. You can come back through the invitation link.',
+  'group.leave.confirm.hint.last':
+    'Nobody else has joined: the group will be removed for good. Your wallets and transactions stay.',
+  'group.leave.leaving': 'Leaving…',
+  'group.leave.error': 'Could not leave the group.',
   'group.link.label': 'Contact wallet for {member}',
   'group.link.question': 'You already have a Contact wallet named {wallet}. Is {member} the same person?',
   'group.link.nameTaken': 'One of your wallets is already named {member}: type another name for this person\'s Contact wallet.',
@@ -1004,6 +1015,17 @@ export const itMessages: Record<string, string> = {
   'group.invitation.revoke.hint': 'Il link attuale smette di funzionare e uno nuovo lo sostituisce.',
   'group.invitation.revoking': 'Revoca…',
   'group.invitation.revokeError': 'Impossibile revocare il link.',
+  'group.leave.title': 'Esci dal gruppo',
+  'group.leave.hint':
+    'Il tuo nome resta nel gruppo con le sue quote. Tieni i tuoi portafogli e le tue transazioni.',
+  'group.leave.action': 'Esci dal gruppo',
+  'group.leave.confirm': 'Tocca di nuovo per uscire',
+  'group.leave.confirm.hint':
+    'Non vedrai più questo gruppo e le sue bozze in attesa vengono rimosse. Puoi rientrare con il link di invito.',
+  'group.leave.confirm.hint.last':
+    'Nessun altro è iscritto: il gruppo verrà eliminato definitivamente. I tuoi portafogli e le tue transazioni restano.',
+  'group.leave.leaving': 'Uscita…',
+  'group.leave.error': 'Impossibile uscire dal gruppo.',
   'group.link.label': 'Portafoglio Contatto per {member}',
   'group.link.question': 'Hai già un portafoglio Contatto chiamato {wallet}. {member} è la stessa persona?',
   'group.link.nameTaken': 'Uno dei tuoi portafogli si chiama già {member}: scrivi un altro nome per il portafoglio Contatto di questa persona.',

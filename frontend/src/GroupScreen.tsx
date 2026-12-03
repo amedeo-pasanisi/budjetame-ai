@@ -15,6 +15,7 @@ import {
 } from './api'
 import { useDataVersion } from './api/dataVersion'
 import { GroupInvitationSection } from './GroupInvitationSection'
+import { GroupLeaveSection } from './GroupLeaveSection'
 import { MemberLinkPrompt } from './MemberLinkPrompt'
 import { MemberModal } from './MemberModal'
 import { SharedExpenseModal } from './SharedExpenseModal'
@@ -46,7 +47,11 @@ type ModalDraft = { kind: 'add' } | { kind: 'edit'; member: GroupMember }
  * first — day, amount, Description, who paid, each Share and who entered
  * it, all Member names — and enters one the Account paid through the
  * Shared Expense modal, which needs the Account's Wallets and Categories
- * for its own side (ADR-0039). */
+ * for its own side (ADR-0039).
+ *
+ * Since issue #145 the page ends with Leave: the Account releases its
+ * claim and is taken back to its Wallets, where the Group is no longer
+ * listed. A Group has no Delete. */
 export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () => void }) {
   const { formatMessage } = useIntl()
   const token = localStorage.getItem(TOKEN_KEY) ?? ''
@@ -256,6 +261,8 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
           </section>
 
           <GroupInvitationSection group={group} onChanged={handleChanged} />
+
+          <GroupLeaveSection group={group} onLeft={onBack} />
 
           {enteringExpense && (
             <SharedExpenseModal

@@ -9,6 +9,24 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Groups: late claim, leaving a Group, deleting an Account** (#145,
+  slice of #138; ADR-0037, ADR-0039): an Account that claims a Member
+  after Shared Expenses already name it receives one bundle of Draft
+  Transactions for each of them, exactly as if they had been entered with
+  the Member already claimed — still only proposals, Approved one by one.
+  The Group page ends with **Leave group** (a second tap confirms): the
+  Account releases its claim, the Group disappears from its Wallets screen
+  and answers 403 like any foreign one. The Member stays in the Group as a
+  name, unclaimed, with its Shares and payments; the Account keeps its
+  Contact Wallets and Transactions and loses only the pending Drafts that
+  came from that Group. It can come back through the invitation link and
+  claim the same Member: the same Contact Wallets stand for the same
+  people, what was still pending is proposed again and what it had already
+  Approved is not. Deleting an Account releases all its claims the same
+  way. Nobody can delete a Group: it is removed, with its Shared Expenses,
+  when the last Account leaves it or is deleted — no Wallet and no
+  Transaction goes with it. Served by the new `POST /groups/{id}/leave`.
+  English and Italian. Web only for now.
 - **Groups: what others do shows up without a reload** (#148, slice of
   #138; ADR-0037, ADR-0022): with the app open, a Draft that arrives from
   a Shared Expense, a Member added, renamed, removed or claimed, a new
