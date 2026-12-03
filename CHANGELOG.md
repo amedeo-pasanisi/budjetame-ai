@@ -5,6 +5,27 @@ All notable changes to Budjetame. Format follows
 [SemVer](https://semver.org/). Each release is a `vX.Y.Z` tag, recorded
 here and on GitHub Releases.
 
+## [Unreleased]
+
+### Added
+
+- **Groups: create a Group and add Members** (#139, first slice of #138;
+  ADR-0037, ADR-0038): the Wallets screen has a Groups section listing the
+  Groups you are in, and a Group opens into its own page. Creating a Group
+  asks for its name and for your own name in it — you are its first
+  Member. On the page you add a Member by picking one of your Contact
+  Wallets or by typing a new name, which creates the Contact Wallet at
+  once; a typed name that is already one of your Contact Wallets is
+  refused and you are pointed at picking it, so nothing is linked or
+  renamed silently. Member names are unique within a Group whatever the
+  case, Members keep the order they were added in, a Member can be renamed
+  (your Contact Wallet keeps its own name) and one nobody claimed can be
+  removed (its Contact Wallet stays). For now only you see the Group:
+  invitations follow. Served by the new `/groups` endpoints, which answer
+  403 to any Account that claims no Member of the Group — the same as for
+  a Group that does not exist — and never expose another Account's email
+  or id. English and Italian. Web only for now.
+
 ## [v1.14.0] — 2026-12-03
 
 ### Added

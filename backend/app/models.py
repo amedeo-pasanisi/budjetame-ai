@@ -445,3 +445,95 @@ class DraftTransaction(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class Group(Base):
+    """A shared space where people record what they paid for each other
+    (ADR-0037): the one table family owned by no Account. It carries no
+    `account_id` on purpose — a Group is readable and writable by every
+    Account that currently claims one of its Members, and by nobody else
+    (app.services.groups.claimed_group_or_raise is that second
+    authorisation rule, beside the per-Account scoping of ADR-0003)."""
+
+    __tablename__ = "groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class GroupMember(Base):
+    """A named person in a Group (CONTEXT.md "Member", issue #139). A
+    Member is a name first: `account_id` is the Account that claimed it, or
+    NULL for someone who never registered. Deleting an Account releases its
+    claims (ON DELETE SET NULL) and the Member stays as a name (ADR-0037).
+
+    `position` is the Group's Member order: assigned once, never reused or
+    renumbered, so the leftover cents of an equal split always land on the
+    same people. One Account claims at most one Member per Group, and names
+    are unique within a Group case-insensitively — both are indexes, so a
+    race cannot break them."""
+
+    __tablename__ = "group_members"
+    __table_args__ = (
+        Index(
+            "uq_group_members_group_name_lower",
+            "group_id",
+            text("lower(name)"),
+            unique=True,
+        ),
+        Index("uq_group_members_group_position", "group_id", "position", unique=True),
+        Index(
+            "uq_group_members_group_account",
+            "group_id",
+            "account_id",
+            unique=True,
+            postgresql_where=text("account_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(80))
+    position: Mapped[int] = mapped_column(Integer)
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("accounts.id", ondelete="SET NULL"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class MemberLink(Base):
+    """Which of an Account's Contact Wallets stands for a Member (ADR-0038):
+    per-Account data about shared data. A Member with no link for an Account
+    is "unresolved" for it — the Account has not yet said which Wallet that
+    person is. One Contact Wallet may be linked to Members of several
+    Groups, never to two Members of the same Group (a service rule: the
+    Group is not a column here). The link goes with the Account, the Member
+    or the Wallet (ON DELETE CASCADE): none of them is rewritten by it."""
+
+    __tablename__ = "member_links"
+    __table_args__ = (
+        Index(
+            "uq_member_links_account_member", "account_id", "member_id", unique=True
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("group_members.id", ondelete="CASCADE"), index=True
+    )
+    wallet_id: Mapped[int] = mapped_column(
+        ForeignKey("wallets.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

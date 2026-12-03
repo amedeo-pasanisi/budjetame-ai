@@ -210,6 +210,76 @@ class WalletUndoRequest(BaseModel):
     created_at: datetime
 
 
+class GroupCreate(BaseModel):
+    """Create a Group (issue #139). The creator becomes its first Member,
+    claimed by their Account, under `member_name`: an Account has no name of
+    its own, and its email is never shown to another Account (ADR-0037)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
+    member_name: str = Field(min_length=1, max_length=80)
+
+
+class MemberAdd(BaseModel):
+    """Add a Member (ADR-0038): by picking one of the caller's Contact
+    Wallets (`wallet_id`, the Member takes the Wallet's name) or by typing a
+    `name`, which creates the Contact Wallet at once. Exactly one of the
+    two."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    wallet_id: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def _one_way_in(self) -> "MemberAdd":
+        if (self.wallet_id is None) == (self.name is None):
+            raise ValueError("Pick a Contact Wallet or type a name, not both")
+        return self
+
+
+class MemberUpdate(BaseModel):
+    """Rename a Member. Only the name in the Group changes: the Contact
+    Wallet each Account holds for the Member is never renamed silently."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
+
+
+class MemberOut(BaseModel):
+    """A Member as every Account in the Group sees it (ADR-0037): its name,
+    its position in the Member order and whether an Account claimed it —
+    never that Account's email or id. `is_me` and `wallet_id` are the
+    caller's own facts: whether the caller is the claimer, and which of the
+    caller's Contact Wallets stands for the Member (none for the caller's
+    own Member, and none while the Member is unresolved for the caller)."""
+
+    id: int
+    name: str
+    position: int
+    claimed: bool
+    is_me: bool
+    wallet_id: int | None
+
+
+class GroupSummaryOut(BaseModel):
+    """A row of the Groups section on the Wallets screen."""
+
+    id: int
+    name: str
+    member_count: int
+
+
+class GroupOut(BaseModel):
+    """A Group's page: its name and its Members in Member order."""
+
+    id: int
+    name: str
+    members: list[MemberOut]
+
+
 _HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
 
 

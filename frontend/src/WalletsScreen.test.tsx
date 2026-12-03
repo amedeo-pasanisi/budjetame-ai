@@ -66,6 +66,8 @@ vi.mock('./api', async () => {
     formatEuros,
     formatSignedEuros,
     fetchWallets: vi.fn(),
+    // The Groups section (issue #139) loads with the screen: no Group here.
+    fetchGroups: vi.fn(async () => []),
     createWallet: vi.fn(),
     renameWallet: vi.fn(),
     freezeWallet: vi.fn(),
@@ -159,11 +161,12 @@ describe('WalletsScreen sections (issue #47)', () => {
     expect(screen.getByRole('region', { name: 'Credit Cards' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Cash' })).not.toBeInTheDocument()
 
-    // Fixed order in the document: Contacts, Checking Accounts, Credit Cards.
+    // Fixed order in the document: Contacts, Checking Accounts, Credit Cards,
+    // then the Groups section, always there (issue #139).
     const headings = screen
       .getAllByRole('region')
       .map((region) => within(region).getByRole('heading').textContent)
-    expect(headings).toEqual(['Contacts', 'Checking Accounts', 'Credit Cards'])
+    expect(headings).toEqual(['Contacts', 'Checking Accounts', 'Credit Cards', 'Groups'])
   })
 
   it('sorts each section A→Z case-insensitively and keeps the singular type subtitles', async () => {
@@ -211,7 +214,10 @@ describe('WalletsScreen sections (issue #47)', () => {
     expect(
       await screen.findByText('No wallets yet. Add your first one to start tracking.'),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    // No Wallet section; the Groups section stays (issue #139).
+    expect(
+      screen.getAllByRole('region').map((region) => within(region).getByRole('heading').textContent),
+    ).toEqual(['Groups'])
   })
 
   it('a created wallet lands at the sorted position of its section, which appears if it was empty', async () => {

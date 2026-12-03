@@ -59,6 +59,8 @@ vi.mock('./api', async () => {
     login: vi.fn(),
     fetchCurrentAccount: vi.fn(),
     fetchWallets: vi.fn(),
+    // The Groups section of the Wallets tab (issue #139): no Group here.
+    fetchGroups: vi.fn(async () => []),
     createWallet: vi.fn(),
     renameWallet: vi.fn(),
     freezeWallet: vi.fn(),

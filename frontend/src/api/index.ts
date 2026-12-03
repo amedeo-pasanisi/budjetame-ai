@@ -32,6 +32,19 @@ export {
 } from './wallets'
 
 export {
+  type Group,
+  type GroupMember,
+  type GroupMemberInput,
+  type GroupSummary,
+  addGroupMember,
+  createGroup,
+  fetchGroup,
+  fetchGroups,
+  removeGroupMember,
+  renameGroupMember,
+} from './groups'
+
+export {
   type Category,
   type CategoryType,
   CategoryMergeConflict,
