@@ -681,3 +681,107 @@ async def test_an_ordinary_draft_keeps_its_discard_and_says_it_is_the_assistants
     response = await client.delete(f"/draft-transactions/{draft['id']}", headers=ame)
 
     assert response.status_code == 204
+
+
+async def test_a_draft_waits_for_my_answer_about_who_the_payer_is(
+    client: AsyncClient,
+) -> None:
+    """I already had a Contact Wallet named like the Member who paid and
+    have not said yet whether it is the same person: the Draft exists with
+    no Wallet, cannot be Approved, and takes the Wallet when I answer."""
+    ame = await _register(client, "waits-ame")
+    marco = await _register(client, "waits-marco")
+    group = await _add_member(
+        client, ame, (await _create_group(client, ame))["id"], "Marco"
+    )
+    old_ame = await _wallet(client, marco, "Ame", type="contact")
+    marcos_group = await _join(client, marco, group, "Marco")
+    assert _member(marcos_group, "Ame")["wallet_id"] is None
+    bank = await _wallet(client, ame, "Bank", opening="500.00")
+    group = await _read_group(client, ame, group["id"])
+
+    entered = await _enter(
+        client, ame, group, amount="50.00", members=["Ame", "Marco"], wallet_id=bank
+    )
+
+    assert entered.status_code == 201, entered.text
+    (draft,) = await _drafts(client, marco)
+    assert (draft["amount"], draft["wallet_id"]) == ("25.00", None)
+    refused = await client.post(f"/draft-transactions/{draft['id']}/approve", headers=marco)
+    assert (refused.status_code, refused.json()["detail"]) == (
+        422,
+        "Open the Group and say which of your Contact Wallets Ame is, then Approve",
+    )
+
+    answered = await client.post(
+        f"/groups/{group['id']}/members/{_member(group, 'Ame')['id']}/link",
+        json={"wallet_id": old_ame},
+        headers=marco,
+    )
+
+    assert answered.status_code == 200, answered.text
+    (draft,) = await _drafts(client, marco)
+    assert draft["wallet_id"] == old_ame
+    approved = await client.post(f"/draft-transactions/{draft['id']}/approve", headers=marco)
+    assert approved.status_code == 201, approved.text
+    assert (await _balances(client, marco))["Ame"] == Decimal("-25.00")
+
+
+async def test_a_draft_takes_its_wallet_when_i_open_the_group_and_meet_the_payer(
+    client: AsyncClient,
+) -> None:
+    """Zoe joined after I last opened the Group, so I have no Contact Wallet
+    for her yet: another Account's write never creates one in my ledger.
+    Her Shared Expense still reaches me, and the Draft gets its Wallet the
+    moment I open the Group."""
+    ame = await _register(client, "meet-ame")
+    zoe = await _register(client, "meet-zoe")
+    group = await _create_group(client, ame)
+    joined = await client.post(
+        f"/invitations/{group['invitation_token']}/join", json={"name": "Zoe"}, headers=zoe
+    )
+    assert joined.status_code == 200, joined.text
+    zoes_group = joined.json()
+    bank = await _wallet(client, zoe, "Zoe Bank", opening="500.00")
+
+    entered = await _enter(
+        client, zoe, zoes_group, amount="50.00", members=["Ame", "Zoe"], wallet_id=bank,
+        payer="Zoe",
+    )
+
+    assert entered.status_code == 201, entered.text
+    (draft,) = await _drafts(client, ame)
+    assert draft["wallet_id"] is None
+    assert await _balances(client, ame) == {}
+
+    opened = await _read_group(client, ame, group["id"])
+
+    (draft,) = await _drafts(client, ame)
+    assert draft["wallet_id"] == _member(opened, "Zoe")["wallet_id"] is not None
+
+
+async def test_a_member_with_a_share_or_a_payment_cannot_be_removed(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group = await _trio(client, "remove")
+    group = await _add_member(client, ame, group["id"], "Dario")
+    bank = await _wallet(client, ame, "Bank", opening="500.00")
+    entered = await _enter(
+        client, ame, group, amount="30.00", members=["Ame", "Chiara"], wallet_id=bank
+    )
+    assert entered.status_code == 201, entered.text
+
+    with_a_share = await client.delete(
+        f"/groups/{group['id']}/members/{_member(group, 'Chiara')['id']}", headers=ame
+    )
+    without = await client.delete(
+        f"/groups/{group['id']}/members/{_member(group, 'Dario')['id']}", headers=ame
+    )
+
+    assert (with_a_share.status_code, with_a_share.json()["detail"]) == (
+        422,
+        "A Member with a Share or a payment in a Shared Expense cannot be removed",
+    )
+    assert without.status_code == 204
+    names = [m["name"] for m in (await _read_group(client, ame, group["id"]))["members"]]
+    assert names == ["Ame", "Marco", "Chiara"]

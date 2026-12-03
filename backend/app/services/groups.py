@@ -22,10 +22,21 @@ name is free; the others stay unresolved until `resolve_member_link`.
 import secrets
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.models import Group, GroupMember, MemberLink, Wallet, WalletType
+from app.models import (
+    DraftOrigin,
+    DraftTransaction,
+    Group,
+    GroupMember,
+    MemberLink,
+    Share,
+    SharedExpense,
+    TransactionType,
+    Wallet,
+    WalletType,
+)
 from app.services import scoping
 
 
@@ -225,9 +236,33 @@ def _link_unmatched_members(session: Session, account_id: int, group: Group) -> 
         )
         session.add(wallet)
         session.flush()
-        session.add(
-            MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
+        _link(session, account_id, member, wallet)
+
+
+def _link(
+    session: Session, account_id: int, member: GroupMember, wallet: Wallet
+) -> None:
+    """Say that `wallet` is the Account's Contact Wallet for the Member, and
+    give that Wallet to the Account's Drafts that were waiting for it: a
+    Shared Expense the Member paid reached the Account as an Expense on a
+    Contact Wallet it had not named yet (issue #141)."""
+    session.add(
+        MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
+    )
+    paid_by_member = select(SharedExpense.id).where(
+        SharedExpense.payer_member_id == member.id
+    )
+    session.execute(
+        update(DraftTransaction)
+        .where(
+            DraftTransaction.account_id == account_id,
+            DraftTransaction.origin == DraftOrigin.SHARED_EXPENSE.value,
+            DraftTransaction.type == TransactionType.EXPENSE.value,
+            DraftTransaction.wallet_id.is_(None),
+            DraftTransaction.shared_expense_id.in_(paid_by_member),
         )
+        .values(wallet_id=wallet.id)
+    )
 
 
 def link_new_members(session: Session, account_id: int, group: Group) -> None:
@@ -288,9 +323,7 @@ def _append_member(
     """Append a Member at the end of the Member order and link it to the
     Account's Contact Wallet. The caller holds the Group lock."""
     member = _new_member(session, group, name)
-    session.add(
-        MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
-    )
+    _link(session, account_id, member, wallet)
     return member
 
 
@@ -428,9 +461,7 @@ def resolve_member_link(
         wallet = Wallet(account_id=account_id, name=name, type=WalletType.CONTACT.value)
         session.add(wallet)
         session.flush()
-    session.add(
-        MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
-    )
+    _link(session, account_id, member, wallet)
     session.commit()
 
 
@@ -478,12 +509,30 @@ def remove_member(session: Session, group: Group, member: GroupMember) -> None:
     """Remove a Member and every Account's link to it; the Contact Wallets
     stay (ADR-0038: nothing removes them). A claimed Member is not removed:
     an Account leaves by releasing its claim, and a Group must keep a
-    claimer to exist for anyone. The remaining positions are left as they
-    are — the Member order is stable."""
+    claimer to exist for anyone. Neither is a Member with a Share or a
+    payment in any Shared Expense, deleted ones included: the Group's
+    history never loses a person (issue #141). The remaining positions are
+    left as they are — the Member order is stable."""
     if member.account_id is not None:
         raise GroupRuleError(
             "A Member claimed by an Account cannot be removed"
         )
     lock_group(session, group)
+    in_history = session.scalar(
+        select(SharedExpense.id)
+        .outerjoin(Share, Share.shared_expense_id == SharedExpense.id)
+        .where(
+            SharedExpense.group_id == group.id,
+            or_(
+                SharedExpense.payer_member_id == member.id,
+                Share.member_id == member.id,
+            ),
+        )
+        .limit(1)
+    )
+    if in_history is not None:
+        raise GroupRuleError(
+            "A Member with a Share or a payment in a Shared Expense cannot be removed"
+        )
     session.delete(member)
     session.commit()
