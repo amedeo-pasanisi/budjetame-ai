@@ -17,6 +17,11 @@ An Account enters a Group through its one invitation token (issue #140):
 and `join_group` the only write behind it. Joining, and opening the Group
 afterwards, give the Account a Contact Wallet for each other Member whose
 name is free; the others stay unresolved until `resolve_member_link`.
+
+A Restore replaces the Account's Wallets and nothing of a Group (issue
+#150): `relink_after_restore` re-attaches its links by name and leaves a
+link with no Wallet where no name matches — unresolved too, but never
+given a Wallet silently.
 """
 
 import secrets
@@ -249,8 +254,17 @@ def _link(
     session.add(
         MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
     )
+    _give_wallet_to_waiting_drafts(session, account_id, member.id, wallet.id)
+
+
+def _give_wallet_to_waiting_drafts(
+    session: Session, account_id: int, member_id: int, wallet_id: int
+) -> None:
+    """Fill in the Contact Wallet of the Account's Drafts that came from a
+    Shared Expense the Member paid and had none: the Account had not named
+    that Wallet yet, or a Restore replaced it (issues #141, #150)."""
     paid_by_member = select(SharedExpense.id).where(
-        SharedExpense.payer_member_id == member.id
+        SharedExpense.payer_member_id == member_id
     )
     session.execute(
         update(DraftTransaction)
@@ -261,7 +275,7 @@ def _link(
             DraftTransaction.wallet_id.is_(None),
             DraftTransaction.shared_expense_id.in_(paid_by_member),
         )
-        .values(wallet_id=wallet.id)
+        .values(wallet_id=wallet_id)
     )
 
 
@@ -444,12 +458,12 @@ def resolve_member_link(
     The Member keeps its name in the Group either way."""
     if member.account_id == account_id:
         raise GroupRuleError("Your own Member has no Contact Wallet")
-    resolved = session.scalar(
-        select(MemberLink.id).where(
+    link = session.scalar(
+        select(MemberLink).where(
             MemberLink.account_id == account_id, MemberLink.member_id == member.id
         )
     )
-    if resolved is not None:
+    if link is not None and link.wallet_id is not None:
         raise GroupRuleError("This Member already has a Contact Wallet")
     if wallet_id is not None:
         wallet = _pickable_wallet(session, account_id, group, wallet_id)
@@ -461,8 +475,45 @@ def resolve_member_link(
         wallet = Wallet(account_id=account_id, name=name, type=WalletType.CONTACT.value)
         session.add(wallet)
         session.flush()
-    _link(session, account_id, member, wallet)
+    if link is not None:
+        # The question a Restore left open (issue #150) is answered in place.
+        link.wallet_id = wallet.id
+        _give_wallet_to_waiting_drafts(session, account_id, member.id, wallet.id)
+    else:
+        _link(session, account_id, member, wallet)
     session.commit()
+
+
+def relink_after_restore(
+    session: Session, account_id: int, restored_contact_wallets: dict[str, int]
+) -> None:
+    """Re-attach the Account's Groups to the Wallets a Restore has just
+    rebuilt (issue #150, ADR-0030/0037). A Restore replaces the Account's
+    own data and nothing shared: the claims are untouched, and only the
+    Account's own links are rewritten here. Each other Member of a Group
+    the Account is in is linked to the restored Contact Wallet of the same
+    name (`restored_contact_wallets`, lowercased name to new id); a Member
+    with none keeps a link with no Wallet, so that the Account is asked
+    and no Wallet is created for it silently. Links in a Group the Account
+    is no longer in are dropped. The caller commits, with the Restore."""
+    session.execute(delete(MemberLink).where(MemberLink.account_id == account_id))
+    mine = select(GroupMember.group_id).where(GroupMember.account_id == account_id)
+    others = session.scalars(
+        select(GroupMember).where(
+            GroupMember.group_id.in_(mine),
+            GroupMember.account_id.is_distinct_from(account_id),
+        )
+    )
+    for member in others:
+        wallet_id = restored_contact_wallets.get(member.name.lower())
+        session.add(
+            MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet_id)
+        )
+        if wallet_id is not None:
+            # A pending Draft from a Shared Expense lost its Contact Wallet
+            # with the Wallets the Restore replaced (issue #141).
+            session.flush()
+            _give_wallet_to_waiting_drafts(session, account_id, member.id, wallet_id)
 
 
 def groups_by_wallet(session: Session, account_id: int) -> dict[int, list[Group]]:
@@ -474,7 +525,11 @@ def groups_by_wallet(session: Session, account_id: int) -> dict[int, list[Group]
         select(MemberLink.wallet_id, Group)
         .join(GroupMember, GroupMember.id == MemberLink.member_id)
         .join(Group, Group.id == GroupMember.group_id)
-        .where(MemberLink.account_id == account_id, Group.id.in_(mine))
+        .where(
+            MemberLink.account_id == account_id,
+            MemberLink.wallet_id.is_not(None),
+            Group.id.in_(mine),
+        )
         .order_by(Group.id)
     ).all()
     by_wallet: dict[int, list[Group]] = {}

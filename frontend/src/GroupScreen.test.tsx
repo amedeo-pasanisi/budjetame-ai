@@ -483,3 +483,80 @@ describe('Group page: a Member named like one of my Contact Wallets (issue #140)
     expect(within(question()).getByLabelText('Nome del portafoglio per Marco')).toBeInTheDocument()
   })
 })
+
+describe('Group page: a Member a Restore left without a Contact Wallet (issue #150)', () => {
+  // Carla had a Contact Wallet of mine before the Restore; none of the
+  // restored ones has her name.
+  const unresolved = withMember('Carla', null)
+  const question = () => screen.getByRole('group', { name: /Carla/ })
+
+  beforeEach(() => {
+    fetchGroupMock.mockResolvedValue(unresolved)
+  })
+
+  it('asks which of my Contact Wallets she is, offering the ones not yet in the Group', async () => {
+    resolveGroupMemberMock.mockResolvedValue(withMember('Carla', 4))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    expect(
+      within(question()).getByText('Which of your Contact wallets is Carla?'),
+    ).toBeInTheDocument()
+    const select = within(question()).getByLabelText('Contact wallet')
+    // Zoe and Bea already stand for Members; Intesa is not a Contact Wallet.
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Marco', 'Anna'])
+    fireEvent.change(select, { target: { value: '4' } })
+    fireEvent.click(within(question()).getByRole('button', { name: 'Link wallet' }))
+
+    await waitFor(() =>
+      expect(resolveGroupMemberMock).toHaveBeenCalledWith('', 7, 73, { walletId: 4 }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: /Carla/ })).not.toBeInTheDocument(),
+    )
+  })
+
+  it('creates a new Contact Wallet instead, named after her unless I say otherwise', async () => {
+    resolveGroupMemberMock.mockResolvedValue(withMember('Carla', 9))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    fireEvent.click(within(question()).getByRole('button', { name: 'New wallet' }))
+    expect(within(question()).getByLabelText('Wallet name for Carla')).toHaveValue('Carla')
+    fireEvent.click(within(question()).getByRole('button', { name: 'Create wallet' }))
+
+    await waitFor(() =>
+      expect(resolveGroupMemberMock).toHaveBeenCalledWith('', 7, 73, { name: 'Carla' }),
+    )
+  })
+
+  it('asks only for the new name when I have no Contact Wallet left to offer', async () => {
+    fetchWalletsMock.mockResolvedValue([wallet(2, 'Intesa', 'checking'), wallet(3, 'Zoe'), wallet(5, 'Bea')])
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    expect(
+      within(question()).getByText(
+        'Carla has no Contact wallet of yours: name a new one for this person.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(question()).queryByLabelText('Contact wallet')).not.toBeInTheDocument()
+    expect(within(question()).getByLabelText('Wallet name for Carla')).toHaveValue('Carla')
+  })
+
+  it('asks in Italian under Locale it', async () => {
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />, { locale: 'it' })
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    expect(
+      within(question()).getByText('Quale dei tuoi portafogli Contatto è Carla?'),
+    ).toBeInTheDocument()
+    expect(within(question()).getByLabelText('Portafoglio Contatto')).toBeInTheDocument()
+    expect(within(question()).getByRole('button', { name: 'Collega portafoglio' })).toBeInTheDocument()
+    expect(within(question()).getByRole('button', { name: 'Nuovo portafoglio' })).toBeInTheDocument()
+  })
+})

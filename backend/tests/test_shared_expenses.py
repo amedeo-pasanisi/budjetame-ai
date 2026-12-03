@@ -797,3 +797,73 @@ async def test_a_member_with_a_share_or_a_payment_cannot_be_removed(
     assert without.status_code == 204
     names = [m["name"] for m in (await _read_group(client, ame, group["id"]))["members"]]
     assert names == ["Ame", "Marco", "Chiara"]
+
+
+# --- A Restore (issue #150) ---------------------------------------------------
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+async def _backup_and_restore(client: AsyncClient, auth: Auth) -> None:
+    backup = await client.get("/backup/export", headers=auth)
+    assert backup.status_code == 200
+    restored = await client.post(
+        "/backup/restore", files={"file": ("backup.xlsx", backup.content, XLSX)}, headers=auth
+    )
+    assert restored.status_code == 200, restored.text
+
+
+async def test_a_restore_leaves_the_shared_expense_and_my_pending_draft_in_place(
+    client: AsyncClient,
+) -> None:
+    """A Restore replaces my own data and nothing shared: the Shared
+    Expense stays, and the Draft it gave me stays pending — on the restored
+    Contact Wallet of the payer, since my old Wallets are gone."""
+    ame, marco, group, draft = await _dinner(client, "restore-draft")
+    old_wallet = draft["wallet_id"]
+
+    await _backup_and_restore(client, marco)
+
+    page = await _read_group(client, marco, group["id"])
+    assert [entry["description"] for entry in page["shared_expenses"]] == ["Dinner"]
+    (kept,) = await _drafts(client, marco)
+    assert (kept["id"], kept["amount"], kept["shared_expense_id"]) == (
+        draft["id"],
+        "33.33",
+        draft["shared_expense_id"],
+    )
+    assert kept["wallet_id"] == _member(page, "Ame")["wallet_id"] != old_wallet
+    approved = await client.post(f"/draft-transactions/{kept['id']}/approve", headers=marco)
+    assert approved.status_code == 201, approved.text
+    assert (await _read_group(client, ame, group["id"]))["shared_expenses"] == page[
+        "shared_expenses"
+    ]
+
+
+async def test_restored_transactions_no_longer_remember_their_shared_expense(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group = await _trio(client, "restore-own")
+    bank = await _wallet(client, ame, "Bank", opening="500.00")
+    entered = await _enter(
+        client, ame, group, amount="60.00", members=["Ame", "Marco", "Chiara"], wallet_id=bank
+    )
+    assert entered.status_code == 201, entered.text
+    backup = _sheet_cells((await client.get("/backup/export", headers=ame)).content)
+    assert "shared" not in str(backup).lower()
+
+    await _backup_and_restore(client, ame)
+
+    balances = await _balances(client, ame)
+    assert balances == {
+        "Bank": Decimal("440.00"),
+        "Marco": Decimal("20.00"),
+        "Chiara": Decimal("20.00"),
+    }
+    wallets = (await client.get("/wallets", headers=ame)).json()
+    new_bank = next(wallet["id"] for wallet in wallets if wallet["name"] == "Bank")
+    rows = await _transactions_on(client, ame, new_bank)
+    assert len(rows) == 4
+    assert {row["shared_expense_id"] for row in rows} == {None}
+    page = await _read_group(client, ame, group["id"])
+    assert [entry["amount"] for entry in page["shared_expenses"]] == ["60.00"]

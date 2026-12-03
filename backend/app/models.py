@@ -565,7 +565,12 @@ class MemberLink(Base):
     person is. One Contact Wallet may be linked to Members of several
     Groups, never to two Members of the same Group (a service rule: the
     Group is not a column here). The link goes with the Account, the Member
-    or the Wallet (ON DELETE CASCADE): none of them is rewritten by it."""
+    or the Wallet (ON DELETE CASCADE): none of them is rewritten by it.
+
+    A link with no Wallet is the other way to be unresolved (issue #150):
+    the Account had a Contact Wallet for the Member and a Restore took it
+    away. Unlike a Member with no link at all, it is never given a Wallet
+    silently — the Account is asked which one it is."""
 
     __tablename__ = "member_links"
     __table_args__ = (
@@ -581,7 +586,7 @@ class MemberLink(Base):
     member_id: Mapped[int] = mapped_column(
         ForeignKey("group_members.id", ondelete="CASCADE"), index=True
     )
-    wallet_id: Mapped[int] = mapped_column(
+    wallet_id: Mapped[int | None] = mapped_column(
         ForeignKey("wallets.id", ondelete="CASCADE"), index=True
     )
     created_at: Mapped[datetime] = mapped_column(

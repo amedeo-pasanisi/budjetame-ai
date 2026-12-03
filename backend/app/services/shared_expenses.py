@@ -125,13 +125,20 @@ def bundle_for(
 
 def _contact_wallets(session: Session, account_id: int, group: Group) -> dict[int, int]:
     """For one Account, the Contact Wallet that stands for each Member of
-    the Group it has said so for (ADR-0038)."""
+    the Group it has said so for (ADR-0038). A link with no Wallet — the
+    question a Restore left open (issue #150) — is no Wallet yet."""
     rows = session.execute(
         select(MemberLink.member_id, MemberLink.wallet_id)
         .join(GroupMember, GroupMember.id == MemberLink.member_id)
-        .where(MemberLink.account_id == account_id, GroupMember.group_id == group.id)
+        .where(
+            MemberLink.account_id == account_id,
+            MemberLink.wallet_id.is_not(None),
+            GroupMember.group_id == group.id,
+        )
     ).all()
-    return {member_id: wallet_id for member_id, wallet_id in rows}
+    return {
+        member_id: wallet_id for member_id, wallet_id in rows if wallet_id is not None
+    }
 
 
 def _sync_side(

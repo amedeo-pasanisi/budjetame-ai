@@ -26,6 +26,12 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
  * Wallet that cannot be a person at all — another type, or a frozen one —
  * there is no "same person" to offer, only the new name.
  *
+ * A Restore asks a third way (issue #150): it replaced every Wallet, and a
+ * Member whose name none of the restored Contact Wallets has is not given
+ * a new one silently. The name is free, so the Account picks which of its
+ * Contact Wallets that person is, or creates a new one — named after the
+ * Member unless it says otherwise.
+ *
  * The Member keeps its name in the Group either way; only the Account's
  * own Wallet is called otherwise. Field Errors appear on Save only
  * (ADR-0029); a server refusal shows beneath the form. */
@@ -48,14 +54,30 @@ export function MemberLinkPrompt({
       ? undefined
       : wallets.find((wallet) => wallet.id === member.match_wallet_id)
   const hasMatch = member.match_wallet_id !== null
-  // With a match the question comes first; the name field only after
-  // "Someone else". Without one, the name is all there is to ask.
-  const [naming, setNaming] = useState(!hasMatch)
-  const [name, setName] = useState('')
+  // No match and no Wallet of mine with the name: the Wallet this Member
+  // had is gone (a Restore), and any Contact Wallet not yet standing for a
+  // Member of this Group may be that person.
+  const nameFree = !hasMatch && !wallets.some((wallet) => sameName(wallet.name, member.name))
+  const inGroup = new Set(group.members.map((other) => other.wallet_id))
+  const candidates = nameFree
+    ? wallets.filter((wallet) => wallet.type === 'contact' && !inGroup.has(wallet.id))
+    : []
+  const picking = candidates.length > 0
+  // With a match, or Wallets to pick from, the question comes first and
+  // the name field only after "Someone else" / "New wallet". Otherwise the
+  // name is all there is to ask. Both are derived on each render: the
+  // Account's Wallets may arrive after the Group does.
+  const [choseNaming, setNaming] = useState(false)
+  const naming = choseNaming || (!hasMatch && !picking)
+  const [typedName, setName] = useState<string | null>(null)
+  const name = typedName ?? (nameFree ? member.name : '')
+  const [pickedId, setPickedId] = useState<number | null>(null)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const field = `member-link-${member.id}`
+  const pickField = `member-link-pick-${member.id}`
+  const picked = candidates.find((wallet) => wallet.id === pickedId) ?? candidates[0]
 
   const answer = async (input: MemberLinkInput) => {
     setSubmitting(true)
@@ -100,8 +122,58 @@ export function MemberLinkPrompt({
               { id: 'group.link.question' },
               { wallet: match?.name ?? member.name, member: member.name },
             )
-          : formatMessage({ id: 'group.link.nameTaken' }, { member: member.name })}
+          : formatMessage(
+              {
+                id: picking
+                  ? 'group.link.which'
+                  : nameFree
+                    ? 'group.link.none'
+                    : 'group.link.nameTaken',
+              },
+              { member: member.name },
+            )}
       </p>
+
+      {picking && !naming && (
+        <div className="mt-2">
+          <label htmlFor={pickField} className="block text-sm font-medium text-slate-700">
+            {formatMessage({ id: 'group.link.pick' })}
+          </label>
+          <select
+            id={pickField}
+            value={picked.id}
+            onChange={(event) => setPickedId(Number(event.target.value))}
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none"
+          >
+            {candidates.map((wallet) => (
+              <option key={wallet.id} value={wallet.id}>
+                {wallet.name}
+              </option>
+            ))}
+          </select>
+          <div className="mt-2 flex gap-3">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => answer({ walletId: picked.id })}
+              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+            >
+              {formatMessage({ id: 'group.link.link' })}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => {
+                setNaming(true)
+                setError(null)
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-600"
+            >
+              {formatMessage({ id: 'group.link.new' })}
+            </button>
+          </div>
+        </div>
+      )}
 
       {hasMatch && !naming && (
         <div className="mt-2 flex gap-3">
