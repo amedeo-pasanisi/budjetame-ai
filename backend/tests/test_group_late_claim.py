@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
+from test_group_tally import _sides
 from test_shared_expense_bundles import _enter, _lines
 from test_shared_expenses import (
     _balances,
@@ -98,6 +99,12 @@ async def test_claiming_a_member_brings_a_bundle_for_each_shared_expense_that_na
     )
     assert approved.status_code == 201, approved.text
     assert (await _balances(client, chiara))["Ame"] == Decimal("-20.00")
+    # The Group shows her sides like anyone's who was there from the start.
+    page = await _read_group(client, ame, group["id"])
+    assert {
+        entry["description"]: _sides(page, entry)["Chiara"]
+        for entry in page["shared_expenses"]
+    } == {"Dinner": "approved", "Taxi": "pending", "Coffee": "not_concerned"}
 
 
 async def test_a_late_claimer_who_paid_gets_the_payers_bundle(client: AsyncClient) -> None:

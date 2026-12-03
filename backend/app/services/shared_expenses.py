@@ -21,6 +21,7 @@ Money is split in integer cents and stored in the ledger's own
 representation; Shares always sum to the amount.
 """
 
+import enum
 from dataclasses import dataclass
 from datetime import date as DateObj
 from decimal import Decimal
@@ -53,6 +54,16 @@ class SharedExpenseRuleError(Exception):
     """A Shared Expense rule was broken; the message says which."""
 
 
+class SideState(str, enum.Enum):
+    """Where one Member's side of a Shared Expense stands (issue #144): the
+    one word an Account learns about another Account's ledger (ADR-0037)."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    NOT_CONCERNED = "not_concerned"
+    UNCLAIMED = "unclaimed"
+
+
 @dataclass(frozen=True)
 class BundleLine:
     """One Transaction a Shared Expense means for a Member's ledger.
@@ -71,6 +82,16 @@ class SharedExpenseView:
 
     shared_expense: SharedExpense
     shares: list[Share]
+
+
+@dataclass(frozen=True)
+class TallyRow:
+    """One pair's Group Tally: above zero when `member_id` paid more for
+    `other_member_id`'s Shares than the reverse."""
+
+    member_id: int
+    other_member_id: int
+    amount: Decimal
 
 
 @dataclass(frozen=True)
@@ -429,6 +450,102 @@ def shared_expenses_of(session: Session, group: Group) -> list[SharedExpenseView
         SharedExpenseView(shared_expense=row, shares=shares.get(row.id, []))
         for row in shared_expenses
     ]
+
+
+def _members_in_order(session: Session, group: Group) -> list[GroupMember]:
+    return list(
+        session.scalars(
+            select(GroupMember)
+            .where(GroupMember.group_id == group.id)
+            .order_by(GroupMember.position)
+        )
+    )
+
+
+def group_tally(
+    session: Session, group: Group, views: list[SharedExpenseView]
+) -> list[TallyRow]:
+    """The Group Tally (issue #144, ADR-0038): for every pair of Members,
+    the earlier in Member order first, what the first paid for the second's
+    Shares minus what the second paid for the first's, over `views` — the
+    Group's Shared Expenses that are not deleted. Derived on every read and
+    never stored. It holds for any payer and any Shares, and for Members
+    nobody claimed. It is what the Group generated between the two, not
+    what is outstanding: a repayment is a Transfer in a ledger, enters no
+    Group, and so never moves it."""
+    paid: dict[tuple[int, int], Decimal] = {}
+    for view in views:
+        payer = view.shared_expense.payer_member_id
+        for share in view.shares:
+            if share.member_id != payer:
+                key = (payer, share.member_id)
+                paid[key] = paid.get(key, Decimal("0.00")) + share.amount
+    members = _members_in_order(session, group)
+    nothing = Decimal("0.00")
+    return [
+        TallyRow(
+            member_id=first.id,
+            other_member_id=second.id,
+            amount=paid.get((first.id, second.id), nothing)
+            - paid.get((second.id, first.id), nothing),
+        )
+        for index, first in enumerate(members)
+        for second in members[index + 1 :]
+    ]
+
+
+def side_states(
+    session: Session, group: Group, views: list[SharedExpenseView]
+) -> dict[int, dict[int, SideState]]:
+    """For each Shared Expense (by id), every Member's side in the Group's
+    Member order (issue #144). Derived on every read, never stored: a
+    Member nobody claimed is not on the app; an Account with a Draft for
+    the Shared Expense is pending — also when it Approved an earlier
+    version and a correction waits — and so is one it concerns that has
+    neither Draft nor Transactions yet; an Account whose Transactions for
+    it stand with nothing waiting has Approved; anyone else is not
+    concerned. That word is all another Account's ledger gives away
+    (ADR-0037)."""
+    members = _members_in_order(session, group)
+    ids = [view.shared_expense.id for view in views]
+    claimers = [m.account_id for m in members if m.account_id is not None]
+
+    def _sides_with(model: type[DraftTransaction] | type[Transaction]) -> set[tuple[int, int]]:
+        """The (Account, Shared Expense) pairs with a row of `model`."""
+        if not ids or not claimers:
+            return set()
+        rows = session.execute(
+            select(model.account_id, model.shared_expense_id)
+            .where(
+                model.shared_expense_id.in_(ids),
+                model.account_id.in_(claimers),
+            )
+            .distinct()
+        ).all()
+        return {(account_id, shared_expense_id) for account_id, shared_expense_id in rows}
+
+    waiting = _sides_with(DraftTransaction)
+    written = _sides_with(Transaction)
+    states: dict[int, dict[int, SideState]] = {}
+    for view in views:
+        shared_expense = view.shared_expense
+        concerned = {share.member_id for share in view.shares}
+        concerned.add(shared_expense.payer_member_id)
+        sides: dict[int, SideState] = {}
+        for member in members:
+            if member.account_id is None:
+                state = SideState.UNCLAIMED
+            elif (member.account_id, shared_expense.id) in waiting:
+                state = SideState.PENDING
+            elif (member.account_id, shared_expense.id) in written:
+                state = SideState.APPROVED
+            elif member.id in concerned:
+                state = SideState.PENDING
+            else:
+                state = SideState.NOT_CONCERNED
+            sides[member.id] = state
+        states[shared_expense.id] = sides
+    return states
 
 
 def draft_provenance(

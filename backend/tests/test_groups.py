@@ -435,6 +435,7 @@ async def test_no_group_response_exposes_an_account_email_or_id(
         "invitation_token",
         "members",
         "shared_expenses",
+        "tally",
     }
     for member in added.json()["members"]:
         assert set(member) == {
@@ -445,6 +446,7 @@ async def test_no_group_response_exposes_an_account_email_or_id(
             "is_me",
             "wallet_id",
             "match_wallet_id",
+            "wallet_balance",
         }
     for response in (added, listed):
         assert "groups-privacy@example.com" not in response.text

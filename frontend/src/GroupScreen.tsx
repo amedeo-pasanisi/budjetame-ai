@@ -8,9 +8,11 @@ import {
   fetchWallets,
   formatEuros,
   formatLedgerDate,
+  formatSignedEuros,
   type Category,
   type Group,
   type GroupMember,
+  type TallyRow,
   type Wallet,
 } from './api'
 import { useDataVersion } from './api/dataVersion'
@@ -48,6 +50,14 @@ type ModalDraft = { kind: 'add' } | { kind: 'edit'; member: GroupMember }
  * it, all Member names — and enters one the Account paid through the
  * Shared Expense modal, which needs the Account's Wallets and Categories
  * for its own side (ADR-0039).
+ *
+ * Since issue #144 each Shared Expense says every Member's side in one
+ * word — pending, Approved, not concerned, not on the app — which is all
+ * the page tells about another Account's ledger (ADR-0037); the Group
+ * Tally lists every pair of Members with the net of their Shares, labelled
+ * as what the Group generated; and beside each other Member stands the
+ * Balance of the Account's own Contact Wallet for them, the figure that is
+ * really outstanding (ADR-0038).
  *
  * Since issue #145 the page ends with Leave: the Account releases its
  * claim and is taken back to its Wallets, where the Group is no longer
@@ -105,6 +115,24 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
 
   const memberName = (memberId: number | null) =>
     group?.members.find((member) => member.id === memberId)?.name ?? null
+
+  // One pair of the Group Tally, said from the side of whoever paid more
+  // for the other (ADR-0038). Never worded as a balance, a debt or what is
+  // owed: it is what the Group generated, and repayments do not enter it.
+  const tallyLine = (row: TallyRow) => {
+    const first = memberName(row.member_id) ?? ''
+    const second = memberName(row.other_member_id) ?? ''
+    const net = Number.parseFloat(row.amount)
+    if (net === 0) return formatMessage({ id: 'group.tally.nothing' }, { first, second })
+    return formatMessage(
+      { id: 'group.tally.more' },
+      {
+        payer: net > 0 ? first : second,
+        other: net > 0 ? second : first,
+        amount: formatEuros(row.amount.replace(/^-/, '')),
+      },
+    )
+  }
 
   const handleRemoved = (memberId: number) => {
     setGroup((current) =>
@@ -164,7 +192,18 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
                       <span className="block truncate font-medium text-slate-900">
                         {member.name}
                       </span>
-                      <span className="block text-xs text-slate-500">{statusLabel(member)}</span>
+                      <span className="block text-xs text-slate-500">
+                        {statusLabel(member)}
+                        {member.wallet_balance != null && (
+                          <>
+                            {' · '}
+                            {formatMessage(
+                              { id: 'group.member.walletBalance' },
+                              { amount: formatSignedEuros(member.wallet_balance) },
+                            )}
+                          </>
+                        )}
+                      </span>
                     </span>
                     <button
                       type="button"
@@ -253,12 +292,48 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
                           </li>
                         ))}
                       </ul>
+                      {sharedExpense.sides !== undefined && (
+                        <ul
+                          aria-label={formatMessage({ id: 'group.sharedExpense.sides' })}
+                          className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500"
+                        >
+                          {sharedExpense.sides.map((side) => (
+                            <li key={side.member_id}>
+                              {formatMessage(
+                                { id: 'group.sharedExpense.side' },
+                                {
+                                  name: memberName(side.member_id) ?? '',
+                                  state: formatMessage({ id: `group.side.${side.state}` }),
+                                },
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </li>
                   )
                 })}
               </ul>
             )}
           </section>
+
+          {(group.tally ?? []).length > 0 && (
+            <section aria-labelledby="group-tally" className="mt-6">
+              <h3 id="group-tally" className="text-sm font-medium text-slate-700">
+                {formatMessage({ id: 'group.tally' })}
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                {formatMessage({ id: 'group.tally.hint' })}
+              </p>
+              <ul className="mt-2 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-4 text-sm text-slate-700 shadow-sm">
+                {(group.tally ?? []).map((row) => (
+                  <li key={`${row.member_id}-${row.other_member_id}`} className="py-2">
+                    {tallyLine(row)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <GroupInvitationSection group={group} onChanged={handleChanged} />
 

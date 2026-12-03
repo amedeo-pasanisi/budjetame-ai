@@ -15,6 +15,7 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
+from test_group_tally import _sides
 from test_shared_expense_bundles import _enter
 from test_shared_expenses import (
     Auth,
@@ -119,6 +120,8 @@ async def test_leaving_keeps_the_member_with_its_shares_and_payments_now_unclaim
     }
     assert by_description["Taxi"]["payer_member_id"] == member["id"]
     assert _shares(page, by_description["Taxi"]) == {"Ame": "15.00", "Marco": "15.00"}
+    # His side is nobody's any more: the Group says no word about a ledger.
+    assert _sides(page, by_description["Dinner"])["Marco"] == "unclaimed"
     # A Member with history is still never removed, claimed or not.
     removed = await client.delete(
         f"/groups/{group['id']}/members/{member['id']}", headers=ame
@@ -265,6 +268,12 @@ async def test_an_account_can_rejoin_through_the_link_and_claim_the_same_member_
         "new",
     )
     assert pending["wallet_id"] == _member(rejoined, "Ame")["wallet_id"]
+    # The Group says the same of his side as before he left.
+    states = {
+        entry["description"]: _sides(rejoined, entry)["Marco"]
+        for entry in rejoined["shared_expenses"]
+    }
+    assert states == {"Dinner": "approved", "Coffee": "pending"}
 
 
 async def test_another_account_can_claim_the_member_someone_left(
