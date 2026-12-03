@@ -100,6 +100,10 @@ _Avoid_: free spending, unlinked expense, fun spending
 A user-defined label that groups Transactions of one type. Each Category is either expense-only or income-only and can only be attached to Transactions of that type. Names are unique case-insensitively within their type: an expense "Food" and an income "Food" can coexist.
 _Avoid_: tag, label, group
 
+**Uncategorized**:
+An Expense or an Income that has no Category, whether none was chosen or its Category was deleted. A Transfer or an Opening Balance is never Uncategorized: it can never carry a Category, so it is not missing one.
+_Avoid_: no category, none, unassigned, other
+
 **Description**:
 A free-text note a user attaches to a Transaction, optional and up to 500 characters. A blank or missing description is treated as the same value (e.g. by import duplicates).
 _Avoid_: note, memo, reference
@@ -161,7 +165,7 @@ A generated .xlsx of the Account's Transactions in the import template's format,
 _Avoid_: dump, statement
 
 **Ledger jump**:
-What a Wallet, Category, or Recurring definition row's whole-surface tap does: it opens the Transactions tab with the ledger already filtered to exactly that Wallet, that Category, or — for a Recurring Cost or Recurring Income — that definition's linked Transactions — the previous filters, search, and open Filters panel are all reset by the jump, and a Frozen Wallet's history lands read-only. Editing the row is the card's separate trailing Edit button, never the tap itself.
+What a Wallet, Category, or Recurring definition row's whole-surface tap does: it opens the Transactions tab with the ledger already filtered to exactly that Wallet, that Category, or — for a Recurring Cost or Recurring Income — that definition's linked Transactions — the previous filters, search, and open Filters panel are all reset by the jump, and a Frozen Wallet's history lands read-only. Editing the row is the card's separate trailing Edit button, never the tap itself. A Category row under the dashboard's category pie, on the Expenses or the Incomes side, jumps too, and that jump also carries the month the pie is showing, as the ledger's date range from the month's first day to its last, so the ledger lists the Transactions behind the row's figure. The pie's Uncategorized row jumps as well, to that month's Uncategorized Expenses or Uncategorized Incomes, whichever side was showing. The month is copied once: afterwards the pie's month and the ledger's dates change independently. A jump from the Categories screen carries no dates.
 _Avoid_: transactions filtering on card tap, row-tap filter, filter shortcut
 
 ### Assistant
@@ -238,6 +242,7 @@ _Avoid_: language setting, regional format, i18n setting
 - A Place is attached to a Geographic Location by a name-search pick or a tap on the Google map; a coordinates-only pick (Leaflet tap, GPS), an import, or removing the Location clears it.
 - An import row is a Duplicate when date, amount, type, wallet(s), category, and description all match an existing Transaction or an earlier row of the same file; a blank description matches a missing one.
 - Searching the ledger matches Transactions whose Description contains the needle, case-insensitively (accents must match exactly), combined with any other filters.
+- The ledger can be filtered by Transaction type — Expense, Income, Transfer or Opening Balance; none chosen shows every type — and by Category, where the choice is every Category, one Category, or Uncategorized. The two never contradict each other: a chosen type leaves only the Categories of that type to choose from, and none at all for Transfer and Opening Balance; a chosen Category leaves only its own type to choose from, and Uncategorized only Expense and Income.
 - Transaction dates are stored as UTC timestamps; months and years for reporting are bucketed in Europe/Rome, the app's single fixed timezone.
 - Recurring Costs and Recurring Incomes carry no Wallet and no Category: the Wallet and Category of a linked Transaction are chosen at Transaction creation time.
 - An Expense links to at most one Recurring Cost; linking pays exactly one Occurrence, the oldest Unpaid one — never a Skipped one; un-skipping comes first — pinned at link time and never reassigned by later date edits. Unlinking or deleting the Expense frees the Occurrence. An Income links to at most one Recurring Income under the same contract. A Transfer links under the same contract only when its legs are exactly one own Wallet and one Contact Wallet, and the direction picks the kind: from a Contact Wallet a Recurring Income (money in), to a Contact Wallet a Recurring Cost (money out). Own↔own and Contact↔Contact Transfers never qualify, and an edit that would leave a link on a no-longer-qualifying Transfer is rejected with a rule error naming the problem — never silently severed; unlinking always succeeds (ADR-0027).
