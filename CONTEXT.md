@@ -191,13 +191,13 @@ For two Members of a Group, the net of what each paid for the other's Shares in 
 _Avoid_: balance, group balance, debt, settlement, who owes whom
 
 **Draft Shared Expense**:
-A Shared Expense the Assistant wrote from a Dictation or a typed sentence, not yet in its Group: only the Account that dictated it sees it, pinned with its Draft Transactions. Approve enters it into the Group as if typed in the form — creating that Account's own Transactions when it is the payer, and opening the form when the paying Wallet or anything else is missing; Discard removes it and no one else ever knew. Unless told otherwise it is split equally among all the Group's Members.
+A Shared Expense the Assistant wrote from a Dictation or a typed sentence, not yet in its Group: only the Account that dictated it sees it, pinned with its Draft Transactions. Approve enters it into the Group as if typed in the form — creating that Account's own Transactions when it is the payer, and opening the form when the paying Wallet or anything else is missing; Discard removes it and no one else ever knew. Unless told otherwise it is split equally among all the Group's Members — the ones it has when it is Approved. The Assistant corrects or discards it within the open conversation, like a Draft Transaction. In Italian the term is "Bozza di spesa condivisa".
 _Avoid_: draft split, pending expense, proposed expense
 
 ### Assistant
 
 **Assistant**:
-The conversational agent, reachable from every tab, that turns what the user says or types — in the Account's Locale — into Draft Transactions, or into a Draft Shared Expense when it names a Group. It writes a Draft Transaction at once with what it understood, answers in writing with a one-line summary of each, asks at most one question and only when a spoken name matches more than one existing Wallet, Category or Recurring definition, and corrects or discards the Draft Transactions of the open conversation on request ("no, it was 5 euro", "scrap that"). It never creates a Transaction, a Wallet or a Category, and it never speaks aloud.
+The conversational agent, reachable from every tab, that turns what the user says or types — in the Account's Locale — into Draft Transactions, or into a Draft Shared Expense when it names a Group. It writes a Draft Transaction at once with what it understood, answers in writing with a one-line summary of each, asks at most one question and only when a spoken name matches more than one existing Wallet, Category, Recurring definition, Group or Member of a Group, and corrects or discards the Draft Transactions and Draft Shared Expenses of the open conversation on request ("no, it was 5 euro", "scrap that"). It never creates a Transaction, a Wallet or a Category, and it never speaks aloud.
 _Avoid_: vocal assistant, voice assistant, chatbot, bot, agent
 
 **Dictation**:

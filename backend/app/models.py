@@ -695,3 +695,70 @@ class Share(Base):
     )
     member_id: Mapped[int] = mapped_column(ForeignKey("group_members.id"), index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+
+class DraftSharedExpense(Base):
+    """A Shared Expense the Account's Assistant wrote, not yet in its Group
+    (CONTEXT.md "Draft Shared Expense", issue #149, ADR-0036/0039): the
+    fields of a Shared Expense, any of which may still be missing, plus the
+    author's own side — the Wallet they paid with and the Category of their
+    own Share. It is the author's own data, scoped to the Account like a
+    Draft Transaction: no Group read ever selects from this table, so
+    nothing here reaches another Account before Approve.
+
+    The references are ON DELETE SET NULL, like a Draft Transaction's: a
+    Group that is gone, a Member removed, a Wallet deleted or a Restore
+    leaves the Draft in place with that field missing, and the Shared
+    Expense rules judge it at Approve time."""
+
+    __tablename__ = "draft_shared_expenses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("groups.id", ondelete="SET NULL"), index=True
+    )
+    date: Mapped[OccurrenceDate | None] = mapped_column(Date)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    description: Mapped[str | None] = mapped_column(Text)
+    payer_member_id: Mapped[int | None] = mapped_column(
+        ForeignKey("group_members.id", ondelete="SET NULL"), index=True
+    )
+    wallet_id: Mapped[int | None] = mapped_column(
+        ForeignKey("wallets.id", ondelete="SET NULL"), index=True
+    )
+    category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class DraftShare(Base):
+    """A Member a Draft Shared Expense says it was for (issue #149). No row
+    at all is the default: everyone in the Group, equally, whoever its
+    Members are at Approve. Rows without an amount are an equal split among
+    those Members only; rows with one are typed Shares. A Draft's rows are
+    all of one kind."""
+
+    __tablename__ = "draft_shared_expense_shares"
+    __table_args__ = (
+        Index(
+            "uq_draft_shared_expense_shares_draft_member",
+            "draft_shared_expense_id",
+            "member_id",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    draft_shared_expense_id: Mapped[int] = mapped_column(
+        ForeignKey("draft_shared_expenses.id", ondelete="CASCADE"), index=True
+    )
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("group_members.id", ondelete="CASCADE"), index=True
+    )
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))

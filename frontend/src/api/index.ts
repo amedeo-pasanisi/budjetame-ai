@@ -138,6 +138,14 @@ export {
 } from './assistant'
 
 export {
+  type DraftSharedExpense,
+  type DraftSharedExpenseApproval,
+  approveDraftSharedExpense,
+  discardDraftSharedExpense,
+  fetchDraftSharedExpenses,
+} from './draftSharedExpenses'
+
+export {
   type DraftBundleChoices,
   type DraftTransaction,
   type DraftTransactionInput,

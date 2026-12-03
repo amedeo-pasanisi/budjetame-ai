@@ -9,6 +9,32 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Groups: dictate a split to the Assistant** (#149, slice of #138;
+  ADR-0035, ADR-0036, ADR-0039): say or type "I paid sixty for dinner with
+  the Sardinia group" and the Assistant writes a Draft Shared Expense — the
+  Group, the amount, the day, who paid and who it was for — pinned in the
+  Drafts block above the ledger with your Draft Transactions. Only you see
+  it: nothing enters the Group, no other Account gets a Draft and nobody is
+  told anything until you Approve. Unless you say otherwise it is split
+  equally among all the Group's Members (the ones it has when you
+  Approve); "just me and Bea" or each person's amount is kept as said.
+  Approve enters it into the Group exactly as if you had typed it in the
+  Shared Expense form — when you are the one who paid, your own
+  Transactions are created at that moment, and everyone else it concerns
+  receives their Draft. When the Wallet you paid with, the Group or
+  anything else is missing or refused, Approve opens the Shared Expense
+  form pre-filled with what was understood, and its Save approves; a Draft
+  that names no Group asks for the Group first. Edit opens the same form
+  directly, Discard drops the Draft and nobody else ever knew. Within the
+  open conversation the Assistant corrects it ("no, it was seventy", "Bea
+  paid") or discards it ("scrap that"), and it asks its one question when
+  a spoken name fits more than one Group or more than one Member. The
+  Assistant is given the names of your Groups and of their Members — never
+  an email or anything else about another Account — only when you are in a
+  Group, and it can only ever write the Draft, never a Shared Expense. New
+  endpoints: `GET /draft-shared-expenses`, `PATCH` and `DELETE
+  /draft-shared-expenses/{id}`, `POST /draft-shared-expenses/{id}/approve`.
+  English and Italian.
 - **Groups: what others do shows up without a reload** (#148, slice of
   #138; ADR-0037, ADR-0022): with the app open, a Draft that arrives from
   a Shared Expense, a Member added, renamed, removed or claimed, a new

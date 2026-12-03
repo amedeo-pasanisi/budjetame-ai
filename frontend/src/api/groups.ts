@@ -217,6 +217,27 @@ export async function resolveGroupMember(
   return (await response.json()) as Group
 }
 
+/** The wire body of a Shared Expense, as the create endpoint and the
+ * Approve of a Draft Shared Expense (issue #149) both take it. */
+export function sharedExpenseBody(input: SharedExpenseInput): Record<string, unknown> {
+  return {
+    date: input.date,
+    amount: input.amount,
+    description: input.description,
+    payer_member_id: input.payerMemberId,
+    ...(input.shares !== undefined
+      ? {
+          shares: input.shares.map((share) => ({
+            member_id: share.memberId,
+            amount: share.amount,
+          })),
+        }
+      : { member_ids: input.memberIds }),
+    wallet_id: input.walletId,
+    category_id: input.categoryId,
+  }
+}
+
 /** Enter a Shared Expense (issues #141, #142); answers the whole Group.
  * Paid by the caller, their own Transactions exist at once and every other
  * Account it was for receives a Draft Transaction; paid by another Member,
@@ -230,22 +251,7 @@ export async function createSharedExpense(
   const response = await request(`/groups/${groupId}/shared-expenses`, {
     method: 'POST',
     token,
-    json: {
-      date: input.date,
-      amount: input.amount,
-      description: input.description,
-      payer_member_id: input.payerMemberId,
-      ...(input.shares !== undefined
-        ? {
-            shares: input.shares.map((share) => ({
-              member_id: share.memberId,
-              amount: share.amount,
-            })),
-          }
-        : { member_ids: input.memberIds }),
-      wallet_id: input.walletId,
-      category_id: input.categoryId,
-    },
+    json: sharedExpenseBody(input),
     errorMessage: 'Could not save shared expense',
     readDetail: true,
   })

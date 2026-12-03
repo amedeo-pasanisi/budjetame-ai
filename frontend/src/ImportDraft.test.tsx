@@ -32,6 +32,7 @@ vi.mock('./api', () => ({
   fetchRecurringCosts: vi.fn().mockResolvedValue([]),
   fetchRecurringIncomes: vi.fn().mockResolvedValue([]),
   fetchTransactions: vi.fn(),
+  fetchDraftSharedExpenses: vi.fn(async () => []),
   fetchDraftTransactions: vi.fn().mockResolvedValue([]),
   discardDraftTransaction: vi.fn(),
   approveDraftTransaction: vi.fn(),
