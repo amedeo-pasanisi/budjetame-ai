@@ -272,7 +272,11 @@ class MemberOut(BaseModel):
     the caller's active Contact Wallet with the Member's name, to be
     confirmed as the same person or not — null when the Member is resolved,
     and when the name is held by a Wallet that cannot stand for it, so only
-    another Wallet name can be typed."""
+    another Wallet name can be typed. `wallet_balance` is the Balance of
+    that Contact Wallet in the caller's own ledger (issue #144): what is
+    really outstanding between the two, across every Group and outside
+    them (ADR-0038) — null where `wallet_id` is. Nobody else's Balance is
+    ever sent."""
 
     id: int
     name: str
@@ -281,6 +285,12 @@ class MemberOut(BaseModel):
     is_me: bool
     wallet_id: int | None
     match_wallet_id: int | None = None
+    wallet_balance: Decimal | None = None
+
+    @field_validator("wallet_balance")
+    @classmethod
+    def _balance_in_euros(cls, value: Decimal | None) -> Decimal | None:
+        return None if value is None else value.quantize(Decimal("0.01"))
 
 
 class GroupSummaryOut(BaseModel):
@@ -303,11 +313,42 @@ class ShareOut(BaseModel):
         return value.quantize(Decimal("0.01"))
 
 
+class SideOut(BaseModel):
+    """One Member's side of a Shared Expense (issue #144): whether that
+    Member's ledger has caught up with it. `pending`: the Account has not
+    Approved it, or a correction, yet; `approved`: its Transactions stand;
+    `not_concerned`: the Member neither paid nor has a Share; `unclaimed`:
+    no Account claimed the Member, so there is no ledger to reach. The one
+    word is all an Account learns about another Account's ledger
+    (ADR-0037)."""
+
+    member_id: int
+    state: Literal["pending", "approved", "not_concerned", "unclaimed"]
+
+
+class TallyOut(BaseModel):
+    """One pair's Group Tally (issue #144, ADR-0038): what `member_id` paid
+    for `other_member_id`'s Shares in this Group minus the reverse — above
+    zero when the first paid more for the second. What the Group generated
+    between the two, never what is outstanding: a repayment enters no
+    Group and does not move it."""
+
+    member_id: int
+    other_member_id: int
+    amount: Decimal
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_in_euros(cls, value: Decimal) -> Decimal:
+        return value.quantize(Decimal("0.01"))
+
+
 class SharedExpenseOut(BaseModel):
     """A Shared Expense as every Account in the Group sees it (issue #141):
     its day, amount and Description, the Member who paid, each Share in
     Member order, and the Members who entered and last changed it — Members,
-    never Accounts (ADR-0037); null once that Member was removed."""
+    never Accounts (ADR-0037); null once that Member was removed. `sides`
+    has one entry per Member of the Group, in Member order (issue #144)."""
 
     id: int
     date: str
@@ -317,6 +358,7 @@ class SharedExpenseOut(BaseModel):
     entered_by_member_id: int | None
     changed_by_member_id: int | None
     shares: list[ShareOut]
+    sides: list[SideOut] = []
 
     @field_validator("amount")
     @classmethod
@@ -327,14 +369,16 @@ class SharedExpenseOut(BaseModel):
 class GroupOut(BaseModel):
     """A Group's page: its name, its Members in Member order, the token of
     its invitation link (issue #140) — every Account in the Group may read,
-    send and revoke it — and its Shared Expenses, newest day first (issue
-    #141)."""
+    send and revoke it — its Shared Expenses, newest day first (issue
+    #141), and its Group Tally: one entry for every pair of Members, the
+    earlier in Member order first (issue #144)."""
 
     id: int
     name: str
     invitation_token: str
     members: list[MemberOut]
     shared_expenses: list[SharedExpenseOut] = []
+    tally: list[TallyOut] = []
 
 
 class InvitationMemberOut(BaseModel):

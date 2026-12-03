@@ -190,6 +190,7 @@ async def test_the_group_page_lists_a_shared_expense_with_its_payer_shares_and_a
             "entered_by_member_id",
             "changed_by_member_id",
             "shares",
+            "sides",
         }
         assert "account" not in str(page) and "@" not in str(page)
 
@@ -835,9 +836,14 @@ async def test_a_restore_leaves_the_shared_expense_and_my_pending_draft_in_place
     assert kept["wallet_id"] == _member(page, "Ame")["wallet_id"] != old_wallet
     approved = await client.post(f"/draft-transactions/{kept['id']}/approve", headers=marco)
     assert approved.status_code == 201, approved.text
-    assert (await _read_group(client, ame, group["id"]))["shared_expenses"] == page[
-        "shared_expenses"
-    ]
+    # The shared record is as it was; only my side moved, by my own Approve
+    # (issue #144).
+    (before,) = page["shared_expenses"]
+    (after,) = (await _read_group(client, ame, group["id"]))["shared_expenses"]
+    marco_id = _member(page, "Marco")["id"]
+    assert {**after, "sides": None} == {**before, "sides": None}
+    assert {side["member_id"]: side["state"] for side in before["sides"]}[marco_id] == "pending"
+    assert {side["member_id"]: side["state"] for side in after["sides"]}[marco_id] == "approved"
 
 
 async def test_restored_transactions_no_longer_remember_their_shared_expense(

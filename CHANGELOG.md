@@ -120,6 +120,20 @@ here and on GitHub Releases.
   the amount. Served by `POST /draft-transactions/approve-bundle` and by
   `shares` on `POST /groups/{id}/shared-expenses`; a line of a payer's
   bundle can no longer be Approved alone. English and Italian.
+- **Groups: each Member's side and the Group Tally** (#144, slice of
+  #138; ADR-0037, ADR-0038): on a Group's page every Shared Expense now
+  says each Member's side in one word — Pending, Approved, Not concerned
+  (neither paid nor has a Share) or Not on the app (nobody claimed the
+  Member) — so you can see whose ledger has not caught up; that word is
+  all you learn about another Account's ledger. A new Group tally section
+  lists every pair of Members with who paid how much more for the other's
+  Shares in this Group. It is what the Group generated, not what is
+  outstanding: repayments never enter it, so it does not go back to zero
+  when someone pays, and deleted Shared Expenses do not count. The real
+  figure sits beside each other Member: the Balance of your own Contact
+  Wallet for them. All three are derived on every read of
+  `GET /groups/{id}` (`shared_expenses[].sides`, `tally`,
+  `members[].wallet_balance`) and never stored. English and Italian.
 
 - **Groups: what you record with a Member reaches them** (#146, slice of
   #138; ADR-0038, ADR-0039): a Transaction you record by hand on the
