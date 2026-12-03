@@ -190,6 +190,7 @@ async def test_the_group_page_lists_a_shared_expense_with_its_payer_shares_and_a
             "entered_by_member_id",
             "changed_by_member_id",
             "shares",
+            "sides",
         }
         assert "account" not in str(page) and "@" not in str(page)
 

@@ -10,6 +10,8 @@ that does not exist (ADR-0037, the Group-side twin of ADR-0003). No response
 carries another Account's email or id. A broken rule answers 422 with the
 message as `detail`, a taken name 409, like every other resource."""
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -31,10 +33,13 @@ from app.schemas import (
     SharedExpenseCreate,
     SharedExpenseOut,
     ShareOut,
+    SideOut,
+    TallyOut,
 )
 from app.services import groups as group_service
 from app.services import scoping
 from app.services import shared_expenses as shared_expense_service
+from app.services import wallets as wallet_service
 from app.services.transactions import TransactionRuleError
 
 router = APIRouter(prefix="/groups", tags=["groups"])
@@ -66,7 +71,13 @@ def _member_or_403(session: Session, group: Group, member_id: int) -> GroupMembe
 
 def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
     """The Group as the caller sees it. `claimed` and `is_me` are all that
-    is said about who claimed a Member: the claimer's id never leaves."""
+    is said about who claimed a Member: the claimer's id never leaves.
+    Beside each other Member goes the Balance of the caller's own Contact
+    Wallet for it, and on each Shared Expense every Member's side in one
+    word (issue #144)."""
+    balances = wallet_service.wallet_balances(session, account.id)
+    shared_expenses = shared_expense_service.shared_expenses_of(session, group)
+    sides = shared_expense_service.side_states(session, group, shared_expenses)
     return GroupOut(
         id=group.id,
         name=group.name,
@@ -80,6 +91,11 @@ def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
                 is_me=view.member.account_id == account.id,
                 wallet_id=view.wallet_id,
                 match_wallet_id=view.match_wallet_id,
+                wallet_balance=(
+                    None
+                    if view.wallet_id is None
+                    else balances.get(view.wallet_id, Decimal("0.00"))
+                ),
             )
             for view in group_service.members_for(session, account.id, group)
         ],
@@ -96,8 +112,20 @@ def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
                     ShareOut(member_id=share.member_id, amount=share.amount)
                     for share in view.shares
                 ],
+                sides=[
+                    SideOut(member_id=member_id, state=state.value)
+                    for member_id, state in sides[view.shared_expense.id].items()
+                ],
             )
-            for view in shared_expense_service.shared_expenses_of(session, group)
+            for view in shared_expenses
+        ],
+        tally=[
+            TallyOut(
+                member_id=row.member_id,
+                other_member_id=row.other_member_id,
+                amount=row.amount,
+            )
+            for row in shared_expense_service.group_tally(session, group, shared_expenses)
         ],
     )
 
