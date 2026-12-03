@@ -28,6 +28,9 @@ type TransactionModalProps = {
    * ADR-0036), passed through to the form: the rule a one-tap Approve
    * broke. */
   initialError?: string | null
+  /** Passed through to the form (issue #141): the Draft came from a Shared
+   * Expense, so its type, amount, date and Wallets cannot change. */
+  fixedByOrigin?: boolean
   onSaved: (transaction: Transaction) => void
   /** Called with the deleted Transaction after a successful single-tap delete
    * (ADR-0031). The screen pushes it into the undo buffer. */
@@ -74,6 +77,7 @@ export function TransactionModal({
   initialValues = null,
   save,
   initialError = null,
+  fixedByOrigin = false,
   onSaved,
   onDeleted,
   onClose,
@@ -101,6 +105,7 @@ export function TransactionModal({
         initialValues={initialValues}
         save={save}
         initialError={initialError}
+        fixedByOrigin={fixedByOrigin}
         onSaved={onSaved}
         onDeleted={onDeleted}
         onCancel={onClose}

@@ -429,7 +429,13 @@ async def test_no_group_response_exposes_an_account_email_or_id(
     )
     listed = await client.get("/groups", headers=auth)
 
-    assert set(added.json()) == {"id", "name", "invitation_token", "members"}
+    assert set(added.json()) == {
+        "id",
+        "name",
+        "invitation_token",
+        "members",
+        "shared_expenses",
+    }
     for member in added.json()["members"]:
         assert set(member) == {
             "id",

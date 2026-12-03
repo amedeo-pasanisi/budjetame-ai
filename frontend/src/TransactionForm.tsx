@@ -86,6 +86,11 @@ type TransactionFormProps = {
    * fields alone cannot show. Cleared by the next Save attempt like any
    * banner message. */
   initialError?: string | null
+  /** True when the form completes a Draft Transaction that came from a
+   * Shared Expense (issue #141, ADR-0039): the type, amount, date and
+   * Wallets are what the Shared Expense says and cannot be changed here —
+   * the Category and the rest stay the Account's own to set. */
+  fixedByOrigin?: boolean
   onSaved: (transaction: Transaction) => void
   /** Called with the full Transaction after a successful single-tap delete
    * (ADR-0031). The screen uses it to populate the undo buffer. */
@@ -216,6 +221,7 @@ export function TransactionForm({
   initialValues = null,
   save,
   initialError = null,
+  fixedByOrigin = false,
   onSaved,
   onDeleted,
   onCancel,
@@ -678,7 +684,7 @@ export function TransactionForm({
         {formatMessage({ id: isEditing ? 'txForm.title.edit' : 'txForm.title.new' })}
       </h3>
 
-      <TypeSelector active={type} disabled={isEditing} onSelect={setType} />
+      <TypeSelector active={type} disabled={isEditing || fixedByOrigin} onSelect={setType} />
 
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -693,6 +699,7 @@ export function TransactionForm({
             type="text"
             inputMode="decimal"
             required
+            disabled={fixedByOrigin}
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
             placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
@@ -709,6 +716,7 @@ export function TransactionForm({
             id="tx-date"
             type="date"
             required
+            disabled={fixedByOrigin}
             value={date}
             onChange={(event) => setDate(event.target.value)}
             {...fieldErrorProps('date', errors)}
@@ -723,7 +731,7 @@ export function TransactionForm({
           wallets={assignableWallets}
           sourceWalletId={sourceWalletId}
           destinationWalletId={destinationWalletId}
-          disabled={isEditing}
+          disabled={isEditing || fixedByOrigin}
           onSourceChange={setSourceWalletId}
           onDestinationChange={setDestinationWalletId}
           onAdd={(target) => onAddWallet(target, type)}
@@ -734,7 +742,7 @@ export function TransactionForm({
           wallets={assignableWallets}
           type={type}
           value={walletId}
-          disabled={isEditing}
+          disabled={isEditing || fixedByOrigin}
           onChange={setWalletId}
           onAdd={() => onAddWallet('wallet', type)}
           errors={errors}

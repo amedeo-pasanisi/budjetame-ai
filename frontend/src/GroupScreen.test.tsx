@@ -35,6 +35,7 @@ vi.mock('./api', () => {
     apiErrorMessage: (error: unknown, conflict: string, fallback: string) =>
       error instanceof ApiError && error.status === 409 ? conflict : fallback,
     fetchWallets: vi.fn(),
+    fetchCategories: vi.fn(async () => []),
     fetchGroup: vi.fn(),
     addGroupMember: vi.fn(),
     renameGroupMember: vi.fn(),

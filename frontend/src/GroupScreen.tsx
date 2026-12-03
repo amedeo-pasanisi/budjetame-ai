@@ -3,8 +3,12 @@ import { useIntl } from 'react-intl'
 
 import {
   TOKEN_KEY,
+  fetchCategories,
   fetchGroup,
   fetchWallets,
+  formatEuros,
+  formatLedgerDate,
+  type Category,
   type Group,
   type GroupMember,
   type Wallet,
@@ -13,6 +17,7 @@ import { useDataVersion } from './api/dataVersion'
 import { GroupInvitationSection } from './GroupInvitationSection'
 import { MemberLinkPrompt } from './MemberLinkPrompt'
 import { MemberModal } from './MemberModal'
+import { SharedExpenseModal } from './SharedExpenseModal'
 
 /** The Member modal's draft: add a Member, or edit (rename, remove) one.
  * Null means the modal is closed. */
@@ -35,14 +40,22 @@ type ModalDraft = { kind: 'add' } | { kind: 'edit'; member: GroupMember }
  *
  * The page reads the Account's Wallets too: adding a Member means picking
  * one of the Contact Wallets or typing a new name (ADR-0038), and the
- * form needs them for both. */
+ * form needs them for both.
+ *
+ * Since issue #141 the page lists the Group's Shared Expenses, newest day
+ * first — day, amount, Description, who paid, each Share and who entered
+ * it, all Member names — and enters one the Account paid through the
+ * Shared Expense modal, which needs the Account's Wallets and Categories
+ * for its own side (ADR-0039). */
 export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () => void }) {
   const { formatMessage } = useIntl()
   const token = localStorage.getItem(TOKEN_KEY) ?? ''
   const [group, setGroup] = useState<Group | null>(null)
   const [wallets, setWallets] = useState<Wallet[]>([])
   const [loadError, setLoadError] = useState(false)
+  const [categories, setCategories] = useState<Category[]>([])
   const [modal, setModal] = useState<ModalDraft | null>(null)
+  const [enteringExpense, setEnteringExpense] = useState(false)
   // The cache clock (ADR-0022): a write anywhere — a Member added here
   // creates a Contact Wallet — re-fetches both reads in the background.
   const dataVersion = useDataVersion()
@@ -66,6 +79,13 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
         if (!cancelled) setWallets(data)
       })
       .catch(() => {})
+    // The Category of the Account's own Share; without them the Shared
+    // Expense form still saves, Uncategorized.
+    fetchCategories(token)
+      .then((data) => {
+        if (!cancelled) setCategories(data)
+      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
@@ -75,7 +95,11 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
   const handleChanged = (changed: Group) => {
     setGroup(changed)
     setModal(null)
+    setEnteringExpense(false)
   }
+
+  const memberName = (memberId: number | null) =>
+    group?.members.find((member) => member.id === memberId)?.name ?? null
 
   const handleRemoved = (memberId: number) => {
     setGroup((current) =>
@@ -163,7 +187,85 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
             </ul>
           </section>
 
+          <section aria-labelledby="group-shared-expenses" className="mt-6">
+            <div className="flex items-center justify-between">
+              <h3 id="group-shared-expenses" className="text-sm font-medium text-slate-700">
+                {formatMessage({ id: 'group.sharedExpenses' })}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEnteringExpense(true)}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white"
+              >
+                {formatMessage({ id: 'group.newSharedExpense' })}
+              </button>
+            </div>
+            {(group.shared_expenses ?? []).length === 0 ? (
+              <p className="mt-2 text-sm text-slate-500">
+                {formatMessage({ id: 'group.sharedExpenses.empty' })}
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-3">
+                {(group.shared_expenses ?? []).map((sharedExpense) => {
+                  const enteredBy = memberName(sharedExpense.entered_by_member_id)
+                  return (
+                    <li
+                      key={sharedExpense.id}
+                      className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="min-w-0 truncate font-medium text-slate-900">
+                          {sharedExpense.description}
+                        </span>
+                        <span className="shrink-0 font-semibold text-slate-900">
+                          {formatEuros(sharedExpense.amount)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {formatLedgerDate(sharedExpense.date)}
+                        {' · '}
+                        {formatMessage(
+                          { id: 'group.sharedExpense.paidBy' },
+                          { name: memberName(sharedExpense.payer_member_id) ?? '' },
+                        )}
+                        {enteredBy !== null && (
+                          <>
+                            {' · '}
+                            {formatMessage(
+                              { id: 'group.sharedExpense.enteredBy' },
+                              { name: enteredBy },
+                            )}
+                          </>
+                        )}
+                      </p>
+                      <ul
+                        aria-label={formatMessage({ id: 'group.sharedExpense.shares' })}
+                        className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600"
+                      >
+                        {sharedExpense.shares.map((share) => (
+                          <li key={share.member_id}>
+                            {memberName(share.member_id)} {formatEuros(share.amount)}
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+
           <GroupInvitationSection group={group} onChanged={handleChanged} />
+
+          {enteringExpense && (
+            <SharedExpenseModal
+              group={group}
+              wallets={wallets}
+              categories={categories}
+              onSaved={handleChanged}
+              onClose={() => setEnteringExpense(false)}
+            />
+          )}
 
           {modal !== null && (
             <MemberModal

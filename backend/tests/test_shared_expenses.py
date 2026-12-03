@@ -180,6 +180,18 @@ async def test_the_group_page_lists_a_shared_expense_with_its_payer_shares_and_a
         assert entry["payer_member_id"] == _member(group, "Ame")["id"]
         assert entry["entered_by_member_id"] == _member(group, "Ame")["id"]
         assert _shares(page, entry) == {"Ame": "20.00", "Marco": "20.00", "Chiara": "20.00"}
+        # People are Members here, never Accounts (ADR-0037).
+        assert set(entry) == {
+            "id",
+            "date",
+            "amount",
+            "description",
+            "payer_member_id",
+            "entered_by_member_id",
+            "changed_by_member_id",
+            "shares",
+        }
+        assert "account" not in str(page) and "@" not in str(page)
 
 
 async def test_an_equal_split_gives_the_leftover_cents_one_each_in_member_order(

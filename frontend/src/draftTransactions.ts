@@ -12,6 +12,14 @@ export function draftSignedAmount(draft: DraftTransaction): string | null {
   return draft.amount === null ? null : signAmount(draft.type, draft.amount)
 }
 
+/** True when another person's hand is behind the Draft (ADR-0039, issue
+ * #141): it came from a Shared Expense, not from the Account's own
+ * Assistant. Such a Draft has no Discard and keeps its amount, date and
+ * Wallets. */
+export function draftIsForeign(draft: DraftTransaction): boolean {
+  return draft.origin !== undefined && draft.origin !== 'assistant'
+}
+
 /** True when the Draft's Wallet side is a Transfer's two legs rather than
  * one Wallet: the type says so, or — type unknown — a leg was caught. */
 export function draftIsTransfer(draft: DraftTransaction): boolean {

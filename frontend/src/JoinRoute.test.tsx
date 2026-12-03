@@ -75,6 +75,7 @@ vi.mock('./api', async () => {
     fetchGroup: vi.fn(),
     fetchGroups: vi.fn(async () => []),
     fetchWallets: vi.fn(async () => []),
+    fetchCategories: vi.fn(async () => []),
     resolveGroupMember: vi.fn(),
     revokeGroupInvitation: vi.fn(),
   }
