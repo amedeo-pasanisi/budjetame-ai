@@ -37,7 +37,9 @@ from app.models import (
     RecurringSkip,
     Transaction,
     Wallet,
+    WalletType,
 )
+from app.services import groups
 
 TRANSACTIONS_HEADER = [
     "date",
@@ -613,6 +615,7 @@ def restore_from_backup(
 
     # Build name-to-new-id maps for entity references
     wallet_name_map: dict[str, int] = {}
+    contact_wallets: dict[str, int] = {}
     category_name_type_map: dict[tuple[str, str], int] = {}  # (name.lower(), type) -> id
     cost_name_map: dict[str, int] = {}
     income_name_map: dict[str, int] = {}
@@ -659,6 +662,14 @@ def restore_from_backup(
             session.add(wallet)
             session.flush()
             wallet_name_map[w.name.lower()] = wallet.id
+            if w.type == WalletType.CONTACT.value:
+                contact_wallets[w.name.lower()] = wallet.id
+
+        # The Account's Groups are not in the file and are not rewritten:
+        # its claims stay, and each Member is re-attached to the restored
+        # Contact Wallet of the same name, or left to be asked about
+        # (issue #150, ADR-0037).
+        groups.relink_after_restore(session, account.id, contact_wallets)
 
         # --- Insert Categories (build (name,type)→id map) ---
         for c in categories:
