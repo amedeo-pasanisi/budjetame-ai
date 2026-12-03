@@ -187,6 +187,11 @@ def approve_draft_transaction(
     # now Approved, which its Group sees (issue #148). Any other Draft is
     # the Account's own business and signals nobody.
     signal.shared_expense(transaction.shared_expense_id)
+    # A mirrored Draft turned into the other half of a pair, which the
+    # Account that recorded the Transaction sees as Approved; or a Draft
+    # of one's own Assistant, Approved onto a Member's Contact Wallet, was
+    # mirrored to that Member's Account (issue #146).
+    signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
         account,

@@ -331,3 +331,64 @@ def give_wallet_to_waiting_drafts(
         slot = contact_slot(session, draft)
         if getattr(draft, slot) is None:
             setattr(draft, slot, wallet_id)
+
+
+def other_side(session: Session, transaction: Transaction) -> set[int]:
+    """The Account on the other side of a Transaction's mirror, to signal
+    after a write to it (issue #148): the one holding the pending Draft
+    that mirrors it, or the other half of its pair. Empty for a
+    Transaction that is in no pair."""
+    if transaction.mirror_key is None:
+        return set()
+    pending = session.scalars(
+        select(DraftTransaction.account_id).where(
+            DraftTransaction.mirror_transaction_id == transaction.id
+        )
+    )
+    halves = session.scalars(
+        select(Transaction.account_id).where(
+            Transaction.mirror_key == transaction.mirror_key,
+            Transaction.id != transaction.id,
+        )
+    )
+    return {*pending, *halves}
+
+
+def counterparts(session: Session, account_id: int, *, inbox: bool) -> set[int]:
+    """The other Accounts that see something change when all of this
+    Account's Transactions go at once — a Restore, the Account's deletion
+    (issue #148): those holding a pending mirror of one of them, which
+    goes too, and those holding the other half of a pair, whose side
+    shown stops being Approved. With `inbox`, also the Accounts whose
+    Transactions this Account's own pending mirrored Drafts mirror: the
+    Drafts go with the Account, never with a Restore. To be read before
+    the write."""
+    mine = select(Transaction.id).where(Transaction.account_id == account_id)
+    my_keys = select(Transaction.mirror_key).where(
+        Transaction.account_id == account_id, Transaction.mirror_key.is_not(None)
+    )
+    found = {
+        *session.scalars(
+            select(DraftTransaction.account_id).where(
+                DraftTransaction.mirror_transaction_id.in_(mine)
+            )
+        ),
+        *session.scalars(
+            select(Transaction.account_id).where(
+                Transaction.mirror_key.in_(my_keys),
+                Transaction.account_id != account_id,
+            )
+        ),
+    }
+    if inbox:
+        found.update(
+            session.scalars(
+                select(Transaction.account_id)
+                .join(
+                    DraftTransaction,
+                    DraftTransaction.mirror_transaction_id == Transaction.id,
+                )
+                .where(DraftTransaction.account_id == account_id)
+            )
+        )
+    return found
