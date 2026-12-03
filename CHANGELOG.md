@@ -9,6 +9,23 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Groups: what others do shows up without a reload** (#148, slice of
+  #138; ADR-0037, ADR-0022): with the app open, a Draft that arrives from
+  a Shared Expense, a Member added, renamed, removed or claimed, a new
+  Shared Expense, a revoked invitation link, a side turning Approved and
+  an Account leaving by deletion appear on their own. The app is only told
+  that *something* changed — never what — and then re-reads its own data,
+  exactly as after a write of its own; every open tab and every open
+  device of the Account refreshes. There are no notifications of any kind:
+  nothing is pushed, shown or mailed, and a closed app learns nothing
+  until it is opened. Served by the new `GET /changes`, one Server-Sent
+  Events stream per open app, authenticated with the bearer token like
+  every other request, emitting a bare `changed` event; only the other
+  Accounts of the Group a write touched are signalled, never the Account
+  that made it and never anyone outside. The app reconnects by itself
+  after a drop and re-reads once when it is back; the stream is opened
+  only while signed in and closed on sign out. No new text on screen. Web
+  only for now.
 - **Groups: create a Group and add Members** (#139, first slice of #138;
   ADR-0037, ADR-0038): the Wallets screen has a Groups section listing the
   Groups you are in, and a Group opens into its own page. Creating a Group

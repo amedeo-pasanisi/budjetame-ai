@@ -30,6 +30,35 @@ A behaviour change lands as one vertical slice per tier:
 Module-level docstrings and comments explain the *why* with the ADR number;
 match that register.
 
+## A write another Account sees must signal (ADR-0037, issue #148)
+
+Open apps learn of other Accounts' writes through one stream
+(`GET /changes`) that only says "changed". Nothing reaches it unless the
+handler says so:
+
+- A handler whose write changes a Group, or creates, changes or removes
+  another Account's Draft, takes `signal: ChangeSignal = Depends()`
+  (`backend/app/change_signal.py`) and, **after the service has committed**,
+  calls one of: `signal.group(group)` (anything a Group's page shows),
+  `signal.shared_expense(id)` (same, from a Draft's or Transaction's
+  `shared_expense_id`; `None` is a no-op), `signal.accounts(ids)` (named
+  Accounts, e.g. the owner of a mirror). The caller is never signalled.
+- A write that removes the caller from the Group (leave, Account deletion)
+  collects `group_service.others_in_group(...)` *before* the write and
+  passes it to `signal.accounts` after.
+- Own-data writes (the caller's Wallets, links, Transactions, own Drafts)
+  signal nobody.
+- `backend/tests/test_change_signal.py` fails on any write route it does not
+  know: add the route to `SIGNALLING` (with a test asserting, through the
+  recording notifier, exactly which Accounts are told) or to
+  `OWN_DATA_ONLY`. An existing route that starts reaching other Accounts
+  moves to `SIGNALLING`.
+- The frontend needs nothing per write: `frontend/src/api/changeStream.ts`
+  bumps the cache clock, and a screen that lists the data version in its
+  fetch effect re-reads. `openChangeStream` is a barrel export: a test that
+  renders `AppShell` or `App` lists it in its `vi.mock('./api')`
+  (`openChangeStream: vi.fn(() => () => {})`).
+
 ## Backend tests
 
 - The seam is HTTP: tests call the app through `httpx`; `app.services` is
