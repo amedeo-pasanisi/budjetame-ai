@@ -60,16 +60,20 @@ export type SharedExpense = {
   shares: Share[]
 }
 
-/** A Shared Expense as the form enters it: split equally among
- * `memberIds`. `walletId` and `categoryId` are the author's own side — the
- * Wallet the money left and the Category of their own Share — and reach
- * nobody else. */
+/** A Shared Expense as the form enters it (issues #141, #142): paid by any
+ * Member, for `memberIds` — split equally among them, unless `shares`
+ * gives each one's Share typed by hand (then it is `shares` that is sent,
+ * and they must sum to the amount). `walletId` and `categoryId` are the
+ * author's own side when the author paid — the Wallet the money left and
+ * the Category of their own Share — and reach nobody else; null when
+ * someone else paid. */
 export type SharedExpenseInput = {
   date: string
   amount: string
   description: string
   payerMemberId: number
   memberIds: number[]
+  shares?: { memberId: number; amount: string }[]
   walletId: number | null
   categoryId: number | null
 }
@@ -191,10 +195,11 @@ export async function resolveGroupMember(
   return (await response.json()) as Group
 }
 
-/** Enter a Shared Expense the caller paid (issue #141); answers the whole
- * Group. The caller's own Transactions exist at once; every other Account
- * it was for receives a Draft Transaction. A broken rule is a 422 whose
- * message is the server's. */
+/** Enter a Shared Expense (issues #141, #142); answers the whole Group.
+ * Paid by the caller, their own Transactions exist at once and every other
+ * Account it was for receives a Draft Transaction; paid by another Member,
+ * everyone it concerns — the caller too — receives Drafts and no ledger
+ * changes. A broken rule is a 422 whose message is the server's. */
 export async function createSharedExpense(
   token: string,
   groupId: number,
@@ -208,7 +213,14 @@ export async function createSharedExpense(
       amount: input.amount,
       description: input.description,
       payer_member_id: input.payerMemberId,
-      member_ids: input.memberIds,
+      ...(input.shares !== undefined
+        ? {
+            shares: input.shares.map((share) => ({
+              member_id: share.memberId,
+              amount: share.amount,
+            })),
+          }
+        : { member_ids: input.memberIds }),
       wallet_id: input.walletId,
       category_id: input.categoryId,
     },

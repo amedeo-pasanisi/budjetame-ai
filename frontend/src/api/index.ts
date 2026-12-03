@@ -134,9 +134,11 @@ export {
 } from './assistant'
 
 export {
+  type DraftBundleChoices,
   type DraftTransaction,
   type DraftTransactionInput,
   type DraftTransactionType,
+  approveDraftBundle,
   approveDraftTransaction,
   createDraftTransaction,
   discardDraftTransaction,

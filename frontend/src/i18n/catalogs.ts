@@ -153,6 +153,8 @@ export const enMessages = {
   'drafts.enteredBy': 'entered by {name}',
   'drafts.noDiscard': 'No Discard. Wrong? Talk to {name}: only they can correct or delete it.',
   'drafts.noDiscard.unknown': 'No Discard. Wrong? Talk to whoever entered it in the group.',
+  'drafts.bundle.lines': 'Lines',
+  'drafts.bundle.ownShare': 'your share',
 
   // -- Transaction form --
   'txForm.title.edit': 'Edit transaction',
@@ -852,6 +854,8 @@ export const itMessages: Record<string, string> = {
   'drafts.enteredBy': 'inserita da {name}',
   'drafts.noDiscard': 'Non si può scartare. È sbagliata? Parlane con {name}: solo chi l\'ha inserita può correggerla o eliminarla.',
   'drafts.noDiscard.unknown': 'Non si può scartare. È sbagliata? Parlane con chi l\'ha inserita nel gruppo.',
+  'drafts.bundle.lines': 'Righe',
+  'drafts.bundle.ownShare': 'la tua quota',
 
   // -- Transaction form --
   'txForm.title.edit': 'Modifica transazione',

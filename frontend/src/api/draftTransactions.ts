@@ -44,7 +44,21 @@ export type DraftTransaction = {
   /** The name of the Member who entered the Shared Expense: whom to talk
    * to, since there is no Discard. */
   entered_by?: string | null
+  /** The Member whose Contact Wallet a line of a bundle touches (issue
+   * #142), and their name in the Group. Null on a line of a Shared
+   * Expense is the payer's own Expense: its Wallet, like the source of
+   * the bundle's Transfers, is chosen once at Approve. */
+  contact_member_id?: number | null
+  contact_name?: string | null
   created_at: string
+}
+
+/** What Approving a bundle takes, once for all its lines (issue #142): the
+ * paying Wallet — null when no line leaves a Wallet of one's own — and the
+ * Category of its Expense lines, null to leave them as they are. */
+export type DraftBundleChoices = {
+  walletId: number | null
+  categoryId: number | null
 }
 
 /** The writable fields of a Draft: any subset on create; on update a field
@@ -121,6 +135,31 @@ export async function approveDraftTransaction(
     readDetail: true,
   })
   return (await response.json()) as Transaction
+}
+
+/** Approve a bundle whole (issue #142, ADR-0039): every Draft one Shared
+ * Expense means for the Account becomes a Transaction in one step, with
+ * the paying Wallet and the Category sent once. If any line is refused the
+ * server writes nothing and answers 422 with the rule as `detail`, carried
+ * on the ApiError; a bundle already Approved is a 403. Resolves to the
+ * Transactions, in the bundle's order. */
+export async function approveDraftBundle(
+  token: string,
+  bundleKey: string,
+  choices: DraftBundleChoices,
+): Promise<Transaction[]> {
+  const response = await request('/draft-transactions/approve-bundle', {
+    method: 'POST',
+    token,
+    json: {
+      bundle_key: bundleKey,
+      wallet_id: choices.walletId,
+      category_id: choices.categoryId,
+    },
+    errorMessage: 'Could not approve the bundle',
+    readDetail: true,
+  })
+  return (await response.json()) as Transaction[]
 }
 
 /** Discard (ADR-0036): the Draft is removed, nothing is created, nothing

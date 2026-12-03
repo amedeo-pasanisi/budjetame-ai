@@ -1,9 +1,12 @@
-/** A Draft Transaction that came from a Shared Expense (issue #141,
- * ADR-0039) in the pinned Drafts block: it names the Group and the Member
- * who entered it, has Approve and no Discard, and its form — reached to
- * set the Category — keeps the amount, date and Wallet the Shared Expense
- * fixed. A rule the server refuses the one-tap Approve with is shown in
- * the block: the form could not fix it. The api barrel is mocked. */
+/** A Draft Transaction that came from another person (issue #141,
+ * ADR-0039) as a row of the pinned Drafts block: it names the Group and
+ * the Member who entered it, has Approve and no Discard, and its form —
+ * reached to set the Category — keeps the amount, date and Wallet its
+ * origin fixed. A rule the server refuses the one-tap Approve with is
+ * shown in the block: the form could not fix it. The Drafts of a Shared
+ * Expense carry a bundle key and are a card instead (issue #142,
+ * TransactionsScreen.bundles.test.tsx); the fixture here has none, so it
+ * stays the row every other foreign Draft is. The api barrel is mocked. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
@@ -92,7 +95,7 @@ const fromGroup: DraftTransaction = {
   description: 'Dinner',
   origin: 'shared_expense',
   shared_expense_id: 500,
-  bundle_key: 'shared-expense:500',
+  bundle_key: null,
   purpose: 'new',
   group_id: 7,
   group_name: 'Sardinia',
