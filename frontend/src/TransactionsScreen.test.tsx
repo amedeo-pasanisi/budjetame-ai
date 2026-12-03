@@ -2300,6 +2300,211 @@ describe('TransactionsScreen chrome (issue #92)', () => {
   })
 })
 
+describe('TransactionsScreen type and Uncategorized filters (issue #136)', () => {
+  /** Pick an option of a panel select by what the user reads, never by the
+   * value the screen happens to give it. */
+  const choose = (label: string, option: string) => {
+    const select = screen.getByLabelText(label)
+    const target = within(select).getByRole('option', { name: option }) as HTMLOptionElement
+    fireEvent.change(select, { target: { value: target.value } })
+  }
+  const option = (label: string, name: string) =>
+    within(screen.getByLabelText(label)).getByRole('option', { name }) as HTMLOptionElement
+  const selectedOption = (label: string) =>
+    (screen.getByLabelText(label) as HTMLSelectElement).selectedOptions[0].textContent
+
+  const openPanel = async () => {
+    fetchCategoriesMock.mockResolvedValue([foodCategory, salaryCategory])
+    renderWithIntl(<Harness />)
+    await screen.findByText(/Coffee/)
+    fireEvent.click(screen.getByRole('button', { name: 'Filters ▸' }))
+    await screen.findByLabelText('Type')
+  }
+
+  it('with neither chosen offers every type and the Categories of both types, all selectable', async () => {
+    await openPanel()
+
+    expect(selectedOption('Type')).toBe('All types')
+    for (const name of ['All types', 'Expense', 'Income', 'Transfer', 'Opening Balance']) {
+      expect(option('Type', name)).toBeEnabled()
+    }
+    expect(selectedOption('Category')).toBe('All categories')
+    expect(screen.getByLabelText('Category')).toBeEnabled()
+    for (const name of ['All categories', 'Uncategorized', 'Food', 'Salary']) {
+      expect(option('Category', name)).toBeEnabled()
+    }
+    // Nothing chosen sends nothing: the ledger as it always was.
+    expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {})
+  })
+
+  it('a chosen Type refetches with it and shows a chip whose ✕ clears it', async () => {
+    await openPanel()
+
+    choose('Type', 'Transfer')
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { type: 'transfer' }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Transfer filter' }))
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {}))
+    expect(selectedOption('Type')).toBe('All types')
+    expect(
+      screen.queryByRole('button', { name: 'Remove Transfer filter' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('Uncategorized in the Category filter refetches with it and shows the Category chip', async () => {
+    await openPanel()
+
+    choose('Category', 'Uncategorized')
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { uncategorized: true }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Uncategorized filter' }))
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {}))
+    expect(selectedOption('Category')).toBe('All categories')
+  })
+
+  it('both clear-all actions clear the Type and Uncategorized', async () => {
+    await openPanel()
+
+    choose('Type', 'Income')
+    choose('Category', 'Uncategorized')
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        type: 'income',
+        uncategorized: true,
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all filters' }))
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {}))
+    expect(selectedOption('Type')).toBe('All types')
+    expect(selectedOption('Category')).toBe('All categories')
+
+    choose('Type', 'Expense')
+    choose('Category', 'Uncategorized')
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        type: 'expense',
+        uncategorized: true,
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {}))
+    expect(selectedOption('Type')).toBe('All types')
+    expect(selectedOption('Category')).toBe('All categories')
+  })
+
+  it('a chosen Type leaves only its own Categories selectable, greyed not hidden', async () => {
+    await openPanel()
+
+    choose('Type', 'Expense')
+    expect(option('Category', 'Food')).toBeEnabled()
+    expect(option('Category', 'Salary')).toBeDisabled()
+    expect(option('Category', 'All categories')).toBeEnabled()
+    expect(option('Category', 'Uncategorized')).toBeEnabled()
+
+    choose('Type', 'Income')
+    expect(option('Category', 'Food')).toBeDisabled()
+    expect(option('Category', 'Salary')).toBeEnabled()
+  })
+
+  it('Transfer and Opening Balance disable the Category filter and reset it', async () => {
+    await openPanel()
+
+    for (const type of ['Transfer', 'Opening Balance']) {
+      choose('Type', 'All types')
+      choose('Category', 'Food')
+      choose('Type', type)
+
+      expect(screen.getByLabelText('Category')).toBeDisabled()
+      expect(selectedOption('Category')).toBe('All categories')
+      expect(
+        screen.queryByRole('button', { name: 'Remove Food filter' }),
+      ).not.toBeInTheDocument()
+    }
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        type: 'opening_balance',
+      }),
+    )
+
+    // Back to a type that takes a Category: the filter is usable again.
+    choose('Type', 'Expense')
+    expect(screen.getByLabelText('Category')).toBeEnabled()
+  })
+
+  it('a chosen Category leaves only its own type selectable, and does not set it', async () => {
+    await openPanel()
+
+    choose('Category', 'Salary')
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { categoryId: 2 }),
+    )
+    expect(selectedOption('Type')).toBe('All types')
+    expect(option('Type', 'All types')).toBeEnabled()
+    expect(option('Type', 'Income')).toBeEnabled()
+    for (const name of ['Expense', 'Transfer', 'Opening Balance']) {
+      expect(option('Type', name)).toBeDisabled()
+    }
+  })
+
+  it('Uncategorized leaves Expense and Income selectable', async () => {
+    await openPanel()
+
+    choose('Category', 'Uncategorized')
+    expect(option('Type', 'All types')).toBeEnabled()
+    expect(option('Type', 'Expense')).toBeEnabled()
+    expect(option('Type', 'Income')).toBeEnabled()
+    expect(option('Type', 'Transfer')).toBeDisabled()
+    expect(option('Type', 'Opening Balance')).toBeDisabled()
+  })
+
+  it('the Export carries the Type and Uncategorized like the list', async () => {
+    await openPanel()
+
+    choose('Type', 'Expense')
+    choose('Category', 'Uncategorized')
+    fireEvent.click(screen.getByRole('button', { name: 'Export to Excel' }))
+
+    await waitFor(() =>
+      expect(exportTransactionsMock).toHaveBeenCalledWith('', {
+        type: 'expense',
+        uncategorized: true,
+      }),
+    )
+  })
+
+  it.each<[string, LedgerFilterRequest, Record<string, number>]>([
+    ['Wallet', { kind: 'wallet', id: 1 }, { walletId: 1 }],
+    ['Category', { kind: 'category', id: 2 }, { categoryId: 2 }],
+    ['Recurring Cost', { kind: 'recurring-cost', id: 11 }, { recurringCostId: 11 }],
+    ['Recurring Income', { kind: 'recurring-income', id: 12 }, { recurringIncomeId: 12 }],
+  ])('a %s Ledger jump clears a previously set Type', async (_name, request, expected) => {
+    fetchRecurringCostsMock.mockResolvedValue([rentCost])
+    fetchRecurringIncomesMock.mockResolvedValue([salaryIncome])
+    await openPanel()
+    choose('Type', 'Expense')
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { type: 'expense' }),
+    )
+
+    act(() => {
+      sendLedgerRequest(request)
+    })
+
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', expected),
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Remove Expense filter' }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filters ▸' }))
+    expect(selectedOption('Type')).toBe('All types')
+  })
+})
+
 describe('TransactionsScreen export (US 7.3)', () => {
   it('downloads the full ledger from the panel footer when nothing is filtered', async () => {
     const createObjectURL = vi.fn(() => 'blob:export')

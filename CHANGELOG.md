@@ -5,6 +5,27 @@ All notable changes to Budjetame. Format follows
 [SemVer](https://semver.org/). Each release is a `vX.Y.Z` tag, recorded
 here and on GitHub Releases.
 
+## [Unreleased]
+
+### Added
+
+- **The ledger filters by Transaction type and by Uncategorized** (#136):
+  the Filters panel on the Transactions tab has a Type filter — All types,
+  Expense, Income, Transfer, Opening Balance — and the Category filter has
+  an Uncategorized ("Senza categoria") entry next to All categories: the
+  Expenses and Incomes with no Category, whether none was chosen or it was
+  deleted, never a Transfer or an Opening Balance. Each shows a chip on
+  the filtered line with its own ✕, and both "clear all" actions clear
+  them. The two never contradict each other: a chosen Type greys out the
+  Categories of the other type, Transfer and Opening Balance disable the
+  Category filter and reset it, a chosen Category greys out every Type but
+  its own, and Uncategorized leaves Expense and Income. A Ledger jump from
+  the Wallets, Categories or Recurring screen resets the Type with the
+  other filters. The Export honours both (Opening Balances are never
+  exported, so that Type exports no rows). Served by the new `type` and
+  `uncategorized` parameters of `GET /transactions` and
+  `GET /transactions/export`. Web only for now.
+
 ## [v1.13.0] — 2026-12-02
 
 ### Added

@@ -1570,6 +1570,140 @@ async def test_history_filters_by_category(client: AsyncClient) -> None:
     assert [t["amount"] for t in only_food] == ["5.00"]
 
 
+async def _seed_type_ledger(client: AsyncClient, token: str, topic: str) -> int:
+    """A Wallet holding one row of every shape the type and Uncategorized
+    filters tell apart (issue #136): its Opening Balance (100.00), an
+    Expense with a Category (1.00) and one without (2.00), an Income with a
+    Category (3.00) and one without (4.00), and a Transfer out of it (5.00).
+    The amounts name the rows; `topic` keeps the names unique in the shared
+    database. Returns the Wallet id — every assertion reads back through it."""
+    wallet_id = await _create_wallet(client, token, f"{topic} Wallet", "checking", "100.00")
+    other_id = await _create_wallet(client, token, f"{topic} Other", "checking", "0.00")
+    food = await _create_category(client, token, f"{topic} Food", "expense")
+    salary = await _create_category(client, token, f"{topic} Salary", "income")
+    rows: list[dict[str, Any]] = [
+        {"type": "expense", "amount": "1.00", "date": "2026-09-01",
+         "wallet_id": wallet_id, "category_id": food},
+        {"type": "expense", "amount": "2.00", "date": "2026-09-10", "wallet_id": wallet_id},
+        {"type": "income", "amount": "3.00", "date": "2026-09-11",
+         "wallet_id": wallet_id, "category_id": salary},
+        {"type": "income", "amount": "4.00", "date": "2026-09-20", "wallet_id": wallet_id},
+        {"type": "transfer", "amount": "5.00", "date": "2026-09-12",
+         "source_wallet_id": wallet_id, "destination_wallet_id": other_id},
+    ]
+    for row in rows:
+        response = await client.post("/transactions", json=row, headers=_auth(token))
+        assert response.status_code == 201, response.text
+    return wallet_id
+
+
+async def test_history_filters_by_each_transaction_type(client: AsyncClient) -> None:
+    token = await _login(client)
+    wallet_id = await _seed_type_ledger(client, token, "History Type")
+
+    async def amounts(type: str) -> list[str]:
+        rows = await _list_all(client, token, wallet_id=wallet_id, type=type)
+        assert {t["type"] for t in rows} == {type}
+        return sorted(t["amount"] for t in rows)
+
+    assert await amounts("expense") == ["1.00", "2.00"]
+    assert await amounts("income") == ["3.00", "4.00"]
+    assert await amounts("transfer") == ["5.00"]
+    assert await amounts("opening_balance") == ["100.00"]
+    # None chosen shows every type, exactly as before.
+    everything = await _list_all(client, token, wallet_id=wallet_id)
+    assert len(everything) == 6
+
+
+async def test_history_rejects_an_unknown_type_filter(client: AsyncClient) -> None:
+    token = await _login(client)
+
+    response = await client.get(
+        "/transactions", params={"type": "refund"}, headers=_auth(token)
+    )
+
+    assert response.status_code == 422
+
+
+async def test_history_uncategorized_is_expenses_and_incomes_without_a_category(
+    client: AsyncClient,
+) -> None:
+    token = await _login(client)
+    wallet_id = await _seed_type_ledger(client, token, "History Uncat")
+
+    rows = await _list_all(client, token, wallet_id=wallet_id, uncategorized="true")
+
+    # The Transfer and the Opening Balance carry no Category either, but they
+    # can never carry one, so they are not Uncategorized (CONTEXT.md).
+    assert sorted((t["type"], t["amount"]) for t in rows) == [
+        ("expense", "2.00"),
+        ("income", "4.00"),
+    ]
+
+
+async def test_history_uncategorized_includes_rows_whose_category_was_deleted(
+    client: AsyncClient,
+) -> None:
+    token = await _login(client)
+    wallet_id = await _create_wallet(client, token, "History Uncat Deleted Wallet", "checking")
+    doomed = await _create_category(client, token, "History Uncat Doomed", "expense")
+    created = await client.post(
+        "/transactions",
+        json={"type": "expense", "amount": "6.00", "date": "2026-09-05",
+              "wallet_id": wallet_id, "category_id": doomed},
+        headers=_auth(token),
+    )
+    assert created.status_code == 201
+    assert await _list_all(client, token, wallet_id=wallet_id, uncategorized="true") == []
+
+    deleted = await client.delete(f"/categories/{doomed}", headers=_auth(token))
+    assert deleted.status_code < 300, deleted.text
+
+    rows = await _list_all(client, token, wallet_id=wallet_id, uncategorized="true")
+    assert [t["amount"] for t in rows] == ["6.00"]
+
+
+async def test_history_uncategorized_composes_with_the_type_filter(
+    client: AsyncClient,
+) -> None:
+    token = await _login(client)
+    wallet_id = await _seed_type_ledger(client, token, "History Uncat Type")
+
+    async def amounts(type: str) -> list[str]:
+        rows = await _list_all(
+            client, token, wallet_id=wallet_id, uncategorized="true", type=type
+        )
+        return [t["amount"] for t in rows]
+
+    assert await amounts("expense") == ["2.00"]
+    assert await amounts("income") == ["4.00"]
+    # Never a Transfer or an Opening Balance, whatever the type filter says.
+    assert await amounts("transfer") == []
+    assert await amounts("opening_balance") == []
+
+
+async def test_history_type_and_uncategorized_compose_with_a_date_range(
+    client: AsyncClient,
+) -> None:
+    token = await _login(client)
+    wallet_id = await _seed_type_ledger(client, token, "History Type Range")
+
+    in_range = {"wallet_id": wallet_id, "from_date": "2026-09-05", "to_date": "2026-09-15"}
+    # In range: the uncategorized Expense (10th), the Salary Income (11th)
+    # and the Transfer (12th); the Food Expense (1st) and the uncategorized
+    # Income (20th) fall outside.
+    expenses = await _list_all(client, token, type="expense", **in_range)
+    assert [t["amount"] for t in expenses] == ["2.00"]
+    incomes = await _list_all(client, token, type="income", **in_range)
+    assert [t["amount"] for t in incomes] == ["3.00"]
+    uncategorized = await _list_all(client, token, uncategorized="true", **in_range)
+    assert [t["amount"] for t in uncategorized] == ["2.00"]
+    none_left = await _list_all(
+        client, token, uncategorized="true", type="income", **in_range
+    )
+    assert none_left == []
+
+
 async def test_history_combines_wallet_date_and_category_filters(
     client: AsyncClient,
 ) -> None:

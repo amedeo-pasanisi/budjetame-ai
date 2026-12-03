@@ -200,6 +200,8 @@ def _apply_ledger_filters(
     q: str | None,
     recurring_cost_id: int | None = None,
     recurring_income_id: int | None = None,
+    type: TransactionType | None = None,
+    uncategorized: bool = False,
 ) -> Select[tuple[Transaction]]:
     """The ledger's one filter set, shared by the listing and the export so
     the two can never drift: the Account's rows, narrowed by a Wallet
@@ -210,7 +212,15 @@ def _apply_ledger_filters(
     definition id narrows to the Transactions linked to exactly that
     Recurring Cost or Recurring Income (issue #86; the two never combine,
     a Transaction is one type). Foreign or missing ids are 403 — the same
-    answer the listing gives, so export and ledger filter identically."""
+    answer the listing gives, so export and ledger filter identically.
+
+    Issue #136 adds the Transaction type (none chosen is every type) and
+    Uncategorized: the Expenses and Incomes with no Category, whether none
+    was chosen or it was deleted. A Transfer or an Opening Balance can
+    never carry a Category, so it is never Uncategorized — the type
+    condition is part of the filter itself, whatever `type` says. The
+    clients never send a contradictory pair (CONTEXT.md, Rules); one sent
+    anyway simply matches nothing."""
     stmt = stmt.where(Transaction.account_id == account.id)
     needle = (q or "").strip()
     if needle:
@@ -240,6 +250,15 @@ def _apply_ledger_filters(
         except scoping.NotOwned:
             raise HTTPException(status_code=403, detail="Category not found") from None
         stmt = stmt.where(Transaction.category_id == category_id)
+    if type is not None:
+        stmt = stmt.where(Transaction.type == type.value)
+    if uncategorized:
+        stmt = stmt.where(
+            Transaction.category_id.is_(None),
+            Transaction.type.in_(
+                [TransactionType.EXPENSE.value, TransactionType.INCOME.value]
+            ),
+        )
     if recurring_cost_id is not None:
         try:
             scoping.owned_or_raise(session, RecurringCost, account.id, recurring_cost_id)
@@ -319,13 +338,16 @@ def export_transactions(
     q: str | None = None,
     recurring_cost_id: int | None = None,
     recurring_income_id: int | None = None,
+    type: TransactionType | None = None,
+    uncategorized: bool = False,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
 ) -> Response:
     """The ledger as the import template's .xlsx (US 7.3): every Transaction
     matching the same filters as the listing, excluding Opening Balance
-    (the template's type vocabulary has no value for them — ADR-0015), in
-    date-ascending order. The file downloads with a dated name, so exports
+    (the template's type vocabulary has no value for them — ADR-0015, so
+    `type=opening_balance` exports no rows, issue #136), in date-ascending
+    order. The file downloads with a dated name, so exports
     of the same ledger never overwrite each other."""
     stmt = select(Transaction)
     stmt = _apply_ledger_filters(
@@ -339,6 +361,8 @@ def export_transactions(
         q=q,
         recurring_cost_id=recurring_cost_id,
         recurring_income_id=recurring_income_id,
+        type=type,
+        uncategorized=uncategorized,
     )
     stmt = stmt.where(Transaction.type != TransactionType.OPENING_BALANCE.value)
     transactions = session.scalars(
@@ -362,6 +386,8 @@ def list_transactions(
     q: str | None = None,
     recurring_cost_id: int | None = None,
     recurring_income_id: int | None = None,
+    type: TransactionType | None = None,
+    uncategorized: bool = False,
     limit: int = Query(default=_PAGE_LIMIT_DEFAULT, ge=1, le=_PAGE_LIMIT_MAX),
     cursor: str | None = None,
     account: Account = Depends(get_current_account),
@@ -373,7 +399,8 @@ def list_transactions(
     viewable), a Category, a Europe/Rome inclusive date range
     (`YYYY-MM-DD` days), and the Recurring link (a specific definition id
     narrows to the Transactions linked to exactly that Recurring Cost or
-    Recurring Income, issue #86) — with the paging: a page is the first
+    Recurring Income, issue #86), a Transaction type and Uncategorized
+    (issue #136) — with the paging: a page is the first
     `limit` rows strictly after the cursor's (date, id), so rows inserted
     mid-scroll (e.g. by Import) can never duplicate or skip already-fetched
     rows. `next_cursor` is null exactly when no further rows remain. `q`
@@ -393,6 +420,8 @@ def list_transactions(
         q=q,
         recurring_cost_id=recurring_cost_id,
         recurring_income_id=recurring_income_id,
+        type=type,
+        uncategorized=uncategorized,
     )
     if cursor is not None:
         cursor_date, cursor_id = _decode_cursor(cursor)

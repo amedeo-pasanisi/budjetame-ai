@@ -79,6 +79,12 @@ export type TransactionInput =
 export type TransactionFilters = {
   walletId?: number
   categoryId?: number
+  /** The Transaction type filter (issue #136): absent means every type. */
+  type?: TransactionType
+  /** Uncategorized (issue #136, CONTEXT.md): the Expenses and Incomes with
+   * no Category. The Filters panel offers it inside the Category select,
+   * so it is never set together with `categoryId`. */
+  uncategorized?: true
   fromDate?: string
   toDate?: string
   /** The Recurring definition filter (issue #86): a specific Recurring
@@ -114,6 +120,12 @@ function transactionParams(filters: TransactionFilters): URLSearchParams {
   }
   if (filters.categoryId !== undefined) {
     params.set('category_id', String(filters.categoryId))
+  }
+  if (filters.type !== undefined) {
+    params.set('type', filters.type)
+  }
+  if (filters.uncategorized === true) {
+    params.set('uncategorized', 'true')
   }
   if (filters.recurringCostId !== undefined) {
     params.set('recurring_cost_id', String(filters.recurringCostId))

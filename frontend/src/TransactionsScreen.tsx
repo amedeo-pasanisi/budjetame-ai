@@ -22,6 +22,7 @@ import {
   type RecurringIncome,
   type Transaction,
   type TransactionFilters,
+  type TransactionType,
   type Wallet,
 } from './api'
 import { useDataVersion, getDataVersion } from './api/dataVersion'
@@ -38,6 +39,25 @@ import { WalletModal } from './WalletModal'
 import { signedAmount, locationSuffix, transactionTitle } from './transactions'
 
 const ALL_CATEGORIES = -1
+/** The Category filter's second sentinel (issue #136): Uncategorized — the
+ * Expenses and Incomes with no Category (CONTEXT.md). It lives in the same
+ * select as the Categories, so "one Category" and "no Category" can never
+ * both be chosen. */
+const UNCATEGORIZED = -2
+
+/** The Type filter's options (issue #136), in the order the panel lists
+ * them, each with its catalog key — all four Transaction types. */
+const LEDGER_TYPES: ReadonlyArray<{ type: TransactionType; labelId: string }> = [
+  { type: 'expense', labelId: 'transactions.filter.type.expense' },
+  { type: 'income', labelId: 'transactions.filter.type.income' },
+  { type: 'transfer', labelId: 'transactions.filter.type.transfer' },
+  { type: 'opening_balance', labelId: 'transactions.filter.type.openingBalance' },
+]
+
+/** A Transfer or an Opening Balance can never carry a Category (issue
+ * #136): with one of them chosen the Category filter has nothing to offer. */
+const takesNoCategory = (type: TransactionType | undefined): boolean =>
+  type === 'transfer' || type === 'opening_balance'
 
 /** The modal form's draft: create (no Transaction), edit (a Transaction),
  * or approve (a Draft Transaction opened pre-filled, ADR-0036 — after a
@@ -197,6 +217,12 @@ export function TransactionsScreen({
       ? pendingLedgerRequest.id
       : ALL_CATEGORIES,
   )
+  // The Transaction type filter (issue #136): undefined = every type, the
+  // ledger as it always was. No Ledger jump carries a type, so the seed is
+  // always "all" — a jump resets it along with the other filters. Type and
+  // Category never contradict each other (CONTEXT.md, Rules): each select
+  // greys out the options the other one rules out.
+  const [filterType, setFilterType] = useState<TransactionType | undefined>(undefined)
   // The Recurring definition filter (issue #86): one select listing every
   // created Recurring Cost and Recurring Income (grouped — names may
   // collide across kinds); picking one narrows the ledger to the
@@ -262,6 +288,8 @@ export function TransactionsScreen({
         ? pendingLedgerRequest.id
         : ALL_CATEGORIES,
     )
+    // Every jump resets the Type along with the others (issue #136).
+    setFilterType(undefined)
     // The recurring state is an object: setting a fresh equal object would
     // re-render (and refetch) for nothing — the seed already applied it on
     // first mount. The updater returns the current object when the values
@@ -292,7 +320,12 @@ export function TransactionsScreen({
   const filters = useCallback((): TransactionFilters => {
     const result: TransactionFilters = {}
     if (filterWalletId !== undefined) result.walletId = filterWalletId
-    if (filterCategoryId !== ALL_CATEGORIES) result.categoryId = filterCategoryId
+    if (filterType !== undefined) result.type = filterType
+    if (filterCategoryId === UNCATEGORIZED) {
+      result.uncategorized = true
+    } else if (filterCategoryId !== ALL_CATEGORIES) {
+      result.categoryId = filterCategoryId
+    }
     if (filterFromDate !== '') result.fromDate = filterFromDate
     if (filterToDate !== '') result.toDate = filterToDate
     if (filterRecurring !== undefined) {
@@ -303,7 +336,14 @@ export function TransactionsScreen({
       }
     }
     return result
-  }, [filterWalletId, filterCategoryId, filterFromDate, filterToDate, filterRecurring])
+  }, [
+    filterWalletId,
+    filterType,
+    filterCategoryId,
+    filterFromDate,
+    filterToDate,
+    filterRecurring,
+  ])
 
   // The Filters bar and the search compose into one request (ADR-0009): the
   // client omits a blank q, so a cleared search refetches the filtered list.
@@ -313,8 +353,9 @@ export function TransactionsScreen({
     return result
   }, [filters, searchNeedle])
 
-  // How many of the five panel filters are set (issue #92's taxonomy) —
-  // wallet, category, from-date, to-date, recurring. Drives the filtered
+  // How many of the panel filters are set (issue #92's taxonomy, plus the
+  // type since issue #136) — wallet, type, category (a Category or
+  // Uncategorized), from-date, to-date, recurring. Drives the filtered
   // line's visibility and the footer's Clear all filters. The toggle itself
   // shows no count: the chips on the filtered line say what is applied, and
   // the search never counts (the box shows its own text and ✕).
@@ -488,8 +529,24 @@ export function TransactionsScreen({
       })
     }
   }
+  if (filterType !== undefined) {
+    // The Type chip (issue #136) needs no lookup: its label is copy.
+    const labelId = LEDGER_TYPES.find((entry) => entry.type === filterType)?.labelId
+    if (labelId !== undefined) {
+      activeSegments.push({
+        key: 'type',
+        label: formatMessage({ id: labelId }),
+        clear: () => setFilterType(undefined),
+      })
+    }
+  }
   if (filterCategoryId !== ALL_CATEGORIES) {
-    const name = categories?.find((c) => c.id === filterCategoryId)?.name
+    // Uncategorized is the Category chip too (issue #136), under the word
+    // the dashboard pie uses for the same rows.
+    const name =
+      filterCategoryId === UNCATEGORIZED
+        ? formatMessage({ id: 'transactions.filter.uncategorized' })
+        : categories?.find((c) => c.id === filterCategoryId)?.name
     if (name !== undefined) {
       activeSegments.push({
         key: 'category',
@@ -528,6 +585,22 @@ export function TransactionsScreen({
       })
     }
   }
+
+  // The two filters never contradict each other (issue #136; CONTEXT.md,
+  // Rules). A chosen Category leaves only its own type selectable —
+  // Uncategorized leaves Expense and Income — and a chosen type leaves only
+  // its own Categories selectable. What is ruled out stays listed but
+  // disabled: the way out of a constrained choice is clearing the other
+  // filter first. A chosen Category the list does not know (still loading,
+  // or vanished) rules out every type until it is known or cleared, so no
+  // contradiction can be picked in the meantime.
+  const typeSelectable = (type: TransactionType): boolean => {
+    if (filterCategoryId === ALL_CATEGORIES) return true
+    if (filterCategoryId === UNCATEGORIZED) return !takesNoCategory(type)
+    return categories?.find((c) => c.id === filterCategoryId)?.type === type
+  }
+  const categorySelectable = (category: Category): boolean =>
+    filterType === undefined || category.type === filterType
 
   // Frozen-Wallet Transactions are viewable but not editable/deletable
   // (ADR-0002). A Transfer is frozen when either leg is frozen — a Wallet can
@@ -701,18 +774,20 @@ export function TransactionsScreen({
     }
   }, [restored])
 
-  // Clear all filters (panel footer, issue #92): resets the five panel
-  // filters only — the search box keeps its text. The existing
-  // reload-on-filter-change machinery refetches the first page.
+  // Clear all filters (panel footer, issue #92): resets the panel filters
+  // only — the Type among them since issue #136 — and the search box keeps
+  // its text. The existing reload-on-filter-change machinery refetches the
+  // first page.
   const clearPanelFilters = () => {
     setFilterWalletId(undefined)
+    setFilterType(undefined)
     setFilterCategoryId(ALL_CATEGORIES)
     setFilterFromDate('')
     setFilterToDate('')
     setFilterRecurring(undefined)
   }
 
-  // Clear all (filtered line, issue #92): the five panel filters AND the
+  // Clear all (filtered line, issue #92): the panel filters AND the
   // search — input and debounced needle together, so no late debounce can
   // resurrect the query — one tap back to a fully clean list.
   const clearFiltersAndSearch = () => {
@@ -823,7 +898,7 @@ export function TransactionsScreen({
           )}
 
           {/* Filtered line (issue #92): visible only when at least one of
-              the five panel filters is set — search text never lands here
+              the panel filters is set — search text never lands here
               (the box shows it, with its own native ✕). A chip's ✕ removes
               just that filter; Clear all also clears the search. The chips
               never wrap: the strip is one line and scrolls sideways when
@@ -965,6 +1040,39 @@ export function TransactionsScreen({
                 </select>
               </div>
 
+              {/* Type (issue #136): all four Transaction types; nothing
+                  chosen is every type. A type a chosen Category rules out
+                  stays listed, greyed. Transfer and Opening Balance carry
+                  no Category, so choosing one resets the Category filter
+                  and the select below disables. */}
+              <div>
+                <label htmlFor="filters-type" className="block text-sm font-medium text-slate-700">
+                  {formatMessage({ id: 'transactions.filter.type' })}
+                </label>
+                <select
+                  id="filters-type"
+                  value={filterType ?? ''}
+                  onChange={(event) => {
+                    const next =
+                      event.target.value === ''
+                        ? undefined
+                        : (event.target.value as TransactionType)
+                    setFilterType(next)
+                    if (takesNoCategory(next)) {
+                      setFilterCategoryId(ALL_CATEGORIES)
+                    }
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">{formatMessage({ id: 'transactions.filter.allTypes' })}</option>
+                  {LEDGER_TYPES.map(({ type, labelId }) => (
+                    <option key={type} value={type} disabled={!typeSelectable(type)}>
+                      {formatMessage({ id: labelId })}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label htmlFor="filters-category" className="block text-sm font-medium text-slate-700">
                   {formatMessage({ id: 'transactions.filter.category' })}
@@ -972,12 +1080,18 @@ export function TransactionsScreen({
                 <select
                   id="filters-category"
                   value={filterCategoryId}
+                  disabled={takesNoCategory(filterType)}
                   onChange={(event) => setFilterCategoryId(Number(event.target.value))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                 >
                   <option value={ALL_CATEGORIES}>{formatMessage({ id: 'transactions.filter.allCategories' })}</option>
+                  <option value={UNCATEGORIZED}>{formatMessage({ id: 'transactions.filter.uncategorized' })}</option>
                   {categories?.map((category) => (
-                    <option key={category.id} value={category.id}>
+                    <option
+                      key={category.id}
+                      value={category.id}
+                      disabled={!categorySelectable(category)}
+                    >
                       {category.icon !== null ? `${category.icon} ` : ''}
                       {category.name}
                     </option>
@@ -986,7 +1100,7 @@ export function TransactionsScreen({
               </div>
 
               {/* Panel footer (issue #92): Clear all filters — visible only
-                  while at least one of the five is set, and it clears
+                  while at least one panel filter is set, and it clears
                   exactly those (search untouched) — with Export to Excel
                   always present while the panel is open (nothing set: the
                   full-ledger export path). */}

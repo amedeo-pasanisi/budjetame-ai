@@ -326,6 +326,75 @@ async def test_export_applies_the_category_filter(client: AsyncClient) -> None:
     assert [row[0] for row in rows[1:]] == ["2026-07-10", "2026-08-01", "2026-08-15"]
 
 
+async def test_export_applies_the_type_filter(client: AsyncClient) -> None:
+    token = await _login(client)
+    data = await _seed_ledger(client, token)
+
+    async def dates(type: str) -> list[str]:
+        rows = _cells(
+            await _export(client, token, wallet_id=data["wallet_a"], type=type)
+        )
+        assert {row[1] for row in rows[1:]} <= {type}
+        return [row[0] for row in rows[1:]]
+
+    assert await dates("expense") == ["2026-07-10", "2026-08-01"]
+    assert await dates("income") == ["2026-08-20"]
+    assert await dates("transfer") == ["2026-08-25"]
+
+
+async def test_export_of_the_opening_balance_type_is_empty(client: AsyncClient) -> None:
+    token = await _login(client)
+    # Opening Balances are never exported (ADR-0015), so asking for only
+    # them exports no rows — accepted in issue #136.
+    seeds = await _create_wallet(client, token, _name("Export Type Seeds"), "100.00")
+    await _create_transaction(
+        client, token,
+        type="expense", amount="5.00", date="2027-04-01", wallet_id=seeds,
+    )
+
+    rows = _cells(
+        await _export(client, token, wallet_id=seeds, type="opening_balance")
+    )
+
+    assert rows == [HEADER]
+
+
+async def test_export_applies_the_uncategorized_filter(client: AsyncClient) -> None:
+    token = await _login(client)
+    data = await _seed_ledger(client, token)
+    # Beside the seed's categorized rows and its Transfer: one Expense and
+    # one Income with no Category.
+    await _create_transaction(
+        client, token,
+        type="expense", amount="7.00", date="2026-08-05",
+        wallet_id=data["wallet_a"], description="no category expense",
+    )
+    await _create_transaction(
+        client, token,
+        type="income", amount="8.00", date="2026-08-06",
+        wallet_id=data["wallet_a"], description="no category income",
+    )
+
+    rows = _cells(
+        await _export(
+            client, token, wallet_id=data["wallet_a"], uncategorized="true"
+        )
+    )
+    # The Transfer has no Category either, but is never Uncategorized.
+    assert [(row[0], row[1]) for row in rows[1:]] == [
+        ("2026-08-05", "expense"),
+        ("2026-08-06", "income"),
+    ]
+
+    only_income = _cells(
+        await _export(
+            client, token,
+            wallet_id=data["wallet_a"], uncategorized="true", type="income",
+        )
+    )
+    assert [row[7] for row in only_income[1:]] == ["no category income"]
+
+
 async def test_export_applies_the_date_range_filter(client: AsyncClient) -> None:
     token = await _login(client)
     wallet = await _create_wallet(client, token, _name("Export Range"))

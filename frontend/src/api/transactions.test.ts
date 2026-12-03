@@ -85,6 +85,24 @@ describe('fetchTransactions', () => {
     )
   })
 
+  it('sends the type and Uncategorized filters under the backend names (issue #136)', async () => {
+    requestMock.mockResolvedValue(jsonResponse({ items: [], next_cursor: null }))
+
+    await fetchTransactions('token', { type: 'opening_balance' })
+    await fetchTransactions('token', { type: 'income', uncategorized: true })
+
+    expect(requestMock).toHaveBeenNthCalledWith(
+      1,
+      '/transactions?type=opening_balance&limit=50',
+      expect.anything(),
+    )
+    expect(requestMock).toHaveBeenNthCalledWith(
+      2,
+      '/transactions?type=income&uncategorized=true&limit=50',
+      expect.anything(),
+    )
+  })
+
   it('omits q when it is blank or whitespace-only', async () => {
     requestMock.mockResolvedValue(jsonResponse({ items: [], next_cursor: null }))
 

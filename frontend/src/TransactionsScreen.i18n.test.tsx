@@ -2,7 +2,7 @@
  * filters bar labels, and empty states render in Italian under Locale `it`,
  * English under `en`, with English as the fallback for any untranslated key. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 
 import { TransactionsScreen } from './TransactionsScreen'
 import { renderWithIntl } from './test/renderWithIntl'
@@ -157,6 +157,22 @@ describe('TransactionsScreen i18n (issue #117)', () => {
     expect(screen.getByText('Ricorrente')).toBeInTheDocument()
     expect(screen.getByText('Categoria')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Esporta in Excel' })).toBeInTheDocument()
+  })
+
+  it('renders the Type filter and Uncategorized in Italian under locale it (issue #136)', async () => {
+    renderScreen('it')
+
+    fireEvent.click(screen.getByRole('button', { name: /Filtri/ }))
+    const type = screen.getByLabelText('Tipo')
+    expect(
+      within(type).getAllByRole('option').map((option) => option.textContent),
+    ).toEqual(['Tutti i tipi', 'Spesa', 'Entrata', 'Trasferimento', 'Saldo iniziale'])
+    expect(screen.getByRole('option', { name: 'Senza categoria' })).toBeInTheDocument()
+
+    fireEvent.change(type, { target: { value: 'opening_balance' } })
+    expect(
+      screen.getByRole('button', { name: 'Rimuovi filtro Saldo iniziale' }),
+    ).toBeInTheDocument()
   })
 
   it('renders the Italian empty-ledger message under locale it', async () => {
