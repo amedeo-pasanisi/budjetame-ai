@@ -1008,12 +1008,10 @@ class TransactionOut(BaseModel):
     place_id: str | None
     # The Shared Expense the Transaction came from (issue #141), or null.
     shared_expense_id: int | None = None
-<<<<<<< HEAD
     # True while that Shared Expense fixes the Transaction's amount and
     # date and keeps it in the ledger (issue #143): for as long as the
     # Account is in its Group.
     locked_by_shared_expense: bool = False
-=======
     # The mirrored pair (issue #146): `origin` for a Transaction recorded by
     # hand that was proposed to the other Account, `twin` for the Approved
     # mirror of theirs. `mirror_state` is the other side as the origin's
@@ -1022,7 +1020,6 @@ class TransactionOut(BaseModel):
     # Transaction; null on a twin.
     mirror_role: MirrorRole | None = None
     mirror_state: Literal["pending", "approved"] | None = None
->>>>>>> feat/groups-shared-expenses
     warning: bool
     created_at: datetime
 
@@ -1369,17 +1366,14 @@ class DraftTransactionOut(BaseModel):
     group_id: int | None = None
     group_name: str | None = None
     entered_by: str | None = None
-<<<<<<< HEAD
     # The name of the Member who last changed the Shared Expense (issue
     # #143): whom to talk to about a replacement or a removal.
     changed_by: str | None = None
-=======
     # On a Draft that mirrors a Transaction another Account recorded (issue
     # #146, origin `mirror`): `entered_by` is that person as the Account
     # knows them, and this names the one Wallet field that is the Account's
     # own to pick — the other is its Contact Wallet for that person.
     own_wallet_field: Literal["source_wallet_id", "destination_wallet_id"] | None = None
->>>>>>> feat/groups-shared-expenses
     contact_member_id: int | None = None
     contact_name: str | None = None
     created_at: datetime

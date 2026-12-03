@@ -71,12 +71,8 @@ def _draft_out(
         purpose=DraftPurpose(draft.purpose) if draft.purpose is not None else None,
         group_id=provenance.group_id if provenance is not None else None,
         group_name=provenance.group_name if provenance is not None else None,
-<<<<<<< HEAD
-        entered_by=provenance.entered_by if provenance is not None else None,
-        changed_by=provenance.changed_by if provenance is not None else None,
-=======
         entered_by=entered_by,
->>>>>>> feat/groups-shared-expenses
+        changed_by=provenance.changed_by if provenance is not None else None,
         contact_member_id=draft.contact_member_id,
         contact_name=provenance.contact_name if provenance is not None else None,
         id=draft.id,
