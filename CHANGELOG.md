@@ -5,7 +5,7 @@ All notable changes to Budjetame. Format follows
 [SemVer](https://semver.org/). Each release is a `vX.Y.Z` tag, recorded
 here and on GitHub Releases.
 
-## [Unreleased]
+## [v1.14.0] — 2026-12-03
 
 ### Added
 
@@ -675,3 +675,5 @@ behind the live deployment at budjetame.de.
 [v1.10.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.10.0
 [v1.11.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.11.0
 [v1.12.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.12.0
+[v1.13.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.13.0
+[v1.14.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.14.0
