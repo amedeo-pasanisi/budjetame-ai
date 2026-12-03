@@ -65,6 +65,8 @@ vi.mock('./api', () => ({
   freezeWallet: vi.fn(),
   fetchAccountLanguage: vi.fn().mockResolvedValue('en'),
   updateAccountLanguage: vi.fn().mockResolvedValue(undefined),
+  // The shell opens the live signal's stream at mount (#148).
+  openChangeStream: vi.fn(() => () => {}),
   // The shell checks the Assistant Settings status at mount (#132): not
   // configured here, so no Assistant button and no turn is ever sent.
   fetchAssistantSettings: vi.fn().mockResolvedValue({

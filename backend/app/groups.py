@@ -8,7 +8,13 @@ Group data is authorised by claim, not by ownership: an Account that claims
 no Member of the Group gets 403 on every endpoint, the same as for a Group
 that does not exist (ADR-0037, the Group-side twin of ADR-0003). No response
 carries another Account's email or id. A broken rule answers 422 with the
-message as `detail`, a taken name 409, like every other resource."""
+message as `detail`, a taken name 409, like every other resource.
+
+Every write here that the Group's other Accounts can see ends with
+`signal.group(group)` (issue #148, `app/change_signal.py`): their open apps
+are told that something changed and re-read. Creating a Group, answering
+"same person?" and opening a Group touch only the caller's own data and
+signal nobody."""
 
 from decimal import Decimal
 
@@ -17,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import Account, Group, GroupMember
 from app.schemas import (
@@ -188,6 +195,7 @@ def add_member(
     payload: MemberAdd,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> GroupOut:
     """Add a Member by picking a Contact Wallet or by typing a name. A typed
     name that is already one of the caller's Contact Wallets is a 409 whose
@@ -218,6 +226,7 @@ def add_member(
         _conflict(session, "A Wallet with this name already exists", cause)
     except (group_service.MemberNameTaken, IntegrityError) as cause:
         _conflict(session, _MEMBER_NAME_TAKEN, cause)
+    signal.group(group)
     return _group_out(session, account, group)
 
 
@@ -228,6 +237,7 @@ def rename_member(
     payload: MemberUpdate,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> GroupOut:
     group = _claimed_group_or_403(session, account, group_id)
     member = _member_or_403(session, group, member_id)
@@ -235,6 +245,7 @@ def rename_member(
         group_service.rename_member(session, group, member, payload.name)
     except (group_service.MemberNameTaken, IntegrityError) as cause:
         _conflict(session, _MEMBER_NAME_TAKEN, cause)
+    signal.group(group)
     return _group_out(session, account, group)
 
 
@@ -244,6 +255,7 @@ def remove_member(
     member_id: int,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> Response:
     """Remove a Member. The Contact Wallets that stood for it stay."""
     group = _claimed_group_or_403(session, account, group_id)
@@ -253,6 +265,7 @@ def remove_member(
     except group_service.GroupRuleError as error:
         session.rollback()
         raise HTTPException(status_code=422, detail=str(error))
+    signal.group(group)
     return Response(status_code=204)
 
 
@@ -293,11 +306,13 @@ def revoke_invitation(
     group_id: int,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> GroupOut:
     """Replace the Group's invitation link (issue #140): the old one stops
     working. Any Account in the Group may do it."""
     group = _claimed_group_or_403(session, account, group_id)
     group_service.revoke_invitation(session, group)
+    signal.group(group)
     return _group_out(session, account, group)
 
 
@@ -307,6 +322,7 @@ def create_shared_expense(
     payload: SharedExpenseCreate,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> GroupOut:
     """Enter a Shared Expense the caller paid, split equally (issue #141).
     On Save the caller's own Transactions exist — an Expense for their own
@@ -331,6 +347,7 @@ def create_shared_expense(
         TransactionRuleError,
     ) as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+    signal.group(group)
     return _group_out(session, account, group)
 
 
@@ -370,6 +387,7 @@ def join_group(
     payload: InvitationJoin,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> GroupOut:
     """Join the Group behind the link: claim an unclaimed Member or add
     oneself under a typed name. From here on the caller sees the same Group
@@ -393,4 +411,5 @@ def join_group(
         raise HTTPException(status_code=422, detail=str(error))
     except (group_service.MemberNameTaken, IntegrityError) as cause:
         _conflict(session, _MEMBER_NAME_TAKEN, cause)
+    signal.group(group)
     return _group_out(session, account, group)

@@ -5,7 +5,14 @@ from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.deps import bearer_scheme, get_google_verifier, get_mailer, get_session
+from app.change_notifier import ChangeNotifier
+from app.deps import (
+    bearer_scheme,
+    get_change_notifier,
+    get_google_verifier,
+    get_mailer,
+    get_session,
+)
 from app.google_auth import GoogleVerifier
 from app.mailer import EmailMessage, Mailer
 from app.models import Account, PasswordResetToken
@@ -20,6 +27,7 @@ from app.schemas import (
     ResetPasswordRequest,
     TokenResponse,
 )
+from app.services import groups as group_service
 from app.security import (
     create_access_token,
     decode_access_token,
@@ -185,12 +193,21 @@ def reset_password(
 def delete_me(
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    notifier: ChangeNotifier = Depends(get_change_notifier),
 ) -> Response:
     """Delete the signed-in Account and everything scoped to it (issue #84):
     the schema cascades every owned row (ondelete=CASCADE), and the JWT dies
-    with the Account — a deleted Account's token and credentials stop working."""
+    with the Account — a deleted Account's token and credentials stop working.
+
+    Its Members go back to unclaimed, which the other Accounts of its Groups
+    see: they are collected before the delete — afterwards nothing says
+    which Groups it was in — and signalled after the commit (issue #148).
+    The notifier is taken directly: `ChangeSignal` depends on this module."""
+    affected = group_service.accounts_sharing_a_group(session, account.id)
     session.delete(account)
     session.commit()
+    if affected:
+        notifier.notify(affected)
     return Response(status_code=204)
 
 
