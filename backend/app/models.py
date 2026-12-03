@@ -489,6 +489,14 @@ class DraftTransaction(Base):
     # What Approving does to the ledger: add Transactions (`new`), replace
     # the ones Approved before, or only remove them. None for the Assistant.
     purpose: Mapped[str | None] = mapped_column(String(20))
+    # The Member whose Contact Wallet a line of a bundle touches (issue
+    # #142): the Wallet of an Expense someone else paid, the destination of
+    # a payer's Transfer. None is the payer's own Expense. It outlives the
+    # Wallet reference, which a Restore or an unanswered "same person?"
+    # leaves empty, so the Wallet can be filled in when the Account names it.
+    contact_member_id: Mapped[int | None] = mapped_column(
+        ForeignKey("group_members.id", ondelete="CASCADE"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

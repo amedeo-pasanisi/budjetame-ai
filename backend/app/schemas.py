@@ -549,13 +549,37 @@ class TransactionCreate(BaseModel):
         return self
 
 
+def _to_the_cent(value: Decimal) -> Decimal:
+    if value != value.quantize(Decimal("0.01")):
+        raise ValueError("An amount has at most two decimals")
+    return value.quantize(Decimal("0.01"))
+
+
+class ShareWrite(BaseModel):
+    """One Member's typed Share of a Shared Expense (issue #142). A Member
+    it was not for is left out: a Share is never zero."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    member_id: int
+    amount: Decimal = Field(gt=0, le=_MAX_AMOUNT)
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_to_the_cent(cls, value: Decimal) -> Decimal:
+        return _to_the_cent(value)
+
+
 class SharedExpenseCreate(BaseModel):
-    """Enter a Shared Expense (issue #141): the day (Europe/Rome), the euro
-    amount, a Description, the Member who paid and the Members it was for —
-    split equally among them, the payer in or out. `wallet_id` and
-    `category_id` are the author's own side when the author is the payer:
-    the Wallet the money left and the Category of the author's own Share
-    (ADR-0039). They travel to nobody else."""
+    """Enter a Shared Expense (issues #141, #142): the day (Europe/Rome),
+    the euro amount, a Description, the Member who paid — any Member of the
+    Group — and the Members it was for, the payer in or out. Exactly one of
+    `member_ids` (an equal split among them) and `shares` (each Member's
+    Share typed by hand; the service refuses them unless they sum to the
+    amount). `wallet_id` and `category_id` are the author's own side when
+    the author is the payer: the Wallet the money left and the Category of
+    the author's own Share (ADR-0039). They travel to nobody else, and are
+    not used when someone else paid: then the author too gets a Draft."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -563,7 +587,8 @@ class SharedExpenseCreate(BaseModel):
     amount: Decimal = Field(gt=0, le=_MAX_AMOUNT)
     description: str = Field(min_length=1, max_length=500)
     payer_member_id: int
-    member_ids: list[int] = Field(min_length=1)
+    member_ids: list[int] | None = Field(default=None, min_length=1)
+    shares: list[ShareWrite] | None = Field(default=None, min_length=1)
     wallet_id: int | None = None
     category_id: int | None = None
 
@@ -575,16 +600,20 @@ class SharedExpenseCreate(BaseModel):
     @field_validator("amount")
     @classmethod
     def _amount_to_the_cent(cls, value: Decimal) -> Decimal:
-        if value != value.quantize(Decimal("0.01")):
-            raise ValueError("An amount has at most two decimals")
-        return value.quantize(Decimal("0.01"))
+        return _to_the_cent(value)
 
-    @field_validator("member_ids")
-    @classmethod
-    def _each_member_once(cls, value: list[int]) -> list[int]:
-        if len(set(value)) != len(value):
+    @model_validator(mode="after")
+    def _one_way_to_split(self) -> "SharedExpenseCreate":
+        if (self.member_ids is None) == (self.shares is None):
+            raise ValueError("Send either member_ids or shares")
+        ids = (
+            self.member_ids
+            if self.member_ids is not None
+            else [share.member_id for share in self.shares or []]
+        )
+        if len(set(ids)) != len(ids):
             raise ValueError("A Member has one Share")
-        return value
+        return self
 
 
 class TransactionUpdate(BaseModel):
@@ -1233,6 +1262,20 @@ class DraftTransactionWrite(BaseModel):
         return value.quantize(Decimal("0.01")) if value is not None else None
 
 
+class DraftBundleApprove(BaseModel):
+    """Approve the Drafts of one bundle whole (issue #142, ADR-0039): the
+    bundle's key, the paying Wallet — the Wallet of the payer's own Expense
+    and the source of every Transfer — and the Category of its Expense
+    lines, each chosen once. A bundle with no line of the payer's own
+    needs no Wallet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bundle_key: str = Field(min_length=1, max_length=64)
+    wallet_id: int | None = None
+    category_id: int | None = None
+
+
 class DraftTransactionOut(BaseModel):
     """A Draft Transaction as seen through the API (ADR-0036): the same
     columns as a Transaction row, each nullable because the Assistant may
@@ -1255,7 +1298,10 @@ class DraftTransactionOut(BaseModel):
     # `bundle_key` are Approved together; `purpose` says what Approving
     # does (new, replacement, removal). `group_id`, `group_name` and
     # `entered_by` — the name of the Member who entered the Shared Expense,
-    # never an Account — say whom to talk to.
+    # never an Account — say whom to talk to. `contact_member_id` and
+    # `contact_name` are the Member whose Contact Wallet the line touches
+    # (issue #142): null on a line of a Shared Expense is the payer's own
+    # Expense, whose Wallet is chosen at Approve like a Transfer's source.
     origin: DraftOrigin = DraftOrigin.ASSISTANT
     shared_expense_id: int | None = None
     bundle_key: str | None = None
@@ -1263,6 +1309,8 @@ class DraftTransactionOut(BaseModel):
     group_id: int | None = None
     group_name: str | None = None
     entered_by: str | None = None
+    contact_member_id: int | None = None
+    contact_name: str | None = None
     created_at: datetime
 
     @field_validator("amount")

@@ -280,17 +280,28 @@ def create_shared_expense(
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
 ) -> GroupOut:
-    """Enter a Shared Expense the caller paid, split equally (issue #141).
-    On Save the caller's own Transactions exist — an Expense for their own
-    Share, a Transfer to each other Member's Contact Wallet — and every
-    other Account it was for has a Draft Transaction, which only its own
-    Approve turns into a Transaction (ADR-0039). One database transaction:
-    a broken rule (422), a Member of another Group or a foreign Wallet or
-    Category (403) writes nothing. Answers the whole Group."""
+    """Enter a Shared Expense any Member paid, split equally or with typed
+    Shares (issues #141, #142). When the caller paid, their own
+    Transactions exist on Save — an Expense for their own Share, a Transfer
+    to each other Member's Contact Wallet. Every other Account it concerns
+    has Draft Transactions, which only its own Approve turns into
+    Transactions (ADR-0039); entered on someone's behalf, that goes for the
+    caller too and nothing is written to any ledger. One database
+    transaction: a broken rule (422), a Member of another Group or a
+    foreign Wallet or Category (403) writes nothing. Answers the whole
+    Group."""
     group = _claimed_group_or_403(session, account, group_id)
     try:
         shared_expense_service.create_shared_expense(
-            session, account.id, group, **payload.model_dump()
+            session,
+            account.id,
+            group,
+            typed_shares=(
+                {share.member_id: share.amount for share in payload.shares}
+                if payload.shares is not None
+                else None
+            ),
+            **payload.model_dump(exclude={"shares"}),
         )
     except group_service.NotInGroup:
         raise HTTPException(status_code=403, detail="Member not found") from None

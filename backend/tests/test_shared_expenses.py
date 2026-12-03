@@ -341,6 +341,8 @@ async def test_every_other_account_it_was_for_gets_one_draft_on_the_payers_conta
         "group_id": group["id"],
         "group_name": "Sardinia",
         "entered_by": "Ame",
+        "contact_member_id": _member(group, "Ame")["id"],
+        "contact_name": "Ame",
     }
     # The author's own side needs no Approve: nothing is pending for them.
     assert await _drafts(client, ame) == []
@@ -391,10 +393,6 @@ async def test_a_refused_shared_expense_writes_nothing_for_anyone(
     await refused(403, "Wallet or Category not found", wallet_id=marcos_bank)
     await refused(
         422, "The amount is too small to give every Member a Share", amount="0.02"
-    )
-    # For now a Shared Expense is entered by the Member who paid it.
-    await refused(
-        422, "A Shared Expense is entered by the Member who paid it", payer="Marco"
     )
     # A Member of another Group is as absent as one that does not exist.
     response = await client.post(
