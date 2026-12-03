@@ -2891,3 +2891,239 @@ describe('TransactionsScreen ledger jump (issue #90)', () => {
     expect(onConsumed).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('TransactionsScreen dashboard pie ledger jump (issue #137)', () => {
+  const debounce = async () => {
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+  }
+  const empty = { items: [], next_cursor: null }
+
+  beforeEach(() => {
+    fetchCategoriesMock.mockResolvedValue([foodCategory, salaryCategory])
+  })
+
+  it('first visit with a dated Category request: the one mount fetch carries the Category and the range, and both chips clear on their own', async () => {
+    fetchTransactionsMock.mockResolvedValue(empty)
+    renderWithIntl(
+      <Harness
+        initialRequest={{
+          kind: 'category',
+          id: 1,
+          fromDate: '2026-12-01',
+          toDate: '2026-12-31',
+        }}
+      />,
+    )
+
+    // No unfiltered fetch first, no apply-then-refetch.
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalledTimes(1))
+    expect(fetchTransactionsMock).toHaveBeenCalledWith('', {
+      categoryId: 1,
+      fromDate: '2026-12-01',
+      toDate: '2026-12-31',
+    })
+    // The month shows through the ordinary date-range chip; no Type chip.
+    expect(
+      await screen.findByRole('button', { name: 'Remove Food filter' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Remove 2026-12-01 – 2026-12-31 filter' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Remove Expense filter' }),
+    ).not.toBeInTheDocument()
+
+    // Each chip clears alone: the dates first, the Category stays...
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove 2026-12-01 – 2026-12-31 filter' }),
+    )
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { categoryId: 1 }),
+    )
+    // ...then the Category.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Food filter' }))
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {}))
+  })
+
+  it('first visit with an Uncategorized request: the mount fetch carries Uncategorized, the Type and the range, with three clearable chips', async () => {
+    fetchTransactionsMock.mockResolvedValue(empty)
+    renderWithIntl(
+      <Harness
+        initialRequest={{
+          kind: 'uncategorized',
+          type: 'income',
+          fromDate: '2026-11-01',
+          toDate: '2026-11-30',
+        }}
+      />,
+    )
+
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalledTimes(1))
+    expect(fetchTransactionsMock).toHaveBeenCalledWith('', {
+      uncategorized: true,
+      type: 'income',
+      fromDate: '2026-11-01',
+      toDate: '2026-11-30',
+    })
+    for (const label of ['Uncategorized', 'Income', '2026-11-01 – 2026-11-30']) {
+      expect(
+        screen.getByRole('button', { name: `Remove ${label} filter` }),
+      ).toBeInTheDocument()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Income filter' }))
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        uncategorized: true,
+        fromDate: '2026-11-01',
+        toDate: '2026-11-30',
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Uncategorized filter' }))
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        fromDate: '2026-11-01',
+        toDate: '2026-11-30',
+      }),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove 2026-11-01 – 2026-11-30 filter' }),
+    )
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {}))
+  })
+
+  it('a dated Category request while mounted replaces filters, Type and search, closes the panel, and refetches once', async () => {
+    fetchWalletsMock.mockResolvedValue([wallet])
+    renderWithIntl(<Harness />)
+    await screen.findByText(/Coffee/)
+
+    // Dirty what the jump must replace: an open panel with a Wallet, a
+    // Type, other dates — and a debounced search.
+    fireEvent.click(screen.getByRole('button', { name: /filters/i }))
+    fireEvent.change(await screen.findByLabelText('Wallet'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'transfer' } })
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-01' } })
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-01-31' } })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'Search transactions' }),
+      { target: { value: 'coffee' } },
+    )
+    await debounce()
+    vi.useRealTimers()
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        walletId: 1,
+        type: 'transfer',
+        fromDate: '2026-01-01',
+        toDate: '2026-01-31',
+        q: 'coffee',
+      }),
+    )
+
+    fetchTransactionsMock.mockClear()
+    act(() => {
+      sendLedgerRequest({
+        kind: 'category',
+        id: 2,
+        fromDate: '2026-12-01',
+        toDate: '2026-12-31',
+      })
+    })
+
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenCalledWith('', {
+        categoryId: 2,
+        fromDate: '2026-12-01',
+        toDate: '2026-12-31',
+      }),
+    )
+    expect(fetchTransactionsMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: /filters/i })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(screen.queryByLabelText('Wallet')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('searchbox', { name: 'Search transactions' }),
+    ).toHaveValue('')
+    expect(
+      screen.getByRole('button', { name: 'Remove Salary filter' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Remove 2026-12-01 – 2026-12-31 filter' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Remove Transfer filter' }),
+    ).not.toBeInTheDocument()
+    // The panel's From/To are the ordinary date filter, now the month.
+    fireEvent.click(screen.getByRole('button', { name: /filters/i }))
+    expect(await screen.findByLabelText('From')).toHaveValue('2026-12-01')
+    expect(screen.getByLabelText('To')).toHaveValue('2026-12-31')
+    expect(screen.getByLabelText('Type')).toHaveValue('')
+  })
+
+  it('an Uncategorized request while mounted sets Uncategorized, the Type of the side and the range', async () => {
+    renderWithIntl(<Harness />)
+    await screen.findByText(/Coffee/)
+    fetchTransactionsMock.mockClear()
+
+    act(() => {
+      sendLedgerRequest({
+        kind: 'uncategorized',
+        type: 'expense',
+        fromDate: '2026-12-01',
+        toDate: '2026-12-31',
+      })
+    })
+
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenCalledWith('', {
+        uncategorized: true,
+        type: 'expense',
+        fromDate: '2026-12-01',
+        toDate: '2026-12-31',
+      }),
+    )
+    expect(fetchTransactionsMock).toHaveBeenCalledTimes(1)
+    for (const label of ['Uncategorized', 'Expense', '2026-12-01 – 2026-12-31']) {
+      expect(
+        screen.getByRole('button', { name: `Remove ${label} filter` }),
+      ).toBeInTheDocument()
+    }
+  })
+
+  it('a later jump without dates — the Categories screen — clears the dates and Type a dashboard jump left', async () => {
+    fetchTransactionsMock.mockResolvedValue(empty)
+    renderWithIntl(
+      <Harness
+        initialRequest={{
+          kind: 'uncategorized',
+          type: 'expense',
+          fromDate: '2026-12-01',
+          toDate: '2026-12-31',
+        }}
+      />,
+    )
+    await screen.findByRole('button', { name: 'Remove 2026-12-01 – 2026-12-31 filter' })
+    fetchTransactionsMock.mockClear()
+
+    act(() => {
+      sendLedgerRequest({ kind: 'category', id: 1 })
+    })
+
+    // Exactly the Category: all time, no Type.
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenCalledWith('', { categoryId: 1 }),
+    )
+    expect(fetchTransactionsMock).toHaveBeenCalledTimes(1)
+    expect(
+      screen.queryByRole('button', { name: 'Remove 2026-12-01 – 2026-12-31 filter' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Remove Expense filter' }),
+    ).not.toBeInTheDocument()
+  })
+})

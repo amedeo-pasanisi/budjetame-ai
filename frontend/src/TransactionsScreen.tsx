@@ -59,6 +59,56 @@ const LEDGER_TYPES: ReadonlyArray<{ type: TransactionType; labelId: string }> = 
 const takesNoCategory = (type: TransactionType | undefined): boolean =>
   type === 'transfer' || type === 'opening_balance'
 
+/** The whole filter state a Ledger jump lands on (issues #90, #137): a jump
+ * REPLACES every filter, so each field is either what the request names or
+ * the filter's "all" value. One mapping serves both places a request is
+ * applied — the initial-state seeds of a first mount and the effect of an
+ * already-mounted screen — so the two can never disagree. Only the
+ * dashboard pie's jumps carry dates and, for its Uncategorized row, a type
+ * (issue #137); every other jump leaves them empty, which is also what
+ * clears the dates a dashboard jump left behind. */
+function ledgerJumpFilters(request: LedgerFilterRequest): {
+  walletId: number | undefined
+  categoryId: number
+  type: TransactionType | undefined
+  fromDate: string
+  toDate: string
+  recurring: { kind: 'cost' | 'income'; id: number } | undefined
+} {
+  const none = {
+    walletId: undefined,
+    categoryId: ALL_CATEGORIES,
+    type: undefined,
+    fromDate: '',
+    toDate: '',
+    recurring: undefined,
+  }
+  switch (request.kind) {
+    case 'wallet':
+      return { ...none, walletId: request.id }
+    case 'category':
+      // The Category already implies its type: the Type stays empty.
+      return {
+        ...none,
+        categoryId: request.id,
+        fromDate: request.fromDate ?? '',
+        toDate: request.toDate ?? '',
+      }
+    case 'uncategorized':
+      return {
+        ...none,
+        categoryId: UNCATEGORIZED,
+        type: request.type,
+        fromDate: request.fromDate,
+        toDate: request.toDate,
+      }
+    case 'recurring-cost':
+      return { ...none, recurring: { kind: 'cost', id: request.id } }
+    case 'recurring-income':
+      return { ...none, recurring: { kind: 'income', id: request.id } }
+  }
+}
+
 /** The modal form's draft: create (no Transaction), edit (a Transaction),
  * or approve (a Draft Transaction opened pre-filled, ADR-0036 — after a
  * rejected one-tap Approve, carrying the rule message the endpoint
@@ -204,25 +254,28 @@ export function TransactionsScreen({
     window.addEventListener('resize', refreshStripFades)
     return () => window.removeEventListener('resize', refreshStripFades)
   })
+  // The filter seeds: a Ledger jump pending at first mount is applied as
+  // initial state, so the very first fetch is already filtered (issue #90)
+  // — dates and Type included, for a jump from the dashboard pie (issue
+  // #137).
+  const seed = () =>
+    pendingLedgerRequest !== null ? ledgerJumpFilters(pendingLedgerRequest) : null
   const [filterWalletId, setFilterWalletId] = useState<number | undefined>(
-    () =>
-      pendingLedgerRequest !== null && pendingLedgerRequest.kind === 'wallet'
-        ? pendingLedgerRequest.id
-        : undefined,
+    () => seed()?.walletId,
   )
-  const [filterFromDate, setFilterFromDate] = useState('')
-  const [filterToDate, setFilterToDate] = useState('')
-  const [filterCategoryId, setFilterCategoryId] = useState<number>(() =>
-    pendingLedgerRequest !== null && pendingLedgerRequest.kind === 'category'
-      ? pendingLedgerRequest.id
-      : ALL_CATEGORIES,
+  const [filterFromDate, setFilterFromDate] = useState(() => seed()?.fromDate ?? '')
+  const [filterToDate, setFilterToDate] = useState(() => seed()?.toDate ?? '')
+  const [filterCategoryId, setFilterCategoryId] = useState<number>(
+    () => seed()?.categoryId ?? ALL_CATEGORIES,
   )
   // The Transaction type filter (issue #136): undefined = every type, the
-  // ledger as it always was. No Ledger jump carries a type, so the seed is
-  // always "all" — a jump resets it along with the other filters. Type and
-  // Category never contradict each other (CONTEXT.md, Rules): each select
-  // greys out the options the other one rules out.
-  const [filterType, setFilterType] = useState<TransactionType | undefined>(undefined)
+  // ledger as it always was. Only the pie's Uncategorized row jumps with a
+  // type (issue #137); every other jump resets it along with the other
+  // filters. Type and Category never contradict each other (CONTEXT.md,
+  // Rules): each select greys out the options the other one rules out.
+  const [filterType, setFilterType] = useState<TransactionType | undefined>(
+    () => seed()?.type,
+  )
   // The Recurring definition filter (issue #86): one select listing every
   // created Recurring Cost and Recurring Income (grouped — names may
   // collide across kinds); picking one narrows the ledger to the
@@ -233,19 +286,7 @@ export function TransactionsScreen({
   // narrowed to its linked Transactions.
   const [filterRecurring, setFilterRecurring] = useState<
     { kind: 'cost' | 'income'; id: number } | undefined
-  >(() => {
-    if (
-      pendingLedgerRequest !== null &&
-      (pendingLedgerRequest.kind === 'recurring-cost' ||
-        pendingLedgerRequest.kind === 'recurring-income')
-    ) {
-      return {
-        kind: pendingLedgerRequest.kind === 'recurring-cost' ? 'cost' : 'income',
-        id: pendingLedgerRequest.id,
-      }
-    }
-    return undefined
-  })
+  >(() => seed()?.recurring)
 
   // Search (issue #54, ADR-0009): the input updates instantly; the request
   // needle is trimmed and debounced ~300ms, then refetches the first page
@@ -280,37 +321,26 @@ export function TransactionsScreen({
     if (pendingLedgerRequest === null) {
       return
     }
-    setFilterWalletId(
-      pendingLedgerRequest.kind === 'wallet' ? pendingLedgerRequest.id : undefined,
-    )
-    setFilterCategoryId(
-      pendingLedgerRequest.kind === 'category'
-        ? pendingLedgerRequest.id
-        : ALL_CATEGORIES,
-    )
-    // Every jump resets the Type along with the others (issue #136).
-    setFilterType(undefined)
+    const next = ledgerJumpFilters(pendingLedgerRequest)
+    setFilterWalletId(next.walletId)
+    setFilterCategoryId(next.categoryId)
+    // Every jump resets the Type along with the others (issue #136); only
+    // the pie's Uncategorized row names one (issue #137).
+    setFilterType(next.type)
     // The recurring state is an object: setting a fresh equal object would
     // re-render (and refetch) for nothing — the seed already applied it on
     // first mount. The updater returns the current object when the values
     // match, so React bails out exactly like the primitive setters.
-    const recurringKind: 'cost' | 'income' | null =
-      pendingLedgerRequest.kind === 'recurring-cost'
-        ? 'cost'
-        : pendingLedgerRequest.kind === 'recurring-income'
-          ? 'income'
-          : null
-    const recurringNext =
-      recurringKind === null
-        ? undefined
-        : { kind: recurringKind, id: pendingLedgerRequest.id }
+    const recurringNext = next.recurring
     setFilterRecurring((current) =>
       current?.kind === recurringNext?.kind && current?.id === recurringNext?.id
         ? current
         : recurringNext,
     )
-    setFilterFromDate('')
-    setFilterToDate('')
+    // The dates are the request's — the pie's month (issue #137) — or
+    // empty: a jump without dates clears the ones an earlier jump left.
+    setFilterFromDate(next.fromDate)
+    setFilterToDate(next.toDate)
     setSearch('')
     setSearchNeedle('')
     setFiltersOpen(false)

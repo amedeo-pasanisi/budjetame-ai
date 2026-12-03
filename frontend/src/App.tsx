@@ -32,10 +32,18 @@ type Tab = 'dashboard' | 'wallets' | 'transactions' | 'categories' | 'recurring'
  * panel mounts lazily on its first visit (ADR-0022), so the request must
  * survive until the screen exists to consume it, exactly like the Import
  * Draft. Recurring Costs and Recurring Incomes are separate kinds: they
- * live in different tables and filter through different query parameters. */
+ * live in different tables and filter through different query parameters.
+ *
+ * The dashboard pie's rows jump too (issue #137), and theirs is the one
+ * jump that carries dates: the month the pie is showing, as the ledger's
+ * inclusive Rome-day range. A Category row sends that range on the
+ * `category` kind — the Categories screen sends none, all time — and the
+ * Uncategorized row is its own kind, with the Transaction type of the side
+ * that was showing: no Category is there to imply it. */
 export type LedgerFilterRequest =
   | { kind: 'wallet'; id: number }
-  | { kind: 'category'; id: number }
+  | { kind: 'category'; id: number; fromDate?: string; toDate?: string }
+  | { kind: 'uncategorized'; type: 'expense' | 'income'; fromDate: string; toDate: string }
   | { kind: 'recurring-cost'; id: number }
   | { kind: 'recurring-income'; id: number }
 
@@ -487,7 +495,8 @@ function TabButton({
  * callback go to the Transactions screen; the request setter goes to the
  * Wallets, Categories, and Recurring screens, whose rows fire it (the
  * Wallets rows since #93, the Categories rows since #94, the Recurring
- * cards since ADR-0026). */
+ * cards since ADR-0026) and to the Dashboard, whose pie rows fire it with
+ * the pie's month (issue #137). */
 function tabContent(
   tab: Tab,
   importState: ImportDraftController,
@@ -497,7 +506,7 @@ function tabContent(
 ): ReactNode {
   switch (tab) {
     case 'dashboard':
-      return <DashboardScreen />
+      return <DashboardScreen requestLedgerFilter={requestLedgerFilter} />
     case 'wallets':
       return <WalletsScreen requestLedgerFilter={requestLedgerFilter} />
     case 'transactions':

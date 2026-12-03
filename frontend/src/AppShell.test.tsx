@@ -705,6 +705,224 @@ describe('AppShell category ledger jump (issue #94)', () => {
     expect(panelOf('New transaction')).not.toHaveAttribute('hidden')
   })
 })
+
+describe('AppShell dashboard pie ledger jump (issue #137)', () => {
+  // One Category and the Uncategorized slice on each side of the pie, and
+  // the same two Categories on the Categories screen and in the ledger's
+  // filter, so the chips can name them.
+  const createdAt = '2026-08-01T10:00:00Z'
+  const categoryFixtures: Category[] = [
+    { id: 1, name: 'Food', type: 'expense', icon: '🍎', color: '#ef4444', created_at: createdAt },
+    { id: 2, name: 'Salary', type: 'income', icon: '💼', color: '#3b82f6', created_at: createdAt },
+  ]
+  const uncategorized = { category_id: null, name: 'Uncategorized', icon: null, color: null }
+  const december = { fromDate: '2026-12-01', toDate: '2026-12-31' }
+  const decemberChip = 'Remove 2026-12-01 – 2026-12-31 filter'
+
+  beforeEach(() => {
+    fetchCategoriesMock.mockResolvedValue(categoryFixtures)
+    fetchDashboardSummaryMock.mockImplementation(async (_token, month) => ({
+      month: month ?? '',
+      net_worth: '0.00',
+      income: '2050.00',
+      expenses: '445.00',
+      expenses_by_category: [
+        { category_id: 1, name: 'Food', icon: '🍎', color: '#ef4444', amount: '420.00' },
+        { ...uncategorized, amount: '25.00' },
+      ],
+      incomes_by_category: [
+        { category_id: 2, name: 'Salary', icon: '💼', color: '#3b82f6', amount: '2000.00' },
+        { ...uncategorized, amount: '50.00' },
+      ],
+    }))
+  })
+
+  /** Point the pie at a month, so the jump's dates are literals. */
+  const showPieMonth = async (month: string) => {
+    fireEvent.change(document.getElementById('pie-month') as HTMLInputElement, {
+      target: { value: month },
+    })
+    await waitFor(() => expect(fetchDashboardSummaryMock).toHaveBeenCalledWith('', month))
+    await screen.findByRole('button', { name: /Food/ })
+  }
+  const showIncomes = () =>
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Pie side' })).getByRole('button', {
+        name: 'Incomes',
+      }),
+    )
+
+  it('a Category row tap opens the Transactions tab: the first ledger fetch already carries the Category and the month', async () => {
+    await renderShell()
+    await showPieMonth('2026-12')
+
+    fireEvent.click(screen.getByRole('button', { name: /Food/ }))
+
+    await expectTab('transactions')
+    // First mount of the ledger: no unfiltered fetch before the filtered
+    // one, and no Type — the Category implies it.
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalled())
+    expect(fetchTransactionsMock.mock.calls[0]).toEqual(['', { categoryId: 1, ...december }])
+    expect(fetchTransactionsMock).toHaveBeenCalledTimes(1)
+    expect(
+      await screen.findByRole('button', { name: 'Remove Food filter' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: decemberChip })).toBeInTheDocument()
+    expect(panelOf('Net Worth')).toHaveAttribute('hidden')
+    expect(panelOf('New transaction')).not.toHaveAttribute('hidden')
+
+    // Each chip is clearable on its own.
+    fireEvent.click(screen.getByRole('button', { name: decemberChip }))
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { categoryId: 1 }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Food filter' }))
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {}))
+  })
+
+  it('a row on the Incomes side jumps the same way', async () => {
+    await renderShell()
+    await showPieMonth('2026-12')
+    showIncomes()
+
+    fireEvent.click(await screen.findByRole('button', { name: /Salary/ }))
+
+    await expectTab('transactions')
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalled())
+    expect(fetchTransactionsMock.mock.calls[0]).toEqual(['', { categoryId: 2, ...december }])
+    expect(
+      await screen.findByRole('button', { name: 'Remove Salary filter' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: decemberChip })).toBeInTheDocument()
+  })
+
+  it('the Uncategorized row jumps an already-mounted ledger: the first fetch after the jump carries Uncategorized, the Type of the side and the month, replacing an earlier jump', async () => {
+    await renderShell()
+    await showPieMonth('2026-12')
+    // Mount the ledger through an earlier jump, on the Incomes side, so
+    // there is a Category filter for this one to replace.
+    showIncomes()
+    fireEvent.click(await screen.findByRole('button', { name: /Salary/ }))
+    await expectTab('transactions')
+    await screen.findByRole('button', { name: 'Remove Salary filter' })
+
+    fetchTransactionsMock.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+    await expectTab('dashboard')
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Pie side' })).getByRole('button', {
+        name: 'Expenses',
+      }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /Food/ }))
+    await expectTab('transactions')
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        categoryId: 1,
+        ...december,
+      }),
+    )
+
+    fetchTransactionsMock.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+    await expectTab('dashboard')
+    fireEvent.click(screen.getByRole('button', { name: /Uncategorized/ }))
+
+    await expectTab('transactions')
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalled())
+    // The first fetch after the jump is the jump's, nothing left over.
+    expect(fetchTransactionsMock.mock.calls[0]).toEqual([
+      '',
+      { uncategorized: true, type: 'expense', ...december },
+    ])
+    expect(fetchTransactionsMock).toHaveBeenCalledTimes(1)
+    for (const chip of ['Remove Uncategorized filter', 'Remove Expense filter', decemberChip]) {
+      expect(screen.getByRole('button', { name: chip })).toBeInTheDocument()
+    }
+    expect(
+      screen.queryByRole('button', { name: 'Remove Food filter' }),
+    ).not.toBeInTheDocument()
+
+    // The Type chip clears on its own, like the other two.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Expense filter' }))
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', {
+        uncategorized: true,
+        ...december,
+      }),
+    )
+  })
+
+  it('the Uncategorized row on the Incomes side carries the Income type', async () => {
+    await renderShell()
+    await showPieMonth('2026-12')
+    showIncomes()
+
+    fireEvent.click(await screen.findByRole('button', { name: /Uncategorized/ }))
+
+    await expectTab('transactions')
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalled())
+    expect(fetchTransactionsMock.mock.calls[0]).toEqual([
+      '',
+      { uncategorized: true, type: 'income', ...december },
+    ])
+    expect(screen.getByRole('button', { name: 'Remove Income filter' })).toBeInTheDocument()
+  })
+
+  it('a later jump from the Categories screen carries no dates and clears the ones the dashboard jump left', async () => {
+    await renderShell()
+    await showPieMonth('2026-12')
+    fireEvent.click(screen.getByRole('button', { name: /Uncategorized/ }))
+    await expectTab('transactions')
+    await screen.findByRole('button', { name: decemberChip })
+
+    fetchTransactionsMock.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Categories' }))
+    await expectTab('categories')
+    fireEvent.click(await screen.findByRole('button', { name: /^Food/ }))
+
+    await expectTab('transactions')
+    // Exactly the Category, all time: no dates, no Type.
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalled())
+    expect(fetchTransactionsMock.mock.calls[0]).toEqual(['', { categoryId: 1 }])
+    expect(fetchTransactionsMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Remove Food filter' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: decemberChip })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Remove Expense filter' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("the month is copied once: changing the pie's month afterwards leaves the ledger's filters alone", async () => {
+    await renderShell()
+    await showPieMonth('2026-12')
+    fireEvent.click(screen.getByRole('button', { name: /Food/ }))
+    await expectTab('transactions')
+    await screen.findByRole('button', { name: decemberChip })
+
+    // Back on the dashboard — an ordinary tab switch — the pie moves on.
+    fetchTransactionsMock.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+    await expectTab('dashboard')
+    await showPieMonth('2026-10')
+
+    // The ledger did not refetch, and still shows December on return.
+    fireEvent.click(screen.getByRole('button', { name: 'Transactions' }))
+    await expectTab('transactions')
+    expect(screen.getByRole('button', { name: decemberChip })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove Food filter' })).toBeInTheDocument()
+    expect(fetchTransactionsMock).not.toHaveBeenCalled()
+
+    // ...and the other way round: editing the ledger's dates does not
+    // move the pie.
+    fireEvent.click(screen.getByRole('button', { name: decemberChip }))
+    await waitFor(() =>
+      expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { categoryId: 1 }),
+    )
+    expect(document.getElementById('pie-month')).toHaveValue('2026-10')
+  })
+})
+
 describe('AppShell recurring ledger jump (ADR-0026)', () => {
   const createdAt = '2026-08-01T10:00:00Z'
   // One definition per side, so a card tap can jump from either.

@@ -25,6 +25,22 @@ here and on GitHub Releases.
   exported, so that Type exports no rows). Served by the new `type` and
   `uncategorized` parameters of `GET /transactions` and
   `GET /transactions/export`. Web only for now.
+- **The rows under the dashboard's category pie are a Ledger jump** (#137):
+  tapping a row — on the Expenses or the Incomes side — opens the
+  Transactions tab filtered to that row's Category and to the month the
+  pie is showing, from its first day to its last, so the listed
+  Transactions are the ones behind the row's figure. The Uncategorized row
+  jumps to that month's Uncategorized Expenses or Incomes, whichever side
+  was showing. The month arrives as the ordinary From/To filter and its
+  "from – to" chip, next to the Category chip (and the Type chip for
+  Uncategorized), each with its own ✕. Like every Ledger jump it replaces
+  the previous filters, Type and search and closes the Filters panel. The
+  month is copied once: the pie's month and the ledger's dates change
+  independently afterwards, and a jump from the Categories screen still
+  carries no dates. The rows are buttons, reachable and activatable by
+  keyboard; the slices are not tappable. The Uncategorized row now reads
+  "Senza categoria" in Italian, the same word as the ledger's filter. Web
+  only; no backend change.
 
 ## [v1.13.0] — 2026-12-02
 

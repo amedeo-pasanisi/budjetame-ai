@@ -553,3 +553,148 @@ describe('Dashboard trend', () => {
     expect(await screen.findByText('Could not load the trend.')).toBeInTheDocument()
   })
 })
+
+describe('Dashboard pie Ledger jump (issue #137)', () => {
+  /** Point the pie at a fixed month, so the expected first and last day
+   * are literals and not today's. */
+  const showMonth = async (month: string) => {
+    fireEvent.change(document.getElementById('pie-month') as HTMLInputElement, {
+      target: { value: month },
+    })
+    await waitFor(() => expect(fetchDashboardSummaryMock).toHaveBeenCalledWith('', month))
+    await screen.findByText(/Expenses by Category/)
+  }
+
+  const renderDashboard = async (month: string) => {
+    const requestLedgerFilter = vi.fn()
+    renderWithIntl(<DashboardScreen requestLedgerFilter={requestLedgerFilter} />)
+    await screen.findByText(/Expenses by Category/)
+    await showMonth(month)
+    return requestLedgerFilter
+  }
+
+  it("a Category row on the Expenses side requests that Category and the pie month's first and last day", async () => {
+    const requestLedgerFilter = await renderDashboard('2026-12')
+
+    fireEvent.click(screen.getByRole('button', { name: /Food/ }))
+
+    expect(requestLedgerFilter).toHaveBeenCalledTimes(1)
+    expect(requestLedgerFilter).toHaveBeenCalledWith({
+      kind: 'category',
+      id: 1,
+      fromDate: '2026-12-01',
+      toDate: '2026-12-31',
+    })
+  })
+
+  it('a Category row on the Incomes side does the same — a leap February ends on the 29th', async () => {
+    const requestLedgerFilter = await renderDashboard('2024-02')
+    fireEvent.click(within(screen.getByRole('group', { name: 'Pie side' })).getByRole('button', { name: 'Incomes' }))
+
+    fireEvent.click(await screen.findByRole('button', { name: /Salary/ }))
+
+    expect(requestLedgerFilter).toHaveBeenCalledTimes(1)
+    expect(requestLedgerFilter).toHaveBeenCalledWith({
+      kind: 'category',
+      id: 2,
+      fromDate: '2024-02-01',
+      toDate: '2024-02-29',
+    })
+  })
+
+  describe('the Uncategorized row', () => {
+    /** The backend's Uncategorized slice: no Category, no icon, no color,
+     * and an English name in every locale. */
+    const uncategorized = (amount: string): CategoryExpense => ({
+      category_id: null,
+      name: 'Uncategorized',
+      icon: null,
+      color: null,
+      amount,
+    })
+
+    beforeEach(() => {
+      fetchDashboardSummaryMock.mockImplementation(async (_token, month) => ({
+        month: month ?? '',
+        net_worth: '1000.00',
+        income: '3000.00',
+        expenses: '1500.00',
+        expenses_by_category: [expenseSlice, uncategorized('25.00')],
+        incomes_by_category: [incomeSlice, uncategorized('50.00')],
+      }))
+    })
+
+    it('on the Expenses side requests Uncategorized, the Expense type and the month', async () => {
+      const requestLedgerFilter = await renderDashboard('2026-12')
+
+      fireEvent.click(screen.getByRole('button', { name: /Uncategorized/ }))
+
+      expect(requestLedgerFilter).toHaveBeenCalledTimes(1)
+      expect(requestLedgerFilter).toHaveBeenCalledWith({
+        kind: 'uncategorized',
+        type: 'expense',
+        fromDate: '2026-12-01',
+        toDate: '2026-12-31',
+      })
+    })
+
+    it('on the Incomes side requests the Income type', async () => {
+      const requestLedgerFilter = await renderDashboard('2026-11')
+      fireEvent.click(within(screen.getByRole('group', { name: 'Pie side' })).getByRole('button', { name: 'Incomes' }))
+
+      fireEvent.click(await screen.findByRole('button', { name: /Uncategorized/ }))
+
+      expect(requestLedgerFilter).toHaveBeenCalledTimes(1)
+      expect(requestLedgerFilter).toHaveBeenCalledWith({
+        kind: 'uncategorized',
+        type: 'income',
+        fromDate: '2026-11-01',
+        toDate: '2026-11-30',
+      })
+    })
+
+    it('is named "Senza categoria" in Italian, the word of the ledger\'s filter', async () => {
+      renderWithIntl(<DashboardScreen />, { locale: 'it' })
+
+      expect(await screen.findByText('Senza categoria')).toBeInTheDocument()
+      expect(screen.queryByText('Uncategorized')).not.toBeInTheDocument()
+    })
+  })
+
+  it('names each row for assistive technology with its figure and where the tap leads', async () => {
+    await renderDashboard('2026-12')
+
+    expect(
+      screen.getByRole('button', {
+        name: 'Food, €100.00 · 100%: show the transactions of Dec 2026',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('rows are real buttons — focusable, so Enter and Space activate them — and the slices are not tappable', async () => {
+    const requestLedgerFilter = await renderDashboard('2026-12')
+
+    const row = screen.getByRole('button', { name: /Food/ })
+    expect(row.tagName).toBe('BUTTON')
+    expect(row).toHaveAttribute('type', 'button')
+    row.focus()
+    expect(row).toHaveFocus()
+
+    // The chart stays a picture: no control inside it, and a click on a
+    // slice asks for nothing.
+    const chart = screen.getByRole('img', { name: 'Expenses by category' })
+    expect(within(chart).queryByRole('button')).not.toBeInTheDocument()
+    for (const slice of chart.querySelectorAll('circle')) {
+      fireEvent.click(slice)
+    }
+    expect(requestLedgerFilter).not.toHaveBeenCalled()
+  })
+
+  it('a row tap without a shell (no requestLedgerFilter) does nothing and does not throw', async () => {
+    renderWithIntl(<DashboardScreen />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Food/ }))
+
+    expect(screen.getByText('🍕 Food')).toBeInTheDocument()
+  })
+})

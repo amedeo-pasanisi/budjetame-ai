@@ -21,6 +21,7 @@ import {
   type TrendView,
 } from './api'
 import { useDataVersion } from './api/dataVersion'
+import type { LedgerFilterRequest } from './App'
 import { todayInRome } from './transactions'
 import { chipLeftForBar, chipTopForBar, trendChartGeometry, trendChartScale } from './trendChart'
 
@@ -33,8 +34,17 @@ import { chipLeftForBar, chipTopForBar, trendChartGeometry, trendChartScale } fr
  * The pie card drives the summary fetch with its own month selector (like
  * the trend card's From/To range); the Budget card always shows the
  * current month (issue #66) and the trend card has its own range (US27,
- * US28). */
-export function DashboardScreen() {
+ * US28).
+ *
+ * The rows under the pie are a Ledger jump (issue #137): tapping one asks
+ * the shell (`requestLedgerFilter`) for the Transactions tab filtered to
+ * that row's Category and the month the pie is showing. */
+export function DashboardScreen({
+  requestLedgerFilter,
+}: {
+  /** The shell's ledger jump (issue #90), fired by a pie row (issue #137). */
+  requestLedgerFilter?: (request: LedgerFilterRequest) => void
+} = {}) {
   const { formatMessage } = useIntl()
   const token = localStorage.getItem(TOKEN_KEY) ?? ''
   const currentMonth = todayInRome().slice(0, 7)
@@ -192,7 +202,12 @@ export function DashboardScreen() {
        * still the previous month's — never title the pie with the new month
        * (US27). Net Worth above never waits on it: balances are current. */}
       {summary.month === pieMonth ? (
-        <PieCard summary={summary} month={pieMonth} onMonthChange={setPieMonth} />
+        <PieCard
+          summary={summary}
+          month={pieMonth}
+          onMonthChange={setPieMonth}
+          requestLedgerFilter={requestLedgerFilter}
+        />
       ) : (
         <p className="mt-4 text-sm text-slate-500">{formatMessage({ id: 'dashboard.loading' })}</p>
       )}
@@ -308,10 +323,12 @@ function PieCard({
   summary,
   month,
   onMonthChange,
+  requestLedgerFilter,
 }: {
   summary: DashboardSummary
   month: string
   onMonthChange: (month: string) => void
+  requestLedgerFilter?: (request: LedgerFilterRequest) => void
 }) {
   const { formatMessage } = useIntl()
   const [kind, setKind] = useState<TrendKind>('expense')
@@ -353,7 +370,13 @@ function PieCard({
       ) : (
         <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row sm:items-center sm:justify-around">
           <DonutChart slices={slices} total={total} centerLabel={formatEuros(totalLabel)} kind={kind} formatMessage={formatMessage} />
-          <PieLegend slices={slices} total={total} />
+          <PieLegend
+            slices={slices}
+            total={total}
+            kind={kind}
+            month={month}
+            requestLedgerFilter={requestLedgerFilter}
+          />
         </div>
       )}
     </section>
@@ -499,25 +522,75 @@ function KindToggle<K extends TrendView>({
   )
 }
 
-function PieLegend({ slices, total }: { slices: CategoryExpense[]; total: number }) {
+/** The rows under the pie. Each one is a Ledger jump (issue #137;
+ * CONTEXT.md): the whole row is a button — the slices above are not — that
+ * asks for the ledger filtered to the row's Category and to the month the
+ * pie is showing, first day to last. The pie buckets months in Europe/Rome
+ * and the ledger's from/to are inclusive Rome days, so the listed
+ * Transactions add up to the row's figure. A Category implies its type, so
+ * its jump sends none; the Uncategorized row (`category_id: null`) has no
+ * Category to imply one and sends the side showing instead. The month is
+ * copied at the tap and never tracked afterwards. */
+function PieLegend({
+  slices,
+  total,
+  kind,
+  month,
+  requestLedgerFilter,
+}: {
+  slices: CategoryExpense[]
+  total: number
+  kind: TrendKind
+  month: string
+  requestLedgerFilter?: (request: LedgerFilterRequest) => void
+}) {
+  const { formatMessage } = useIntl()
+  const jump = (slice: CategoryExpense) => {
+    const range = { fromDate: `${month}-01`, toDate: lastDayOfMonth(month) }
+    requestLedgerFilter?.(
+      slice.category_id === null
+        ? { kind: 'uncategorized', type: kind, ...range }
+        : { kind: 'category', id: slice.category_id, ...range },
+    )
+  }
   return (
-    <ul className="w-full space-y-2">
+    <ul className="w-full space-y-1">
       {slices.map((slice) => {
         const share =
           total > 0 ? Math.round((Number.parseFloat(slice.amount) / total) * 100) : 0
+        // The backend names the Uncategorized slice in English in every
+        // locale; the row takes the word from the catalog instead — the
+        // same key as the ledger's Category filter (issue #136), so the
+        // row and the chip it jumps to read alike.
+        const name =
+          slice.category_id === null
+            ? formatMessage({ id: 'transactions.filter.uncategorized' })
+            : slice.name
+        const figure = `${formatEuros(slice.amount)} · ${share}%`
         return (
-          <li key={slice.category_id ?? 'uncategorized'} className="flex items-center gap-2">
-            <span
-              className="h-3 w-3 shrink-0 rounded-full"
-              style={{ backgroundColor: sliceColor(slice) }}
-            />
-            <span className="min-w-0 flex-1 truncate text-sm text-slate-700">
-              {slice.icon !== null ? `${slice.icon} ` : ''}
-              {slice.name}
-            </span>
-            <span className="shrink-0 text-sm font-medium text-slate-900">
-              {formatEuros(slice.amount)} · {share}%
-            </span>
+          <li key={slice.category_id ?? 'uncategorized'}>
+            <button
+              type="button"
+              onClick={() => jump(slice)}
+              aria-label={formatMessage(
+                { id: 'dashboard.pie.rowLabel' },
+                { name, figure, month: monthLabel(month) },
+              )}
+              className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-500"
+            >
+              <span
+                aria-hidden="true"
+                className="h-3 w-3 shrink-0 rounded-full"
+                style={{ backgroundColor: sliceColor(slice) }}
+              />
+              <span className="min-w-0 flex-1 truncate text-sm text-slate-700">
+                {slice.icon !== null ? `${slice.icon} ` : ''}
+                {name}
+              </span>
+              <span className="shrink-0 text-sm font-medium text-slate-900">
+                {figure}
+              </span>
+            </button>
           </li>
         )
       })}
@@ -895,6 +968,14 @@ function shortMonthLabel(month: string): string {
  * `it`. */
 function monthLabel(month: string): string {
   return formatMonth(month)
+}
+
+/** The last day of a YYYY-MM month as a YYYY-MM-DD date, e.g.
+ * lastDayOfMonth("2024-02") is "2024-02-29": day 0 of the next month. */
+function lastDayOfMonth(month: string): string {
+  const [year, monthNumber] = month.split('-').map(Number)
+  const day = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
+  return `${month}-${String(day).padStart(2, '0')}`
 }
 
 /** The YYYY-MM month `count` months before `current`, e.g. monthsAgo("2026-08", 5). */
