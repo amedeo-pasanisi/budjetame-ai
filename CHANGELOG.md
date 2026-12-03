@@ -25,7 +25,11 @@ here and on GitHub Releases.
   Approved is not. Deleting an Account releases all its claims the same
   way. Nobody can delete a Group: it is removed, with its Shared Expenses,
   when the last Account leaves it or is deleted — no Wallet and no
-  Transaction goes with it. Served by the new `POST /groups/{id}/leave`.
+  Transaction goes with it. Mirroring of hand-recorded Transactions stops
+  when a leave ends the last Group two Accounts share — the mirrors still
+  pending between them are removed, Approved ones stay — and goes on
+  untouched while they share another Group; it resumes on rejoining.
+  Served by the new `POST /groups/{id}/leave`.
   English and Italian. Web only for now.
 - **Groups: what others do shows up without a reload** (#148, slice of
   #138; ADR-0037, ADR-0022): with the app open, a Draft that arrives from

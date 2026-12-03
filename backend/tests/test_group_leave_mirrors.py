@@ -100,10 +100,14 @@ async def test_a_mirror_already_approved_stays_in_both_ledgers_after_a_leave(
     cash = await _wallet(client, marco, "Cash", opening="0.00")
     await _transfer(client, ame, bank, to_marco, amount="20.00")
     (draft,) = await _drafts(client, marco)
-    approved = await client.post(
-        f"/draft-transactions/{draft['id']}/approve",
-        json={**draft, "destination_wallet_id": cash},
+    picked = await client.patch(
+        f"/draft-transactions/{draft['id']}",
+        json={"destination_wallet_id": cash},
         headers=marco,
+    )
+    assert picked.status_code == 200, picked.text
+    approved = await client.post(
+        f"/draft-transactions/{draft['id']}/approve", headers=marco
     )
     assert approved.status_code == 201, approved.text
 

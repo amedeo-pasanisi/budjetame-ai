@@ -514,10 +514,12 @@ def _release_claim(session: Session, account_id: int, group_id: int) -> None:
     no longer see the source of — and nothing else: its Wallets and
     Transactions are its own, and its links are kept, so that the same
     Contact Wallets stand for the same people if it comes back. A link in
-    a Group the Account is not in says nothing anywhere. A Group nobody
+    a Group the Account is not in says nothing by itself; it still names
+    the person while the two share another Group (`mirrors`). A Group nobody
     claims a Member of any more is removed: that is the only way a Group
     ends, and no Wallet or Transaction goes with it. The caller commits."""
     session.scalar(select(Group.id).where(Group.id == group_id).with_for_update())
+    others = set(others_in_group(session, group_id, account_id))
     session.execute(
         update(GroupMember)
         .where(GroupMember.group_id == group_id, GroupMember.account_id == account_id)
@@ -530,6 +532,13 @@ def _release_claim(session: Session, account_id: int, group_id: int) -> None:
                 select(SharedExpense.id).where(SharedExpense.group_id == group_id)
             ),
         )
+    )
+    # Mirroring lasts while two Accounts share a Group (issue #146). With
+    # those this was the last one shared, it has stopped: the mirrors still
+    # pending between them go, both ways — they have no Discard, and their
+    # author could no longer be asked to withdraw them.
+    mirror_service.drop_pending_between(
+        session, account_id, others - accounts_sharing_a_group(session, account_id)
     )
     still_claimed = session.scalar(
         select(GroupMember.id)

@@ -626,6 +626,25 @@ async def test_recording_a_transaction_with_a_member_signals_that_account_only(
     assert notifier.take() == []
 
 
+async def test_a_leave_that_drops_a_pending_mirror_signals_the_account_that_held_it(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """Ame leaves the only Group she shares with Bea: the mirror Bea had
+    not Approved yet goes (issue #145), and Bea is among those told."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
+    assert len((await client.get("/draft-transactions", headers=bea.auth)).json()) == 1
+    notifier.take()
+
+    left = await client.post(f"/groups/{group['id']}/leave", headers=ame.auth)
+    assert left.status_code == 204, left.text
+
+    assert notifier.take() == [{bea.id, cleo.id}]
+    assert (await client.get("/draft-transactions", headers=bea.auth)).json() == []
+
+
 async def test_approving_a_mirrored_draft_signals_the_account_that_recorded_it(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
