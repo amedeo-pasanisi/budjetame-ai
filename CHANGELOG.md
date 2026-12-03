@@ -153,6 +153,26 @@ here and on GitHub Releases.
   `GET /groups/{id}` (`shared_expenses[].sides`, `tally`,
   `members[].wallet_balance`) and never stored. English and Italian.
 
+- **Groups: what you record with a Member reaches them** (#146, slice of
+  #138; ADR-0038, ADR-0039): a Transaction you record by hand on the
+  Contact Wallet of a Member another Account has claimed — a Transfer to
+  or from it, or an Expense on it — is proposed to that person as a
+  mirrored Draft Transaction, for as long as you share a Group. This is
+  how a repayment, an ordinary Transfer entered in no Group, reaches the
+  other ledger. Only the date and amount travel, never your Description,
+  Category or Geographic Location. The Draft is a Transfer between their
+  Contact Wallet for you and a Wallet they pick; it names you, has Approve
+  and no Discard, and counts for nothing until Approved. Approving it
+  makes the other half of your Transaction, which is never mirrored back,
+  and your Transaction shows their side as pending or approved. Approving
+  a Draft your own Assistant wrote counts as recording by hand. Nothing is
+  mirrored for a Member nobody claimed, for what you recorded before the
+  two of you shared a Group, for a Transaction that came from a Shared
+  Expense, or for an import. A Backup carries no pair and a Restore
+  rebuilds Transactions without one; a mirror still pending goes with the
+  Transaction a Restore replaced. Editing or deleting either half is not
+  proposed yet (#147).
+
 ## [v1.14.0] — 2026-12-03
 
 ### Added

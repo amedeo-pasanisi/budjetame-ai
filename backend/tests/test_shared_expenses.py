@@ -344,6 +344,8 @@ async def test_every_other_account_it_was_for_gets_one_draft_on_the_payers_conta
         "entered_by": "Ame",
         "contact_member_id": _member(group, "Ame")["id"],
         "contact_name": "Ame",
+        # Only a mirrored Draft has a Wallet of mine to pick (issue #146).
+        "own_wallet_field": None,
     }
     # The author's own side needs no Approve: nothing is pending for them.
     assert await _drafts(client, ame) == []
