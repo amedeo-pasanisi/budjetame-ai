@@ -25,6 +25,28 @@ here and on GitHub Releases.
   403 to any Account that claims no Member of the Group — the same as for
   a Group that does not exist — and never expose another Account's email
   or id. English and Italian. Web only for now.
+- **Groups: invitation link and joining** (#140, second slice of #138;
+  ADR-0037, ADR-0038): a Group's page shows its one invitation link, with
+  Copy and Revoke — any Member of the Group can do both, and revoking
+  replaces the link, so the old one stops working. Whoever opens the link
+  signs in or registers first if needed and lands on the join step, which
+  shows only the Group's name and the names nobody claimed yet: you pick
+  which one you are, or add yourself under a new name. You cannot join a
+  Group twice. From then on both of you see the same Group and can add,
+  rename and remove Members. Joining gives you a Contact Wallet for every
+  other Member, named after them; a Member whose name one of your Contact
+  Wallets already has is not linked silently — the Group page asks whether
+  it is the same person (your Wallet is linked as it is) or someone else
+  (you type the name of a new Contact Wallet). A Member someone else adds
+  later is handled the same way the next time you open the Group. A
+  Contact Wallet row now names the Groups its person is in, and a Contact
+  Wallet that stands for a Member of a Group you are in cannot be Deleted,
+  even when frozen and untouched; freezing is unchanged. Served by
+  `GET /invitations/{token}`, `POST /invitations/{token}/join`,
+  `POST /groups/{id}/invitation/revoke` and
+  `POST /groups/{id}/members/{member_id}/link`; a revoked or unknown link
+  answers 403, and an Account outside the Group still gets 403 for
+  everything in it. English and Italian.
 
 ## [v1.14.0] — 2026-12-03
 
