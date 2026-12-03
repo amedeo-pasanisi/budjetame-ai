@@ -29,7 +29,9 @@ from app.schemas import (
     TransactionOut,
 )
 from app.services import draft_transactions as draft_service
+from app.services import mirrors as mirror_service
 from app.services import scoping, transactions as transaction_service
+from app.services.mirrors import MirrorView
 from app.services.shared_expenses import DraftProvenance, draft_provenance
 from app.transactions import _transaction_out, _write_warning
 
@@ -50,17 +52,31 @@ def _owned_draft_or_403(
 
 
 def _draft_out(
-    draft: DraftTransaction, provenance: DraftProvenance | None = None
+    draft: DraftTransaction,
+    provenance: DraftProvenance | None = None,
+    mirror: MirrorView | None = None,
 ) -> DraftTransactionOut:
+    """`provenance` is where a Draft from a Shared Expense came from;
+    `mirror` what a mirrored Draft says about itself (issue #146): who
+    recorded the Transaction it mirrors — the name the Account knows them
+    by, as `entered_by` — and which Wallet field is the Account's own."""
+    entered_by = provenance.entered_by if provenance is not None else None
+    if mirror is not None:
+        entered_by = mirror.recorded_by
     return DraftTransactionOut(
+        own_wallet_field=mirror.own_wallet_field if mirror is not None else None,
         origin=DraftOrigin(draft.origin),
         shared_expense_id=draft.shared_expense_id,
         bundle_key=draft.bundle_key,
         purpose=DraftPurpose(draft.purpose) if draft.purpose is not None else None,
         group_id=provenance.group_id if provenance is not None else None,
         group_name=provenance.group_name if provenance is not None else None,
+<<<<<<< HEAD
         entered_by=provenance.entered_by if provenance is not None else None,
         changed_by=provenance.changed_by if provenance is not None else None,
+=======
+        entered_by=entered_by,
+>>>>>>> feat/groups-shared-expenses
         contact_member_id=draft.contact_member_id,
         contact_name=provenance.contact_name if provenance is not None else None,
         id=draft.id,
@@ -87,7 +103,8 @@ def list_draft_transactions(
     ledger. Never paginated: Drafts are a handful awaiting a tap."""
     drafts = draft_service.list_drafts(session, account.id)
     provenance = draft_provenance(session, drafts)
-    return [_draft_out(d, provenance.get(d.id)) for d in drafts]
+    mirrors = mirror_service.views(session, drafts)
+    return [_draft_out(d, provenance.get(d.id), mirrors.get(d.id)) for d in drafts]
 
 
 @router.post("", response_model=DraftTransactionOut, status_code=201)
@@ -121,7 +138,11 @@ def update_draft_transaction(
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
     except draft_service.DraftRuleError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
-    return _draft_out(draft, draft_provenance(session, [draft]).get(draft.id))
+    return _draft_out(
+        draft,
+        draft_provenance(session, [draft]).get(draft.id),
+        mirror_service.views(session, [draft]).get(draft.id),
+    )
 
 
 @router.delete("/{draft_id}", status_code=204)
@@ -231,6 +252,11 @@ def approve_draft_transaction(
     # now Approved, which its Group sees (issue #148). Any other Draft is
     # the Account's own business and signals nobody.
     signal.shared_expense(transaction.shared_expense_id)
+    # A mirrored Draft turned into the other half of a pair, which the
+    # Account that recorded the Transaction sees as Approved; or a Draft
+    # of one's own Assistant, Approved onto a Member's Contact Wallet, was
+    # mirrored to that Member's Account (issue #146).
+    signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
         account,

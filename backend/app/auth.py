@@ -28,6 +28,7 @@ from app.schemas import (
     TokenResponse,
 )
 from app.services import groups as group_service
+from app.services import mirrors as mirror_service
 from app.security import (
     create_access_token,
     decode_access_token,
@@ -204,6 +205,9 @@ def delete_me(
     which Groups it was in — and signalled after the commit (issue #148).
     The notifier is taken directly: `ChangeSignal` depends on this module."""
     affected = group_service.accounts_sharing_a_group(session, account.id)
+    # The mirrors of its Transactions still pending elsewhere go with it,
+    # and so does its half of every pair (issue #146).
+    affected |= mirror_service.counterparts(session, account.id, inbox=True)
     session.delete(account)
     session.commit()
     if affected:

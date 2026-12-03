@@ -31,6 +31,9 @@ type TransactionModalProps = {
   /** Passed through to the form (issue #141): the Draft came from a Shared
    * Expense, so its type, amount, date and Wallets cannot change. */
   fixedByOrigin?: boolean
+  /** Passed through to the form (issue #146): the Transfer leg of a
+   * mirrored Draft that stays the Account's own to pick. */
+  ownTransferLeg?: 'source' | 'destination' | null
   onSaved: (transaction: Transaction) => void
   /** Called with the deleted Transaction after a successful single-tap delete
    * (ADR-0031). The screen pushes it into the undo buffer. */
@@ -78,6 +81,7 @@ export function TransactionModal({
   save,
   initialError = null,
   fixedByOrigin = false,
+  ownTransferLeg = null,
   onSaved,
   onDeleted,
   onClose,
@@ -106,6 +110,7 @@ export function TransactionModal({
         save={save}
         initialError={initialError}
         fixedByOrigin={fixedByOrigin}
+        ownTransferLeg={ownTransferLeg}
         onSaved={onSaved}
         onDeleted={onDeleted}
         onCancel={onClose}

@@ -37,6 +37,12 @@ export type Transaction = {
   // True while that Shared Expense fixes the amount and date and the
   // Transaction cannot be deleted from the ledger (issue #143).
   locked_by_shared_expense?: boolean
+  // The mirrored pair (issue #146, ADR-0039): `origin` on a Transaction
+  // recorded by hand that was proposed to the other Account, with
+  // `mirror_state` saying whether their side is still a Draft or was
+  // Approved; `twin` on the Approved mirror of a Transaction of theirs.
+  mirror_role?: 'origin' | 'twin' | null
+  mirror_state?: 'pending' | 'approved' | null
   warning: boolean
   created_at: string
 }

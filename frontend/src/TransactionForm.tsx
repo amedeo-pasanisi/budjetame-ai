@@ -91,6 +91,10 @@ type TransactionFormProps = {
    * Wallets are what the Shared Expense says and cannot be changed here —
    * the Category and the rest stay the Account's own to set. */
   fixedByOrigin?: boolean
+  /** With `fixedByOrigin`, the Transfer leg that stays open (issue #146):
+   * a Draft that mirrors a Transaction another person recorded fixes
+   * their Contact Wallet, and the Wallet of one's own is to pick. */
+  ownTransferLeg?: 'source' | 'destination' | null
   onSaved: (transaction: Transaction) => void
   /** Called with the full Transaction after a successful single-tap delete
    * (ADR-0031). The screen uses it to populate the undo buffer. */
@@ -222,6 +226,7 @@ export function TransactionForm({
   save,
   initialError = null,
   fixedByOrigin = false,
+  ownTransferLeg = null,
   onSaved,
   onDeleted,
   onCancel,
@@ -738,6 +743,7 @@ export function TransactionForm({
           sourceWalletId={sourceWalletId}
           destinationWalletId={destinationWalletId}
           disabled={isEditing || fixedByOrigin}
+          openLeg={isEditing ? null : ownTransferLeg}
           onSourceChange={setSourceWalletId}
           onDestinationChange={setDestinationWalletId}
           onAdd={(target) => onAddWallet(target, type)}
