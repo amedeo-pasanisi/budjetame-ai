@@ -559,6 +559,34 @@ async def test_deleting_an_account_signals_the_groups_it_was_in(
     assert _member(seen.json(), "Bea")["claimed"] is False
 
 
+async def test_leaving_a_group_signals_the_accounts_that_stay(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """A claim goes (issue #145): the others see the Member unclaimed. The
+    last Account to leave ends the Group, and there is nobody to tell."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    notifier.take()
+
+    left = await client.post(f"/groups/{group['id']}/leave", headers=bea.auth)
+    assert left.status_code == 204, left.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+
+    # No longer in the Group: a second try is refused and tells nobody.
+    again = await client.post(f"/groups/{group['id']}/leave", headers=bea.auth)
+    assert again.status_code == 403
+    assert notifier.take() == []
+
+    assert (
+        await client.post(f"/groups/{group['id']}/leave", headers=cleo.auth)
+    ).status_code == 204
+    assert notifier.take() == [{ame.id}]
+    assert (
+        await client.post(f"/groups/{group['id']}/leave", headers=ame.auth)
+    ).status_code == 204
+    assert notifier.take() == []
+
+
 # -- The guard: no write route is left unclassified ---------------------------
 
 # Routes whose write another Account sees. Each has a test above asserting
@@ -568,6 +596,7 @@ SIGNALLING = {
     ("PATCH", "/groups/{group_id}/members/{member_id}"),
     ("DELETE", "/groups/{group_id}/members/{member_id}"),
     ("POST", "/groups/{group_id}/invitation/revoke"),
+    ("POST", "/groups/{group_id}/leave"),
     ("POST", "/groups/{group_id}/shared-expenses"),
     ("POST", "/invitations/{token}/join"),
     # Only for a Draft that came from a Shared Expense.
