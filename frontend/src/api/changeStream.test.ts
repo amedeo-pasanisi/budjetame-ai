@@ -54,7 +54,8 @@ describe('the change stream (issue #148)', () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe('/api/changes')
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok')
+    const headers = (init ?? {}).headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer tok')
   })
 
   it('bumps the cache clock once per changed event, and not when it connects', async () => {
