@@ -208,26 +208,70 @@ export async function createSharedExpense(
   const response = await request(`/groups/${groupId}/shared-expenses`, {
     method: 'POST',
     token,
-    json: {
-      date: input.date,
-      amount: input.amount,
-      description: input.description,
-      payer_member_id: input.payerMemberId,
-      ...(input.shares !== undefined
-        ? {
-            shares: input.shares.map((share) => ({
-              member_id: share.memberId,
-              amount: share.amount,
-            })),
-          }
-        : { member_ids: input.memberIds }),
-      wallet_id: input.walletId,
-      category_id: input.categoryId,
-    },
+    json: sharedExpenseBody(input),
     errorMessage: 'Could not save shared expense',
     readDetail: true,
   })
   return (await response.json()) as Group
+}
+
+/** A Shared Expense on the wire: entering and correcting send the same. */
+function sharedExpenseBody(input: SharedExpenseInput) {
+  return {
+    date: input.date,
+    amount: input.amount,
+    description: input.description,
+    payer_member_id: input.payerMemberId,
+    ...(input.shares !== undefined
+      ? {
+          shares: input.shares.map((share) => ({
+            member_id: share.memberId,
+            amount: share.amount,
+          })),
+        }
+      : { member_ids: input.memberIds }),
+    wallet_id: input.walletId,
+    category_id: input.categoryId,
+  }
+}
+
+/** Correct a Shared Expense, one's own or anyone's (issue #143); answers
+ * the whole Group. The whole of it is sent, as on entering it. The
+ * caller's own Transactions for it change at once; an Account that already
+ * Approved is proposed a replacement, or a removal. `walletId` and
+ * `categoryId` null keep the Wallet and Category of the caller's own
+ * Transactions; the Wallet is needed when the caller becomes the payer. A
+ * broken rule is a 422 whose message is the server's. */
+export async function updateSharedExpense(
+  token: string,
+  groupId: number,
+  sharedExpenseId: number,
+  input: SharedExpenseInput,
+): Promise<Group> {
+  const response = await request(`/groups/${groupId}/shared-expenses/${sharedExpenseId}`, {
+    method: 'PATCH',
+    token,
+    json: sharedExpenseBody(input),
+    errorMessage: 'Could not save shared expense',
+    readDetail: true,
+  })
+  return (await response.json()) as Group
+}
+
+/** Delete a Shared Expense, one's own or anyone's (issue #143): it is
+ * gone from the Group for everyone; an Account that already Approved is
+ * proposed the removal of its Transactions. */
+export async function deleteSharedExpense(
+  token: string,
+  groupId: number,
+  sharedExpenseId: number,
+): Promise<void> {
+  await request(`/groups/${groupId}/shared-expenses/${sharedExpenseId}`, {
+    method: 'DELETE',
+    token,
+    errorMessage: 'Could not delete shared expense',
+    readDetail: true,
+  })
 }
 
 /** Replace the Group's invitation link: the old one stops working. */
