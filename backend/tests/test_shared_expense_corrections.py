@@ -101,6 +101,14 @@ async def _marco_approves(client: AsyncClient, marco: Auth) -> None:
     assert response.status_code == 201, response.text
 
 
+async def _side(client: AsyncClient, auth: Auth, group: dict, name: str) -> str:
+    """The one word the Group says about a Member's side of its only
+    Shared Expense."""
+    (entry,) = (await _read_group(client, auth, group["id"]))["shared_expenses"]
+    member_id = _member(group, name)["id"]
+    return next(s["state"] for s in entry["sides"] if s["member_id"] == member_id)
+
+
 def _ledger(transactions: list[dict]) -> list[tuple]:
     """What a Wallet's Transactions say, oldest first, opening aside."""
     return [
@@ -323,9 +331,12 @@ async def test_an_account_that_approved_gets_a_replacement_bundle_that_replaces_
     marcos_group = await _read_group(client, marco, group["id"])
     ames_wallet = _member(marcos_group, "Ame")["wallet_id"]
     await _marco_approves(client, marco)
+    assert await _side(client, ame, group, "Marco") == "approved"
 
     assert (await _correct(client, ame, group, entry, amount="90.00")).status_code == 200
 
+    # His ledger has not caught up: the Group says so (issue #144).
+    assert await _side(client, ame, group, "Marco") == "pending"
     # Nobody else changed his ledger.
     assert _ledger(await _transactions_on(client, marco, ames_wallet)) == [
         ("expense", "20.00", "2026-12-01", "Dinner")
@@ -357,6 +368,7 @@ async def test_an_account_that_approved_gets_a_replacement_bundle_that_replaces_
         ("expense", "40.00", "2026-12-01", "Dinner")
     ]
     assert (await _balances(client, marco))["Ame"] == Decimal("-40.00")
+    assert await _side(client, ame, group, "Marco") == "approved"
 
 
 async def test_a_replacement_keeps_the_category_i_had_chosen(client: AsyncClient) -> None:

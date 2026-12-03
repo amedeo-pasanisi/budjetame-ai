@@ -205,15 +205,9 @@ def _paying_wallet_of(session: Session, transactions: list[Transaction]) -> int 
     return None
 
 
-def _members_in_order(session: Session, group: Group) -> dict[int, GroupMember]:
-    return {
-        member.id: member
-        for member in session.scalars(
-            select(GroupMember)
-            .where(GroupMember.group_id == group.id)
-            .order_by(GroupMember.position)
-        )
-    }
+def _members_by_id(session: Session, group: Group) -> dict[int, GroupMember]:
+    """The Group's Members by id, in Member order."""
+    return {member.id: member for member in _members_in_order(session, group)}
 
 
 def _shares_or_raise(
@@ -473,7 +467,7 @@ def create_shared_expense(
     break `TransactionRuleError`. On any of them nothing is written."""
     try:
         group_service.lock_group(session, group)
-        members = _members_in_order(session, group)
+        members = _members_by_id(session, group)
         shares = _shares_or_raise(
             members, amount, payer_member_id, member_ids, typed_shares
         )
@@ -559,7 +553,7 @@ def correct_shared_expense(
         session.refresh(shared_expense, with_for_update=True)
         if shared_expense.deleted_at is not None:
             raise group_service.NotInGroup()
-        members = _members_in_order(session, group)
+        members = _members_by_id(session, group)
         shares = _shares_or_raise(
             members, amount, payer_member_id, member_ids, typed_shares
         )
@@ -613,7 +607,7 @@ def delete_shared_expense(
         session.refresh(shared_expense, with_for_update=True)
         if shared_expense.deleted_at is not None:
             raise group_service.NotInGroup()
-        members = _members_in_order(session, group)
+        members = _members_by_id(session, group)
         deleter = next(m for m in members.values() if m.account_id == account_id)
         shared_expense.deleted_at = datetime.now(timezone.utc)
         shared_expense.changed_by_member_id = deleter.id
