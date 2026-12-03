@@ -11,6 +11,8 @@ import {
   type WalletType,
 } from './api'
 import { useDataVersion } from './api/dataVersion'
+import { GroupScreen } from './GroupScreen'
+import { GroupsSection } from './GroupsSection'
 import { useUndo } from './undoContext'
 import { WalletModal } from './WalletModal'
 
@@ -55,7 +57,12 @@ type ModalDraft = { kind: 'create' } | { kind: 'edit'; wallet: Wallet }
  * already showing. The trailing buttons are the row's actions: ✎ Edit
  * opens the edit modal (rename/freeze — renaming works on frozen rows
  * too), and frozen rows add one-tap Unfreeze; the old whole-row edit and
- * whole-row unfreeze semantics moved here. */
+ * whole-row unfreeze semantics moved here.
+ *
+ * Groups (issue #139) are a section of this screen, below the Wallets they
+ * are made of, and a Group opens into its own page — rendered here in
+ * place of the list, not as a tab. The Wallets stay loaded behind it, so
+ * coming back is instant. */
 export function WalletsScreen({
   requestLedgerFilter,
 }: {
@@ -71,6 +78,8 @@ export function WalletsScreen({
   const [modal, setModal] = useState<ModalDraft | null>(null)
   const [frozenExpanded, setFrozenExpanded] = useState(false)
   const [unfreezeError, setUnfreezeError] = useState<string | null>(null)
+  // The Group whose page is showing in place of the list (issue #139).
+  const [openGroupId, setOpenGroupId] = useState<number | null>(null)
   // The cache clock (ADR-0022): a write anywhere re-fetches this list in
   // the background, so the tab is never stale when switched back to.
   const dataVersion = useDataVersion()
@@ -192,6 +201,10 @@ export function WalletsScreen({
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
   }, [wallets])
 
+  if (openGroupId !== null) {
+    return <GroupScreen groupId={openGroupId} onBack={() => setOpenGroupId(null)} />
+  }
+
   return (
     <>
       <div className="flex items-center justify-between">
@@ -270,6 +283,8 @@ export function WalletsScreen({
             </section>
           ))
       )}
+
+      <GroupsSection onOpen={setOpenGroupId} />
 
       {frozenWallets.length > 0 && (
         <div className="mt-5">

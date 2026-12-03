@@ -27,6 +27,8 @@ vi.mock('./api', async () => {
     formatEuros,
     formatSignedEuros,
     fetchWallets: vi.fn(),
+    // The Groups section (issue #139) loads with the screen: no Group here.
+    fetchGroups: vi.fn(async () => []),
     createWallet: vi.fn(),
     renameWallet: vi.fn(),
     freezeWallet: vi.fn(),
