@@ -144,6 +144,7 @@ def approve_draft_bundle(
     payload: DraftBundleApprove,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> list[TransactionOut]:
     """Approve a bundle whole (issue #142, ADR-0039): every Draft one
     Shared Expense means for the Account becomes a Transaction through the
@@ -172,6 +173,9 @@ def approve_draft_bundle(
         draft_service.DraftRuleError,
     ) as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+    # The Account's side of the Shared Expense is now Approved: the Group's
+    # page shows that to everyone else in it (issue #148).
+    signal.shared_expense(transactions[0].shared_expense_id)
     return [
         _transaction_out(
             session,
