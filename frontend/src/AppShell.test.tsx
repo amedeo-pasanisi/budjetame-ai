@@ -853,6 +853,33 @@ describe('AppShell dashboard pie ledger jump (issue #137)', () => {
     )
   })
 
+  it('a Category row jumps an already-mounted ledger: the first fetch after the jump carries the Category and the month', async () => {
+    await renderShell()
+    await showPieMonth('2026-12')
+    // Mount the ledger the ordinary way, unfiltered, before any jump.
+    fireEvent.click(screen.getByRole('button', { name: 'Transactions' }))
+    await expectTab('transactions')
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalledWith('', {}))
+
+    fetchTransactionsMock.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+    await expectTab('dashboard')
+    fireEvent.click(screen.getByRole('button', { name: /Food/ }))
+
+    await expectTab('transactions')
+    await waitFor(() => expect(fetchTransactionsMock).toHaveBeenCalled())
+    // The mounted ledger takes the jump in one fetch: the Category and the
+    // month together, and no Type — the Category implies it.
+    expect(fetchTransactionsMock.mock.calls[0]).toEqual(['', { categoryId: 1, ...december }])
+    expect(fetchTransactionsMock).toHaveBeenCalledTimes(1)
+    expect(
+      await screen.findByRole('button', { name: 'Remove Food filter' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: decemberChip })).toBeInTheDocument()
+    expect(panelOf('Net Worth')).toHaveAttribute('hidden')
+    expect(panelOf('New transaction')).not.toHaveAttribute('hidden')
+  })
+
   it('the Uncategorized row on the Incomes side carries the Income type', async () => {
     await renderShell()
     await showPieMonth('2026-12')

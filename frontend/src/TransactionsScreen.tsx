@@ -46,13 +46,19 @@ const ALL_CATEGORIES = -1
 const UNCATEGORIZED = -2
 
 /** The Type filter's options (issue #136), in the order the panel lists
- * them, each with its catalog key — all four Transaction types. */
-const LEDGER_TYPES: ReadonlyArray<{ type: TransactionType; labelId: string }> = [
-  { type: 'expense', labelId: 'transactions.filter.type.expense' },
-  { type: 'income', labelId: 'transactions.filter.type.income' },
-  { type: 'transfer', labelId: 'transactions.filter.type.transfer' },
-  { type: 'opening_balance', labelId: 'transactions.filter.type.openingBalance' },
+ * them — all four Transaction types — and each one's catalog key. */
+const LEDGER_TYPES: readonly TransactionType[] = [
+  'expense',
+  'income',
+  'transfer',
+  'opening_balance',
 ]
+const LEDGER_TYPE_LABEL: Record<TransactionType, string> = {
+  expense: 'transactions.filter.type.expense',
+  income: 'transactions.filter.type.income',
+  transfer: 'transactions.filter.type.transfer',
+  opening_balance: 'transactions.filter.type.openingBalance',
+}
 
 /** A Transfer or an Opening Balance can never carry a Category (issue
  * #136): with one of them chosen the Category filter has nothing to offer. */
@@ -88,20 +94,9 @@ function ledgerJumpFilters(request: LedgerFilterRequest): {
       return { ...none, walletId: request.id }
     case 'category':
       // The Category already implies its type: the Type stays empty.
-      return {
-        ...none,
-        categoryId: request.id,
-        fromDate: request.fromDate ?? '',
-        toDate: request.toDate ?? '',
-      }
+      return { ...none, categoryId: request.id, ...request.range }
     case 'uncategorized':
-      return {
-        ...none,
-        categoryId: UNCATEGORIZED,
-        type: request.type,
-        fromDate: request.fromDate,
-        toDate: request.toDate,
-      }
+      return { ...none, categoryId: UNCATEGORIZED, type: request.type, ...request.range }
     case 'recurring-cost':
       return { ...none, recurring: { kind: 'cost', id: request.id } }
     case 'recurring-income':
@@ -561,22 +556,22 @@ export function TransactionsScreen({
   }
   if (filterType !== undefined) {
     // The Type chip (issue #136) needs no lookup: its label is copy.
-    const labelId = LEDGER_TYPES.find((entry) => entry.type === filterType)?.labelId
-    if (labelId !== undefined) {
-      activeSegments.push({
-        key: 'type',
-        label: formatMessage({ id: labelId }),
-        clear: () => setFilterType(undefined),
-      })
-    }
+    activeSegments.push({
+      key: 'type',
+      label: formatMessage({ id: LEDGER_TYPE_LABEL[filterType] }),
+      clear: () => setFilterType(undefined),
+    })
   }
+  // The chosen Category, when the filter names one the loaded list knows:
+  // the chip reads its name and the Type select its type.
+  const filterCategory = categories?.find((c) => c.id === filterCategoryId)
   if (filterCategoryId !== ALL_CATEGORIES) {
     // Uncategorized is the Category chip too (issue #136), under the word
     // the dashboard pie uses for the same rows.
     const name =
       filterCategoryId === UNCATEGORIZED
         ? formatMessage({ id: 'transactions.filter.uncategorized' })
-        : categories?.find((c) => c.id === filterCategoryId)?.name
+        : filterCategory?.name
     if (name !== undefined) {
       activeSegments.push({
         key: 'category',
@@ -627,7 +622,7 @@ export function TransactionsScreen({
   const typeSelectable = (type: TransactionType): boolean => {
     if (filterCategoryId === ALL_CATEGORIES) return true
     if (filterCategoryId === UNCATEGORIZED) return !takesNoCategory(type)
-    return categories?.find((c) => c.id === filterCategoryId)?.type === type
+    return filterCategory?.type === type
   }
   const categorySelectable = (category: Category): boolean =>
     filterType === undefined || category.type === filterType
@@ -1095,9 +1090,9 @@ export function TransactionsScreen({
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none"
                 >
                   <option value="">{formatMessage({ id: 'transactions.filter.allTypes' })}</option>
-                  {LEDGER_TYPES.map(({ type, labelId }) => (
+                  {LEDGER_TYPES.map((type) => (
                     <option key={type} value={type} disabled={!typeSelectable(type)}>
-                      {formatMessage({ id: labelId })}
+                      {formatMessage({ id: LEDGER_TYPE_LABEL[type] })}
                     </option>
                   ))}
                 </select>

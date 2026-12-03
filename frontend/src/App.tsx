@@ -39,11 +39,13 @@ type Tab = 'dashboard' | 'wallets' | 'transactions' | 'categories' | 'recurring'
  * inclusive Rome-day range. A Category row sends that range on the
  * `category` kind — the Categories screen sends none, all time — and the
  * Uncategorized row is its own kind, with the Transaction type of the side
- * that was showing: no Category is there to imply it. */
+ * that was showing: no Category is there to imply it. The range is one
+ * value, both days or neither: a jump never carries half a range. */
+export type LedgerDateRange = { fromDate: string; toDate: string }
 export type LedgerFilterRequest =
   | { kind: 'wallet'; id: number }
-  | { kind: 'category'; id: number; fromDate?: string; toDate?: string }
-  | { kind: 'uncategorized'; type: 'expense' | 'income'; fromDate: string; toDate: string }
+  | { kind: 'category'; id: number; range?: LedgerDateRange }
+  | { kind: 'uncategorized'; type: 'expense' | 'income'; range: LedgerDateRange }
   | { kind: 'recurring-cost'; id: number }
   | { kind: 'recurring-income'; id: number }
 

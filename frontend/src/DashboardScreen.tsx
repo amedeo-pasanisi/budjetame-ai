@@ -338,6 +338,21 @@ function PieCard({
     0,
   )
   const totalLabel = kind === 'expense' ? summary.expenses : summary.income
+  // A row's Ledger jump (issue #137; CONTEXT.md): the row's Category and
+  // the month the pie is showing, first day to last. The pie buckets months
+  // in Europe/Rome and the ledger's from/to are inclusive Rome days, so the
+  // listed Transactions add up to the row's figure. A Category implies its
+  // type, so its jump sends none; the Uncategorized row (`category_id:
+  // null`) has no Category to imply one and sends the side showing instead.
+  // The month is copied at the tap and never tracked afterwards.
+  const jumpToLedger = (slice: CategoryExpense) => {
+    const range = { fromDate: `${month}-01`, toDate: lastDayOfMonth(month) }
+    requestLedgerFilter?.(
+      slice.category_id === null
+        ? { kind: 'uncategorized', type: kind, range }
+        : { kind: 'category', id: slice.category_id, range },
+    )
+  }
 
   return (
     <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -370,13 +385,7 @@ function PieCard({
       ) : (
         <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row sm:items-center sm:justify-around">
           <DonutChart slices={slices} total={total} centerLabel={formatEuros(totalLabel)} kind={kind} formatMessage={formatMessage} />
-          <PieLegend
-            slices={slices}
-            total={total}
-            kind={kind}
-            month={month}
-            requestLedgerFilter={requestLedgerFilter}
-          />
+          <PieLegend slices={slices} total={total} month={month} onRowJump={jumpToLedger} />
         </div>
       )}
     </section>
@@ -522,37 +531,22 @@ function KindToggle<K extends TrendView>({
   )
 }
 
-/** The rows under the pie. Each one is a Ledger jump (issue #137;
- * CONTEXT.md): the whole row is a button — the slices above are not — that
- * asks for the ledger filtered to the row's Category and to the month the
- * pie is showing, first day to last. The pie buckets months in Europe/Rome
- * and the ledger's from/to are inclusive Rome days, so the listed
- * Transactions add up to the row's figure. A Category implies its type, so
- * its jump sends none; the Uncategorized row (`category_id: null`) has no
- * Category to imply one and sends the side showing instead. The month is
- * copied at the tap and never tracked afterwards. */
+/** The rows under the pie. Each one is a Ledger jump (issue #137): the
+ * whole row is a button — the slices above are not — that hands its slice
+ * to `onRowJump`; what the jump asks of the ledger is the card's business.
+ * The month is here only to name the row for assistive technology. */
 function PieLegend({
   slices,
   total,
-  kind,
   month,
-  requestLedgerFilter,
+  onRowJump,
 }: {
   slices: CategoryExpense[]
   total: number
-  kind: TrendKind
   month: string
-  requestLedgerFilter?: (request: LedgerFilterRequest) => void
+  onRowJump: (slice: CategoryExpense) => void
 }) {
   const { formatMessage } = useIntl()
-  const jump = (slice: CategoryExpense) => {
-    const range = { fromDate: `${month}-01`, toDate: lastDayOfMonth(month) }
-    requestLedgerFilter?.(
-      slice.category_id === null
-        ? { kind: 'uncategorized', type: kind, ...range }
-        : { kind: 'category', id: slice.category_id, ...range },
-    )
-  }
   return (
     <ul className="w-full space-y-1">
       {slices.map((slice) => {
@@ -571,7 +565,7 @@ function PieLegend({
           <li key={slice.category_id ?? 'uncategorized'}>
             <button
               type="button"
-              onClick={() => jump(slice)}
+              onClick={() => onRowJump(slice)}
               aria-label={formatMessage(
                 { id: 'dashboard.pie.rowLabel' },
                 { name, figure, month: monthLabel(month) },

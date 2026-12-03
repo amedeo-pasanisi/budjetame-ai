@@ -2911,8 +2911,7 @@ describe('TransactionsScreen dashboard pie ledger jump (issue #137)', () => {
         initialRequest={{
           kind: 'category',
           id: 1,
-          fromDate: '2026-12-01',
-          toDate: '2026-12-31',
+          range: { fromDate: '2026-12-01', toDate: '2026-12-31' },
         }}
       />,
     )
@@ -2954,8 +2953,7 @@ describe('TransactionsScreen dashboard pie ledger jump (issue #137)', () => {
         initialRequest={{
           kind: 'uncategorized',
           type: 'income',
-          fromDate: '2026-11-01',
-          toDate: '2026-11-30',
+          range: { fromDate: '2026-11-01', toDate: '2026-11-30' },
         }}
       />,
     )
@@ -3028,8 +3026,7 @@ describe('TransactionsScreen dashboard pie ledger jump (issue #137)', () => {
       sendLedgerRequest({
         kind: 'category',
         id: 2,
-        fromDate: '2026-12-01',
-        toDate: '2026-12-31',
+        range: { fromDate: '2026-12-01', toDate: '2026-12-31' },
       })
     })
 
@@ -3074,8 +3071,7 @@ describe('TransactionsScreen dashboard pie ledger jump (issue #137)', () => {
       sendLedgerRequest({
         kind: 'uncategorized',
         type: 'expense',
-        fromDate: '2026-12-01',
-        toDate: '2026-12-31',
+        range: { fromDate: '2026-12-01', toDate: '2026-12-31' },
       })
     })
 
@@ -3102,8 +3098,7 @@ describe('TransactionsScreen dashboard pie ledger jump (issue #137)', () => {
         initialRequest={{
           kind: 'uncategorized',
           type: 'expense',
-          fromDate: '2026-12-01',
-          toDate: '2026-12-31',
+          range: { fromDate: '2026-12-01', toDate: '2026-12-31' },
         }}
       />,
     )

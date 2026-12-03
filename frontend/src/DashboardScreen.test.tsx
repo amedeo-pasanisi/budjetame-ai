@@ -582,8 +582,7 @@ describe('Dashboard pie Ledger jump (issue #137)', () => {
     expect(requestLedgerFilter).toHaveBeenCalledWith({
       kind: 'category',
       id: 1,
-      fromDate: '2026-12-01',
-      toDate: '2026-12-31',
+      range: { fromDate: '2026-12-01', toDate: '2026-12-31' },
     })
   })
 
@@ -597,8 +596,7 @@ describe('Dashboard pie Ledger jump (issue #137)', () => {
     expect(requestLedgerFilter).toHaveBeenCalledWith({
       kind: 'category',
       id: 2,
-      fromDate: '2024-02-01',
-      toDate: '2024-02-29',
+      range: { fromDate: '2024-02-01', toDate: '2024-02-29' },
     })
   })
 
@@ -633,8 +631,7 @@ describe('Dashboard pie Ledger jump (issue #137)', () => {
       expect(requestLedgerFilter).toHaveBeenCalledWith({
         kind: 'uncategorized',
         type: 'expense',
-        fromDate: '2026-12-01',
-        toDate: '2026-12-31',
+        range: { fromDate: '2026-12-01', toDate: '2026-12-31' },
       })
     })
 
@@ -648,8 +645,7 @@ describe('Dashboard pie Ledger jump (issue #137)', () => {
       expect(requestLedgerFilter).toHaveBeenCalledWith({
         kind: 'uncategorized',
         type: 'income',
-        fromDate: '2026-11-01',
-        toDate: '2026-11-30',
+        range: { fromDate: '2026-11-01', toDate: '2026-11-30' },
       })
     })
 
