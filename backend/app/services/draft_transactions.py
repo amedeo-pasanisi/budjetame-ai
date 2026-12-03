@@ -27,10 +27,14 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Category,
+    DraftOrigin,
     DraftTransaction,
+    GroupMember,
     RecurringCost,
     RecurringIncome,
+    SharedExpense,
     Transaction,
+    TransactionType,
     Wallet,
 )
 from app.services.scoping import owned_or_raise
@@ -61,6 +65,50 @@ _REFERENCES: dict[str, Any] = {
     "recurring_cost_id": RecurringCost,
     "recurring_income_id": RecurringIncome,
 }
+
+
+class DraftRuleError(Exception):
+    """A rule of Drafts that came from another person was broken (ADR-0039);
+    the message says which."""
+
+
+# What a Shared Expense fixes on the Drafts it produces (issue #141): the
+# receiver completes them — a Category today — and never rewrites them. The
+# author corrects the Shared Expense instead, and the Draft follows.
+_FIXED_BY_A_SHARED_EXPENSE = (
+    "type",
+    "amount",
+    "date",
+    "wallet_id",
+    "source_wallet_id",
+    "destination_wallet_id",
+)
+_FIXED_MESSAGE = (
+    "A Draft that came from a Shared Expense keeps its amount, date and "
+    "Wallet: only its Category can be set"
+)
+
+
+def _is_foreign(draft: DraftTransaction) -> bool:
+    """Whether another person's hand is behind the Draft (ADR-0039)."""
+    return draft.origin != DraftOrigin.ASSISTANT.value
+
+
+def _check_fixed_fields(
+    draft: DraftTransaction, fields: dict[str, Any], *, also: tuple[str, ...] = ()
+) -> None:
+    """Refuse a write that would change what the Shared Expense fixed. A
+    field sent back with the value it already has is no change — the form
+    sends every field."""
+    for field in (*_FIXED_BY_A_SHARED_EXPENSE, *also):
+        if field not in fields:
+            continue
+        current = getattr(draft, field)
+        value = fields[field]
+        if field == "date":
+            value = _as_day(value)
+        if value != current:
+            raise DraftRuleError(_FIXED_MESSAGE)
 
 
 def _check_references(session: Session, account_id: int, fields: dict[str, Any]) -> None:
@@ -137,7 +185,11 @@ def update_draft(
 ) -> DraftTransaction:
     """Apply `changes` — the fields present in the PATCH, each applied even
     when null (clearing it), absent ones untouched — after checking that
-    every new reference is the Account's own (ADR-0003)."""
+    every new reference is the Account's own (ADR-0003). A Draft that came
+    from a Shared Expense keeps what the Shared Expense fixed, Description
+    included: `DraftRuleError` (issue #141)."""
+    if _is_foreign(draft):
+        _check_fixed_fields(draft, changes, also=("description",))
     _check_references(session, account_id, changes)
     for field, value in changes.items():
         if field not in DRAFT_FIELDS:
@@ -151,7 +203,15 @@ def update_draft(
 def delete_draft(session: Session, draft: DraftTransaction) -> None:
     """Discard (ADR-0036): remove the Draft without creating anything.
     Nothing it referred to changes, and there is no Undo — a Draft has no
-    history and is cheaper to dictate again than to keep in the stack."""
+    history and is cheaper to dictate again than to keep in the stack.
+    Only what one's own Assistant wrote can be Discarded: a Draft that came
+    from another person is Approved or stays pending, so two ledgers never
+    disagree by a silent refusal (ADR-0039) — `DraftRuleError`."""
+    if _is_foreign(draft):
+        raise DraftRuleError(
+            "A Draft that came from another person cannot be discarded: "
+            "ask them to correct or delete what they entered"
+        )
     session.delete(draft)
     session.commit()
 
@@ -180,6 +240,16 @@ def _draft_as_create(draft: DraftTransaction) -> dict[str, Any]:
     }
 
 
+def _payer_name(session: Session, draft: DraftTransaction) -> str:
+    """The name of the Member who paid the Shared Expense behind a Draft."""
+    name = session.scalar(
+        select(GroupMember.name)
+        .join(SharedExpense, SharedExpense.payer_member_id == GroupMember.id)
+        .where(SharedExpense.id == draft.shared_expense_id)
+    )
+    return name if name is not None else "the Member who paid"
+
+
 def approve_draft(
     session: Session,
     account_id: int,
@@ -198,8 +268,23 @@ def approve_draft(
     a foreign reference raises `NotOwned` (403), and in both cases nothing
     is written and the Draft stays. The insert and the delete share one
     commit: a second Approve finds no Draft (403), and no Draft outlives
-    its Transaction."""
-    fields = override if override is not None else _draft_as_create(draft)
+    its Transaction.
+
+    A Draft that came from a Shared Expense (issue #141) goes through the
+    same rules; the form may complete it but not change its type, amount,
+    date or Wallet (`DraftRuleError`), and the Transaction remembers the
+    Shared Expense. While the Account has not said which Contact Wallet
+    the paying Member is, the Draft has no Wallet and cannot be Approved."""
+    if _is_foreign(draft):
+        if override is not None:
+            _check_fixed_fields(draft, override)
+        if draft.type == TransactionType.EXPENSE.value and draft.wallet_id is None:
+            raise TransactionRuleError(
+                "Open the Group and say which of your Contact Wallets "
+                f"{_payer_name(session, draft)} is, then Approve"
+            )
+    fields = dict(override) if override is not None else _draft_as_create(draft)
+    fields["shared_expense_id"] = draft.shared_expense_id
     try:
         transaction = create_transaction(session, account_id, commit=False, **fields)
         session.delete(draft)

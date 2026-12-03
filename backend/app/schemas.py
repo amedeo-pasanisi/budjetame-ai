@@ -15,6 +15,8 @@ from app.assistant_seam import Message as AssistantMessage
 from app.models import (
     AssistantProvider,
     CategoryType,
+    DraftOrigin,
+    DraftPurpose,
     IntervalUnit,
     TransactionType,
     WalletType,
@@ -930,6 +932,8 @@ class TransactionOut(BaseModel):
     longitude: str | None
     place_name: str | None
     place_id: str | None
+    # The Shared Expense the Transaction came from (issue #141), or null.
+    shared_expense_id: int | None = None
     warning: bool
     created_at: datetime
 
@@ -1246,6 +1250,19 @@ class DraftTransactionOut(BaseModel):
     recurring_cost_id: int | None
     recurring_income_id: int | None
     description: str | None
+    # Where the Draft came from (ADR-0039, issue #141). A Draft whose
+    # `origin` is not the Assistant has no Discard; the Drafts of one
+    # `bundle_key` are Approved together; `purpose` says what Approving
+    # does (new, replacement, removal). `group_id`, `group_name` and
+    # `entered_by` — the name of the Member who entered the Shared Expense,
+    # never an Account — say whom to talk to.
+    origin: DraftOrigin = DraftOrigin.ASSISTANT
+    shared_expense_id: int | None = None
+    bundle_key: str | None = None
+    purpose: DraftPurpose | None = None
+    group_id: int | None = None
+    group_name: str | None = None
+    entered_by: str | None = None
     created_at: datetime
 
     @field_validator("amount")
