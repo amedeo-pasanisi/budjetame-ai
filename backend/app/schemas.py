@@ -1272,6 +1272,11 @@ class DraftTransactionOut(BaseModel):
     group_id: int | None = None
     group_name: str | None = None
     entered_by: str | None = None
+    # On a Draft that mirrors a Transaction another Account recorded (issue
+    # #146, origin `mirror`): `entered_by` is that person as the Account
+    # knows them, and this names the one Wallet field that is the Account's
+    # own to pick — the other is its Contact Wallet for that person.
+    own_wallet_field: Literal["source_wallet_id", "destination_wallet_id"] | None = None
     created_at: datetime
 
     @field_validator("amount")

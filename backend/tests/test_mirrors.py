@@ -187,6 +187,7 @@ async def test_paying_a_member_back_reaches_them_as_a_draft_transfer_from_my_con
     assert draft["origin"] == "mirror"
     assert draft["purpose"] == "new"
     assert draft["entered_by"] == "Ame"
+    assert draft["own_wallet_field"] == "destination_wallet_id"
     # Nothing reaches Ame's own Drafts, and nothing is in Marco's ledger.
     assert await _drafts(client, ame) == []
     assert await _transactions_on(client, marco, from_ame) == []
@@ -228,6 +229,7 @@ async def test_money_they_sent_me_and_what_they_paid_for_me_reach_them_as_a_tran
         assert draft["destination_wallet_id"] == to_ame
         assert draft["wallet_id"] is None
         assert (draft["origin"], draft["entered_by"]) == ("mirror", "Ame")
+        assert draft["own_wallet_field"] == "source_wallet_id"
 
 
 async def test_only_the_date_and_amount_travel(client: AsyncClient) -> None:

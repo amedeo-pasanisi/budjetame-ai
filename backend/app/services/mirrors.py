@@ -22,6 +22,7 @@ Transaction it mirrors (`DraftTransaction.mirror_transaction_id`). Nothing
 here ever writes a Transaction into another Account's ledger (ADR-0039).
 """
 
+from dataclasses import dataclass
 from datetime import date as DateObj
 from typing import Any, Literal
 from uuid import uuid4
@@ -47,6 +48,7 @@ from app.services.transactions import create_transaction
 # What the other side of a mirrored Transaction looks like to the Account
 # that recorded it: the one fact of another ledger it may see (ADR-0037).
 MirrorState = Literal["pending", "approved"]
+WalletField = Literal["source_wallet_id", "destination_wallet_id"]
 
 
 def bundle_key(mirror_key: str) -> str:
@@ -123,11 +125,17 @@ def _contact_wallet_for(session: Session, account_id: int, other_account_id: int
     )
 
 
-def _contact_slot(they_received: bool) -> str:
+def _contact_slot(they_received: bool) -> WalletField:
     """The field of a mirrored Draft that holds the receiver's Contact
     Wallet for the Account that recorded the Transaction. Paid by that
     Account, the money came from it; otherwise it went to it."""
     return "source_wallet_id" if they_received else "destination_wallet_id"
+
+
+def _other_slot(slot: WalletField) -> WalletField:
+    return (
+        "destination_wallet_id" if slot == "source_wallet_id" else "source_wallet_id"
+    )
 
 
 def propose(session: Session, transaction: Transaction) -> None:
@@ -203,7 +211,7 @@ def _mirrored(session: Session, draft: DraftTransaction) -> Transaction:
     return transaction
 
 
-def contact_slot(session: Session, draft: DraftTransaction) -> str:
+def contact_slot(session: Session, draft: DraftTransaction) -> WalletField:
     """Which Wallet field of a mirrored Draft is the Contact Wallet of the
     person who recorded the Transaction; the other one is the receiver's
     own Wallet, theirs to pick."""
@@ -241,9 +249,26 @@ def origin_name(session: Session, draft: DraftTransaction) -> str | None:
     )
 
 
-def origin_names(session: Session, drafts: list[DraftTransaction]) -> dict[int, str | None]:
-    """`origin_name` for each mirrored Draft among `drafts`, by Draft id."""
-    return {draft.id: origin_name(session, draft) for draft in drafts if is_mirror(draft)}
+@dataclass(frozen=True)
+class MirrorView:
+    """What a mirrored Draft says about itself to its receiver: who
+    recorded the Transaction it mirrors, and which of its two Wallet
+    fields is the receiver's own to pick."""
+
+    recorded_by: str | None
+    own_wallet_field: WalletField
+
+
+def views(session: Session, drafts: list[DraftTransaction]) -> dict[int, MirrorView]:
+    """The `MirrorView` of each mirrored Draft among `drafts`, by Draft id."""
+    return {
+        draft.id: MirrorView(
+            recorded_by=origin_name(session, draft),
+            own_wallet_field=_other_slot(contact_slot(session, draft)),
+        )
+        for draft in drafts
+        if is_mirror(draft)
+    }
 
 
 def approve(session: Session, draft: DraftTransaction, twin: Transaction) -> None:

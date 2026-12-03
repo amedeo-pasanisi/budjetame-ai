@@ -20,6 +20,22 @@ export function draftIsForeign(draft: DraftTransaction): boolean {
   return draft.origin !== undefined && draft.origin !== 'assistant'
 }
 
+/** True when the Draft mirrors a Transaction another person recorded by
+ * hand on their Contact Wallet for the Account (issue #146): foreign too,
+ * but one of its two Wallets is the Account's own to pick. */
+export function draftIsMirror(draft: DraftTransaction): boolean {
+  return draft.origin === 'mirror'
+}
+
+/** The Transfer leg of a mirrored Draft that is the Account's own Wallet,
+ * for the form; null for every other Draft. */
+export function draftOwnTransferLeg(draft: DraftTransaction): 'source' | 'destination' | null {
+  if (!draftIsMirror(draft)) return null
+  if (draft.own_wallet_field === 'source_wallet_id') return 'source'
+  if (draft.own_wallet_field === 'destination_wallet_id') return 'destination'
+  return null
+}
+
 /** True when the Draft's Wallet side is a Transfer's two legs rather than
  * one Wallet: the type says so, or — type unknown — a leg was caught. */
 export function draftIsTransfer(draft: DraftTransaction): boolean {

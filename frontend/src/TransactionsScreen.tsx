@@ -29,7 +29,7 @@ import { useDataVersion, getDataVersion } from './api/dataVersion'
 import type { LedgerFilterRequest } from './App'
 import { CategoryModal } from './CategoryModal'
 import { DraftTransactionsBlock } from './DraftTransactionsBlock'
-import { draftIsForeign } from './draftTransactions'
+import { draftIsForeign, draftIsMirror, draftOwnTransferLeg } from './draftTransactions'
 import { ImportScreen } from './ImportScreen'
 import type { ImportDraftController } from './importDraft'
 import { RecurringDefinitionModal } from './RecurringDefinitionModal'
@@ -750,8 +750,10 @@ export function TransactionsScreen({
           // A Draft that came from a Shared Expense (issue #141) keeps its
           // amount, date and Wallet: what the rules refuse — a Contact
           // Wallet not yet named, a frozen one — is not the form's to
-          // fix, so the message stays in the block.
-          if (draftIsForeign(draft)) {
+          // fix, so the message stays in the block. A mirrored Draft
+          // (issue #146) is the exception: the Wallet of one's own is
+          // still to pick, and the form is where.
+          if (draftIsForeign(draft) && !draftIsMirror(draft)) {
             setDraftError(error.message)
             return
           }
@@ -1224,6 +1226,25 @@ export function TransactionsScreen({
                           {formatLedgerDate(transaction.date)} · {walletLabel}
                           {locationSuffix(transaction)}
                         </span>
+                        {/* The one fact of the other person's ledger I may
+                        see (issue #146, ADR-0037): whether their side of
+                        what I recorded is still a Draft or was Approved;
+                        and, on their Approved mirror in mine, that it is
+                        one. */}
+                        {transaction.mirror_role === 'origin' &&
+                          (transaction.mirror_state === 'pending' ||
+                            transaction.mirror_state === 'approved') && (
+                            <span className="block truncate text-xs text-indigo-700">
+                              {formatMessage({
+                                id: `transactions.mirror.${transaction.mirror_state}`,
+                              })}
+                            </span>
+                          )}
+                        {transaction.mirror_role === 'twin' && (
+                          <span className="block truncate text-xs text-indigo-700">
+                            {formatMessage({ id: 'transactions.mirror.twin' })}
+                          </span>
+                        )}
                       </span>
                       <span className="shrink-0 text-sm font-semibold text-slate-900">
                         {signedAmount(transaction)}
@@ -1263,6 +1284,7 @@ export function TransactionsScreen({
           initialValues={form.kind === 'approve' ? form.draft : null}
           initialError={form.kind === 'approve' ? form.message : null}
           fixedByOrigin={form.kind === 'approve' && draftIsForeign(form.draft)}
+          ownTransferLeg={form.kind === 'approve' ? draftOwnTransferLeg(form.draft) : null}
           save={
             form.kind === 'approve'
               ? (input) => approveDraftTransaction(token, form.draft.id, input)
