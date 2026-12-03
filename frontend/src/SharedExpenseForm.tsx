@@ -35,18 +35,25 @@ type SharedExpenseFormProps = {
   onCancel: () => void
 }
 
-/** The form for a Shared Expense its author paid (issue #141, ADR-0039),
- * hosted in SharedExpenseModal: the day, the euro amount, a Description,
- * the Members it was for — split equally, the author in or out — and the
- * author's own side: the Wallet the money left and the Category of their
- * own Share. On Save the author's Transactions exist at once (an Expense
- * for the own Share, a Transfer to each other Member's Contact Wallet);
- * everyone else it was for receives a Draft Transaction.
+/** The form for a Shared Expense (issues #141, #142, ADR-0039), hosted in
+ * SharedExpenseModal: the day, the euro amount, a Description, the Member
+ * who paid — any Member, the author by default — and the Members it was
+ * for, the payer in or out: split equally among the ones ticked, or each
+ * Share typed by hand.
  *
- * The Shares shown beside the Members are the server's rule computed
- * here: floored to the cent, leftover cents one each in Member order.
- * Field Errors appear on Save only (ADR-0029); a server refusal keeps the
- * form-level banner, with the server's message. */
+ * When the author paid, the form also asks for their own side — the
+ * Wallet the money left and the Category of their own Share — and on Save
+ * their Transactions exist at once (an Expense for the own Share, a
+ * Transfer to each other Member's Contact Wallet); everyone else it was
+ * for receives a Draft Transaction. Entered on behalf of another Member,
+ * there is no own side to ask for: no Transaction is created on Save and
+ * everyone it concerns, the author included, receives Drafts.
+ *
+ * The equal Shares shown beside the Members are the server's rule
+ * computed here: floored to the cent, leftover cents one each in Member
+ * order. Typed Shares must add up to the amount exactly. Field Errors
+ * appear on Save only (ADR-0029); a server refusal keeps the form-level
+ * banner, with the server's message. */
 export function SharedExpenseForm({
   group,
   wallets,
@@ -80,23 +87,49 @@ export function SharedExpenseForm({
   const [categoryId, setCategoryId] = useState(
     initialValues?.categoryId != null ? String(initialValues.categoryId) : '',
   )
+  const [payerId, setPayerId] = useState(
+    String(initialValues?.payerMemberId ?? me?.id ?? group.members[0]?.id ?? ''),
+  )
+  // Typed Shares, as text by Member id: an empty one is a Member it was
+  // not for.
+  const [typed, setTyped] = useState(initialValues?.shares !== undefined)
+  const [typedShares, setTypedShares] = useState<Record<number, string>>(() =>
+    Object.fromEntries(
+      (initialValues?.shares ?? []).map((share) => [share.memberId, share.amount]),
+    ),
+  )
   const [errors, setErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(initialError)
   const [submitting, setSubmitting] = useState(false)
 
+  const payer = group.members.find((member) => String(member.id) === payerId)
+  const iPaid = me !== undefined && payer?.id === me.id
+  const toCents = (text: string): number | null => {
+    const parsed = parseAmount(text)
+    return parsed === null ? null : Math.round(parsed * 100)
+  }
+  const cents = toCents(amount)
   // The Members it was for, in the Group's Member order whatever the order
-  // they were ticked in: the leftover cents follow it.
-  const chosen = group.members.filter((member) => memberIds.has(member.id))
-  const parsedAmount = parseAmount(amount)
-  const cents = parsedAmount === null ? null : Math.round(parsedAmount * 100)
+  // they were ticked or typed in: the leftover cents follow it.
+  const chosen = group.members.filter((member) =>
+    typed ? (typedShares[member.id] ?? '').trim() !== '' : memberIds.has(member.id),
+  )
+  const typedCents = chosen.map((member) => toCents(typedShares[member.id] ?? ''))
+  const typedInvalid = typed && typedCents.some((share) => share === null)
+  const typedSum = typedCents.reduce<number>((sum, share) => sum + (share ?? 0), 0)
   const shares =
-    cents === null || chosen.length === 0
+    typed || cents === null || chosen.length === 0
       ? null
       : splitEqually(
           cents,
           chosen.map((member) => member.id),
         )
-  const mine = me !== undefined && memberIds.has(me.id)
+  const mine = me !== undefined && chosen.some((member) => member.id === me.id)
+
+  const memberLabel = (member: Group['members'][number]) =>
+    member.is_me
+      ? formatMessage({ id: 'sharedExpenseForm.me' }, { name: member.name })
+      : member.name
 
   const toggleMember = (memberId: number) => {
     setMemberIds((current) => {
@@ -124,18 +157,36 @@ export function SharedExpenseForm({
     if (description.trim() === '') {
       found.description = formatMessage({ id: 'sharedExpenseForm.validation.description' })
     }
-    const unresolved = chosen.find((member) => !member.is_me && member.wallet_id === null)
+    // My own Transfers need the Contact Wallet of everyone I paid for; on
+    // someone's behalf nothing of mine is written, so nothing is needed.
+    const unresolved = iPaid
+      ? chosen.find((member) => !member.is_me && member.wallet_id === null)
+      : undefined
     if (chosen.length === 0) {
-      found.members = formatMessage({ id: 'sharedExpenseForm.validation.members' })
+      found.members = formatMessage({
+        id: typed
+          ? 'sharedExpenseForm.validation.sharesEmpty'
+          : 'sharedExpenseForm.validation.members',
+      })
+    } else if (typedInvalid) {
+      found.members = formatMessage({ id: 'sharedExpenseForm.validation.shareInvalid' })
+    } else if (typed && cents !== null && typedSum !== cents) {
+      found.members = formatMessage(
+        { id: 'sharedExpenseForm.validation.sharesSum' },
+        {
+          sum: formatEuros(centsToAmount(typedSum)),
+          amount: formatEuros(centsToAmount(cents)),
+        },
+      )
     } else if (unresolved !== undefined) {
       found.members = formatMessage(
         { id: 'sharedExpenseForm.validation.unresolved' },
         { name: unresolved.name },
       )
-    } else if (cents !== null && cents < chosen.length) {
+    } else if (!typed && cents !== null && cents < chosen.length) {
       found.members = formatMessage({ id: 'sharedExpenseForm.validation.tooSmall' })
     }
-    if (walletId === '') {
+    if (iPaid && walletId === '') {
       found.wallet = formatMessage({ id: 'txForm.validation.walletRequired' })
     }
     return found
@@ -145,19 +196,28 @@ export function SharedExpenseForm({
     event.preventDefault()
     const fieldErrors = validate()
     setErrors(fieldErrors)
-    if (Object.keys(fieldErrors).length > 0 || cents === null || me === undefined) return
+    if (Object.keys(fieldErrors).length > 0 || cents === null || payer === undefined) return
     setSubmitting(true)
     setError(null)
     const input: SharedExpenseInput = {
       date,
       amount: centsToAmount(cents),
       description: description.trim(),
-      payerMemberId: me.id,
+      payerMemberId: payer.id,
       memberIds: chosen.map((member) => member.id),
-      walletId: Number(walletId),
+      ...(typed
+        ? {
+            shares: chosen.map((member, index) => ({
+              memberId: member.id,
+              amount: centsToAmount(typedCents[index] ?? 0),
+            })),
+          }
+        : {}),
+      // The author's own side exists only when the author paid.
+      walletId: iPaid ? Number(walletId) : null,
       // The Category is of the author's own Share: with no Share of
       // theirs there is no Expense to carry it.
-      categoryId: mine && categoryId !== '' ? Number(categoryId) : null,
+      categoryId: iPaid && mine && categoryId !== '' ? Number(categoryId) : null,
     }
     try {
       const token = localStorage.getItem(TOKEN_KEY) ?? ''
@@ -232,15 +292,80 @@ export function SharedExpenseForm({
         <FieldError field="description" errors={errors} />
       </div>
 
+      <div>
+        <label htmlFor="shared-payer" className={labelClass}>
+          {formatMessage({ id: 'sharedExpenseForm.payer' })}
+        </label>
+        <select
+          id="shared-payer"
+          value={payerId}
+          onChange={(event) => setPayerId(event.target.value)}
+          className={controlClass}
+        >
+          {group.members.map((member) => (
+            <option key={member.id} value={member.id}>
+              {memberLabel(member)}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <fieldset>
+        <legend className={labelClass}>{formatMessage({ id: 'sharedExpenseForm.split' })}</legend>
+        <div className="mt-1 flex gap-4 text-sm text-slate-900">
+          {([false, true] as const).map((byAmount) => (
+            <label key={String(byAmount)} className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="shared-split"
+                checked={typed === byAmount}
+                onChange={() => setTyped(byAmount)}
+              />
+              {formatMessage({
+                id: byAmount ? 'sharedExpenseForm.split.typed' : 'sharedExpenseForm.split.equal',
+              })}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <fieldset {...fieldErrorProps('members', errors)}>
         <legend className={labelClass}>
           {formatMessage({ id: 'sharedExpenseForm.members' })}
         </legend>
         <p className="mt-1 text-xs text-slate-500">
-          {formatMessage({ id: 'sharedExpenseForm.members.hint' })}
+          {formatMessage({
+            id: typed ? 'sharedExpenseForm.members.hint.typed' : 'sharedExpenseForm.members.hint',
+          })}
         </p>
         <ul className="mt-2 space-y-1">
           {group.members.map((member) => {
+            if (typed) {
+              return (
+                <li key={member.id} className="flex items-center gap-2 px-1 py-1 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-slate-900">
+                    {memberLabel(member)}
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    aria-label={formatMessage(
+                      { id: 'sharedExpenseForm.share' },
+                      { name: member.name },
+                    )}
+                    value={typedShares[member.id] ?? ''}
+                    onChange={(event) =>
+                      setTypedShares((current) => ({
+                        ...current,
+                        [member.id]: event.target.value,
+                      }))
+                    }
+                    placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
+                    className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none"
+                  />
+                </li>
+              )
+            }
             const share = shares?.get(member.id)
             return (
               <li key={member.id}>
@@ -250,11 +375,7 @@ export function SharedExpenseForm({
                     checked={memberIds.has(member.id)}
                     onChange={() => toggleMember(member.id)}
                   />
-                  <span className="min-w-0 flex-1 truncate">
-                    {member.is_me
-                      ? formatMessage({ id: 'sharedExpenseForm.me' }, { name: member.name })
-                      : member.name}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate">{memberLabel(member)}</span>
                   {share !== undefined && (
                     <span className="shrink-0 text-slate-500">
                       {formatEuros(centsToAmount(share))}
@@ -265,31 +386,41 @@ export function SharedExpenseForm({
             )
           })}
         </ul>
+        {typed && cents !== null && !typedInvalid && (
+          <p className="mt-1 text-xs text-slate-500">
+            {formatMessage(
+              { id: 'sharedExpenseForm.shares.left' },
+              { amount: formatEuros(centsToAmount(cents - typedSum)) },
+            )}
+          </p>
+        )}
         <FieldError field="members" errors={errors} />
       </fieldset>
 
-      <div>
-        <label htmlFor="shared-wallet" className={labelClass}>
-          {formatMessage({ id: 'sharedExpenseForm.wallet' })}
-        </label>
-        <select
-          id="shared-wallet"
-          value={walletId}
-          onChange={(event) => setWalletId(event.target.value)}
-          {...fieldErrorProps('wallet', errors)}
-          className={controlClass}
-        >
-          <option value="">{formatMessage({ id: 'sharedExpenseForm.wallet.choose' })}</option>
-          {ownWallets.map((wallet) => (
-            <option key={wallet.id} value={wallet.id}>
-              {wallet.name}
-            </option>
-          ))}
-        </select>
-        <FieldError field="wallet" errors={errors} />
-      </div>
+      {iPaid && (
+        <div>
+          <label htmlFor="shared-wallet" className={labelClass}>
+            {formatMessage({ id: 'sharedExpenseForm.wallet' })}
+          </label>
+          <select
+            id="shared-wallet"
+            value={walletId}
+            onChange={(event) => setWalletId(event.target.value)}
+            {...fieldErrorProps('wallet', errors)}
+            className={controlClass}
+          >
+            <option value="">{formatMessage({ id: 'sharedExpenseForm.wallet.choose' })}</option>
+            {ownWallets.map((wallet) => (
+              <option key={wallet.id} value={wallet.id}>
+                {wallet.name}
+              </option>
+            ))}
+          </select>
+          <FieldError field="wallet" errors={errors} />
+        </div>
+      )}
 
-      {mine && (
+      {iPaid && mine && (
         <div>
           <label htmlFor="shared-category" className={labelClass}>
             {formatMessage({ id: 'sharedExpenseForm.category' })}
@@ -311,7 +442,9 @@ export function SharedExpenseForm({
       )}
 
       <p className="text-xs text-slate-500">
-        {formatMessage({ id: 'sharedExpenseForm.hint' })}
+        {iPaid
+          ? formatMessage({ id: 'sharedExpenseForm.hint' })
+          : formatMessage({ id: 'sharedExpenseForm.hint.onBehalf' }, { name: payer?.name ?? '' })}
       </p>
 
       {error !== null && <p className="text-sm text-red-600">{error}</p>}

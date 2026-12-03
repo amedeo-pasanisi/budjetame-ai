@@ -1,0 +1,243 @@
+import { useState } from 'react'
+import { useIntl } from 'react-intl'
+
+import {
+  ApiError,
+  formatLedgerDate,
+  type Category,
+  type DraftBundleChoices,
+  type DraftTransaction,
+  type Wallet,
+} from './api'
+import { FieldError } from './FieldError'
+import { draftSignedAmount } from './draftTransactions'
+import { NON_CONTACT_WALLET_TYPES, descriptionText } from './transactions'
+import { fieldErrorProps, type FieldErrors } from './validation'
+
+/** True when the line leaves a Wallet of the Account's own (issue #142):
+ * the payer's own Expense, or a Transfer to another Member's Contact
+ * Wallet. That Wallet is chosen once for the whole bundle. */
+function needsPayingWallet(draft: DraftTransaction): boolean {
+  return draft.type === 'transfer' || (draft.contact_member_id ?? null) === null
+}
+
+/** One bundle in the pinned Drafts block (issue #142, ADR-0039): the
+ * Drafts one Shared Expense means for the Account, as one card — its
+ * lines, the Group and the Member who entered it, one Approve and no
+ * Discard. The payer's bundle is their own Expense plus a Transfer per
+ * other Member; anyone else's is one Expense on the payer's Contact
+ * Wallet. What is the Account's own to say is asked once, on the card:
+ * the paying Wallet (when a line leaves one) and the Category of the
+ * Expense. Approve sends the bundle whole; the missing paying Wallet is a
+ * Field Error on Approve only (ADR-0029), and a line the server refuses
+ * leaves the card as it was, with the rule, for completion. */
+export function DraftBundleCard({
+  bundleKey,
+  drafts,
+  wallets,
+  categories,
+  onApprove,
+}: {
+  bundleKey: string
+  /** The bundle's lines, in the order the server lists them. */
+  drafts: DraftTransaction[]
+  wallets: Wallet[]
+  categories: Category[]
+  /** Approve the bundle whole; rejects with the ApiError on a refusal. */
+  onApprove: (bundleKey: string, choices: DraftBundleChoices) => Promise<void>
+}) {
+  const { formatMessage } = useIntl()
+  const first = drafts[0]
+  const ownWallets = wallets.filter(
+    (wallet) => NON_CONTACT_WALLET_TYPES.includes(wallet.type) && !wallet.frozen,
+  )
+  const expenseCategories = categories.filter((category) => category.type === 'expense')
+  const asksWallet = drafts.some(needsPayingWallet)
+  const expense = drafts.find((draft) => draft.type === 'expense')
+
+  const [walletId, setWalletId] = useState(
+    ownWallets.length === 1 ? String(ownWallets[0].id) : '',
+  )
+  const [categoryId, setCategoryId] = useState(
+    expense !== undefined && expense.category_id !== null ? String(expense.category_id) : '',
+  )
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const [error, setError] = useState<string | null>(null)
+  const [approving, setApproving] = useState(false)
+
+  const walletField = `bundle-wallet-${bundleKey}`
+  const categoryField = `bundle-category-${bundleKey}`
+  const enteredBy = first.entered_by ?? null
+  const description = descriptionText(first.description)
+
+  const missing = (
+    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+      {formatMessage({ id: 'drafts.missing.wallet' })}
+    </span>
+  )
+
+  // Where a line lands: the Contact Wallet of the Member it touches — by
+  // the Wallet's own name, or the Member's with a mark while the Account
+  // has not said which of its Contact Wallets that Member is.
+  const contact = (draft: DraftTransaction, walletIdOfLine: number | null) => {
+    const name = wallets.find((wallet) => wallet.id === walletIdOfLine)?.name
+    if (name !== undefined) return name
+    return (
+      <>
+        {draft.contact_name ?? ''}
+        {' · '}
+        {missing}
+      </>
+    )
+  }
+
+  const handleApprove = async () => {
+    const found: FieldErrors = {}
+    if (asksWallet && walletId === '') {
+      found[walletField] = formatMessage({ id: 'txForm.validation.walletRequired' })
+    }
+    setErrors(found)
+    if (Object.keys(found).length > 0) return
+    setApproving(true)
+    setError(null)
+    try {
+      await onApprove(bundleKey, {
+        walletId: asksWallet ? Number(walletId) : null,
+        categoryId: expense !== undefined && categoryId !== '' ? Number(categoryId) : null,
+      })
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.status === 422
+          ? err.message
+          : formatMessage({ id: 'drafts.error.approve' }),
+      )
+      setApproving(false)
+    }
+  }
+
+  const controlClass =
+    'mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none'
+  const labelClass = 'block text-xs font-medium text-slate-700'
+
+  return (
+    <li className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="min-w-0 truncate text-sm font-medium text-slate-900">
+          {description ?? formatMessage({ id: 'drafts.untitled' })}
+        </span>
+        <span className="shrink-0 text-xs text-slate-500">
+          {first.date === null ? '' : formatLedgerDate(first.date)}
+        </span>
+      </div>
+
+      <ul
+        aria-label={formatMessage({ id: 'drafts.bundle.lines' })}
+        className="mt-2 space-y-1 text-sm"
+      >
+        {drafts.map((draft) => (
+          <li key={draft.id} className="flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-slate-600">
+              {formatMessage({ id: `drafts.type.${draft.type ?? 'expense'}` })}
+              {draft.type === 'transfer' ? (
+                <>
+                  {' → '}
+                  {contact(draft, draft.destination_wallet_id)}
+                </>
+              ) : (
+                <>
+                  {' · '}
+                  {(draft.contact_member_id ?? null) === null
+                    ? formatMessage({ id: 'drafts.bundle.ownShare' })
+                    : contact(draft, draft.wallet_id)}
+                </>
+              )}
+            </span>
+            <span className="shrink-0 font-semibold text-slate-900">
+              {draftSignedAmount(draft)}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      {(asksWallet || expense !== undefined) && (
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          {asksWallet && (
+            <div>
+              <label htmlFor={walletField} className={labelClass}>
+                {formatMessage({ id: 'sharedExpenseForm.wallet' })}
+              </label>
+              <select
+                id={walletField}
+                value={walletId}
+                onChange={(event) => setWalletId(event.target.value)}
+                {...fieldErrorProps(walletField, errors)}
+                className={controlClass}
+              >
+                <option value="">
+                  {formatMessage({ id: 'sharedExpenseForm.wallet.choose' })}
+                </option>
+                {ownWallets.map((wallet) => (
+                  <option key={wallet.id} value={wallet.id}>
+                    {wallet.name}
+                  </option>
+                ))}
+              </select>
+              <FieldError field={walletField} errors={errors} />
+            </div>
+          )}
+          {expense !== undefined && (
+            <div>
+              <label htmlFor={categoryField} className={labelClass}>
+                {formatMessage({ id: 'txForm.category' })}
+              </label>
+              <select
+                id={categoryField}
+                value={categoryId}
+                onChange={(event) => setCategoryId(event.target.value)}
+                className={controlClass}
+              >
+                <option value="">
+                  {formatMessage({ id: 'transactions.filter.uncategorized' })}
+                </option>
+                {expenseCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
+      {error !== null && <p className="mt-2 text-sm text-red-600">{error}</p>}
+
+      <div className="mt-3 flex items-start justify-between gap-3 border-t border-slate-100 pt-2">
+        <p className="min-w-0 text-xs text-slate-500">
+          <span className="font-medium text-slate-700">
+            {formatMessage({ id: 'drafts.fromGroup' }, { group: first.group_name ?? '' })}
+            {enteredBy !== null && (
+              <>
+                {' · '}
+                {formatMessage({ id: 'drafts.enteredBy' }, { name: enteredBy })}
+              </>
+            )}
+          </span>
+          <span className="mt-0.5 block">
+            {enteredBy !== null
+              ? formatMessage({ id: 'drafts.noDiscard' }, { name: enteredBy })
+              : formatMessage({ id: 'drafts.noDiscard.unknown' })}
+          </span>
+        </p>
+        <button
+          type="button"
+          onClick={handleApprove}
+          disabled={approving}
+          className="shrink-0 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+        >
+          {formatMessage({ id: 'drafts.approve' })}
+        </button>
+      </div>
+    </li>
+  )
+}
