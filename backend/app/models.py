@@ -459,6 +459,9 @@ class Group(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80))
+    # The secret in the Group's one invitation link (issue #140): whoever
+    # holds it may join. Revoking writes a new one, so the old link dies.
+    invitation_token: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -10,9 +10,16 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import case, func, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
-from app.models import Transaction, TransactionType, Wallet, WalletType
+from app.models import (
+    GroupMember,
+    MemberLink,
+    Transaction,
+    TransactionType,
+    Wallet,
+    WalletType,
+)
 from app.services import scoping
 
 
@@ -140,16 +147,46 @@ def transaction_count(session: Session, wallet: Wallet) -> int:
     return int(count or 0)
 
 
+def stands_for_a_member(session: Session, wallet: Wallet) -> bool:
+    """Whether the Wallet is a Member of a Group its Account is in
+    (ADR-0038): the Account's link to a Member of a Group where the Account
+    claims a Member itself. A link left behind in a Group the Account is no
+    longer in does not count."""
+    co_member = aliased(GroupMember)
+    return (
+        session.scalar(
+            select(MemberLink.id)
+            .join(GroupMember, GroupMember.id == MemberLink.member_id)
+            .join(
+                co_member,
+                (co_member.group_id == GroupMember.group_id)
+                & (co_member.account_id == wallet.account_id),
+            )
+            .where(
+                MemberLink.wallet_id == wallet.id,
+                MemberLink.account_id == wallet.account_id,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def delete_wallet(session: Session, wallet: Wallet) -> None:
     """Delete a Frozen Wallet with no history for good (ADR-0034). Only a
     frozen Wallet qualifies — Freeze stays the one action on an active
     Wallet — and only one no Transaction has ever touched: nothing is
     severed, no Balance changes, because there was nothing to change. The
-    foreign keys' cascade never fires on real data; it is not relied upon."""
+    foreign keys' cascade never fires on real data; it is not relied upon.
+    A Contact Wallet that is a Member of a Group the Account is in is never
+    deleted, untouched or not (issue #140): the Member would be left
+    without its Wallet."""
     if not wallet.frozen:
         raise WalletNotDeletable(
             "Only a frozen wallet can be deleted — freeze it first"
         )
+    if stands_for_a_member(session, wallet):
+        raise WalletNotDeletable("This wallet stands for a Member of a Group")
     count = transaction_count(session, wallet)
     if count > 0:
         raise WalletNotDeletable(

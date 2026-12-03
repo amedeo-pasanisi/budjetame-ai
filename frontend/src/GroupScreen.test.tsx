@@ -16,6 +16,8 @@ import {
   fetchWallets,
   removeGroupMember,
   renameGroupMember,
+  resolveGroupMember,
+  revokeGroupInvitation,
 } from './api'
 
 vi.mock('./api', () => {
@@ -37,8 +39,13 @@ vi.mock('./api', () => {
     addGroupMember: vi.fn(),
     renameGroupMember: vi.fn(),
     removeGroupMember: vi.fn(),
+    resolveGroupMember: vi.fn(),
+    revokeGroupInvitation: vi.fn(),
   }
 })
+
+const resolveGroupMemberMock = vi.mocked(resolveGroupMember)
+const revokeGroupInvitationMock = vi.mocked(revokeGroupInvitation)
 
 const fetchWalletsMock = vi.mocked(fetchWallets)
 const fetchGroupMock = vi.mocked(fetchGroup)
@@ -63,24 +70,38 @@ const wallets: Wallet[] = [
   wallet(2, 'Intesa', 'checking'),
   wallet(3, 'Zoe'),
   wallet(4, 'Anna'),
+  wallet(5, 'Bea'),
 ]
 
 // Member order is the Group's, not alphabetical: Zoe was added before Bea.
 const group: Group = {
   id: 7,
   name: 'Sardinia',
+  invitation_token: 'tok-1',
   members: [
-    { id: 70, name: 'Ame', position: 0, claimed: true, is_me: true, wallet_id: null },
-    { id: 71, name: 'Zoe', position: 1, claimed: false, is_me: false, wallet_id: 3 },
-    { id: 72, name: 'Bea', position: 4, claimed: true, is_me: false, wallet_id: null },
+    { id: 70, name: 'Ame', position: 0, claimed: true, is_me: true, wallet_id: null, match_wallet_id: null },
+    { id: 71, name: 'Zoe', position: 1, claimed: false, is_me: false, wallet_id: 3, match_wallet_id: null },
+    { id: 72, name: 'Bea', position: 4, claimed: true, is_me: false, wallet_id: 5, match_wallet_id: null },
   ],
 }
 
-const withMember = (name: string, walletId: number): Group => ({
+const withMember = (
+  name: string,
+  walletId: number | null,
+  matchWalletId: number | null = null,
+): Group => ({
   ...group,
   members: [
     ...group.members,
-    { id: 73, name, position: 5, claimed: false, is_me: false, wallet_id: walletId },
+    {
+      id: 73,
+      name,
+      position: 5,
+      claimed: false,
+      is_me: false,
+      wallet_id: walletId,
+      match_wallet_id: matchWalletId,
+    },
   ],
 })
 
@@ -297,5 +318,167 @@ describe('Group page (issue #139)', () => {
 
     expect(await within(dialog).findByText('Could not remove the member.')).toBeInTheDocument()
     expect(memberRows()).toHaveLength(3)
+  })
+})
+
+describe('Group page: the invitation link (issue #140)', () => {
+  const invitation = () => screen.getByRole('region', { name: /Invitation link|Link di invito/ })
+  const link = `${window.location.origin}/join?invite=tok-1`
+
+  it('shows the link and copies it', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    expect(within(invitation()).getByRole('textbox', { name: 'Invitation link' })).toHaveValue(link)
+    fireEvent.click(within(invitation()).getByRole('button', { name: 'Copy link' }))
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(link))
+    expect(await within(invitation()).findByText('Copied')).toBeInTheDocument()
+  })
+
+  it('revokes on the second tap and shows the link that replaces it', async () => {
+    revokeGroupInvitationMock.mockResolvedValue({ ...group, invitation_token: 'tok-2' })
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    fireEvent.click(within(invitation()).getByRole('button', { name: 'Revoke link' }))
+    expect(revokeGroupInvitationMock).not.toHaveBeenCalled()
+    fireEvent.click(within(invitation()).getByRole('button', { name: 'Tap again to revoke' }))
+
+    await waitFor(() => expect(revokeGroupInvitationMock).toHaveBeenCalledWith('', 7))
+    await waitFor(() =>
+      expect(within(invitation()).getByRole('textbox', { name: 'Invitation link' })).toHaveValue(
+        `${window.location.origin}/join?invite=tok-2`,
+      ),
+    )
+    expect(within(invitation()).getByRole('button', { name: 'Revoke link' })).toBeInTheDocument()
+  })
+
+  it('keeps the link and says so when revoking fails', async () => {
+    revokeGroupInvitationMock.mockRejectedValue(new Error('boom'))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    fireEvent.click(within(invitation()).getByRole('button', { name: 'Revoke link' }))
+    fireEvent.click(within(invitation()).getByRole('button', { name: 'Tap again to revoke' }))
+
+    expect(await within(invitation()).findByText('Could not revoke the link.')).toBeInTheDocument()
+    expect(within(invitation()).getByRole('textbox', { name: 'Invitation link' })).toHaveValue(link)
+  })
+
+  it('renders in Italian under Locale it', async () => {
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />, { locale: 'it' })
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    expect(within(invitation()).getByRole('button', { name: 'Copia link' })).toBeInTheDocument()
+    fireEvent.click(within(invitation()).getByRole('button', { name: 'Revoca link' }))
+    expect(
+      within(invitation()).getByRole('button', { name: 'Tocca di nuovo per revocare' }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('Group page: a Member named like one of my Contact Wallets (issue #140)', () => {
+  // Marco joined the Group from elsewhere; my Contact Wallet 1 is a Marco too.
+  const unresolved = withMember('Marco', null, 1)
+  const question = () => screen.getByRole('group', { name: /Marco/ })
+
+  beforeEach(() => {
+    fetchGroupMock.mockResolvedValue(unresolved)
+  })
+
+  it('asks whether it is the same person, and links my Wallet when it is', async () => {
+    resolveGroupMemberMock.mockResolvedValue(withMember('Marco', 1))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    expect(
+      within(question()).getByText(
+        'You already have a Contact wallet named Marco. Is Marco the same person?',
+      ),
+    ).toBeInTheDocument()
+    fireEvent.click(within(question()).getByRole('button', { name: 'Same person' }))
+
+    await waitFor(() =>
+      expect(resolveGroupMemberMock).toHaveBeenCalledWith('', 7, 73, { walletId: 1 }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: /Marco/ })).not.toBeInTheDocument(),
+    )
+  })
+
+  it('takes another Wallet name when it is someone else', async () => {
+    resolveGroupMemberMock.mockResolvedValue(withMember('Marco', 9))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    fireEvent.click(within(question()).getByRole('button', { name: 'Someone else' }))
+    const name = within(question()).getByLabelText('Wallet name for Marco')
+    // Field Errors on Save only: an empty name, then one a Wallet of mine has.
+    fireEvent.click(within(question()).getByRole('button', { name: 'Create wallet' }))
+    expect(within(question()).getByText('Enter a name')).toBeInTheDocument()
+    fireEvent.change(name, { target: { value: 'intesa' } })
+    fireEvent.click(within(question()).getByRole('button', { name: 'Create wallet' }))
+    expect(
+      within(question()).getByText('One of your wallets already has this name.'),
+    ).toBeInTheDocument()
+    expect(resolveGroupMemberMock).not.toHaveBeenCalled()
+
+    fireEvent.change(name, { target: { value: ' Marco B. ' } })
+    fireEvent.click(within(question()).getByRole('button', { name: 'Create wallet' }))
+
+    await waitFor(() =>
+      expect(resolveGroupMemberMock).toHaveBeenCalledWith('', 7, 73, { name: 'Marco B.' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: /Marco/ })).not.toBeInTheDocument(),
+    )
+  })
+
+  it('asks only for a Wallet name when no Contact Wallet of mine can be that person', async () => {
+    fetchGroupMock.mockResolvedValue(withMember('Intesa', null))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    const prompt = screen.getByRole('group', { name: /Intesa/ })
+    expect(within(prompt).queryByRole('button', { name: 'Same person' })).not.toBeInTheDocument()
+    expect(
+      within(prompt).getByText(
+        'One of your wallets is already named Intesa: type another name for this person\'s Contact wallet.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(prompt).getByLabelText('Wallet name for Intesa')).toBeInTheDocument()
+  })
+
+  it('shows the conflict message when the server refuses the name', async () => {
+    resolveGroupMemberMock.mockRejectedValue(new ApiError('taken', 409))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    fireEvent.click(within(question()).getByRole('button', { name: 'Someone else' }))
+    fireEvent.change(within(question()).getByLabelText('Wallet name for Marco'), {
+      target: { value: 'Frozen one' },
+    })
+    fireEvent.click(within(question()).getByRole('button', { name: 'Create wallet' }))
+
+    expect(
+      await within(question()).findByText('One of your wallets already has this name.'),
+    ).toBeInTheDocument()
+  })
+
+  it('asks in Italian under Locale it', async () => {
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />, { locale: 'it' })
+    await screen.findByRole('heading', { name: 'Sardinia' })
+
+    expect(
+      within(question()).getByText(
+        'Hai già un portafoglio Contatto chiamato Marco. Marco è la stessa persona?',
+      ),
+    ).toBeInTheDocument()
+    expect(within(question()).getByRole('button', { name: 'Stessa persona' })).toBeInTheDocument()
+    fireEvent.click(within(question()).getByRole('button', { name: "Un'altra persona" }))
+    expect(within(question()).getByLabelText('Nome del portafoglio per Marco')).toBeInTheDocument()
   })
 })

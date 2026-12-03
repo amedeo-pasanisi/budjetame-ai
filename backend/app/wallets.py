@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,8 +8,15 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
 from app.deps import get_session
-from app.models import Account, Wallet, WalletType
-from app.schemas import WalletCreate, WalletOut, WalletUndoRequest, WalletUpdate
+from app.models import Account, Group, Wallet, WalletType
+from app.schemas import (
+    WalletCreate,
+    WalletGroupOut,
+    WalletOut,
+    WalletUndoRequest,
+    WalletUpdate,
+)
+from app.services import groups as group_service
 from app.services import scoping, wallets as wallet_service
 
 router = APIRouter(prefix="/wallets", tags=["wallets"])
@@ -23,7 +31,9 @@ def _owned_wallet_or_403(session: Session, account: Account, wallet_id: int) -> 
         raise HTTPException(status_code=403, detail="Wallet not found") from None
 
 
-def _wallet_out(wallet: Wallet, balance: Decimal) -> WalletOut:
+def _wallet_out(
+    wallet: Wallet, balance: Decimal, groups: Sequence[Group] = ()
+) -> WalletOut:
     return WalletOut(
         id=wallet.id,
         name=wallet.name,
@@ -31,6 +41,17 @@ def _wallet_out(wallet: Wallet, balance: Decimal) -> WalletOut:
         balance=balance,
         frozen=wallet.frozen,
         created_at=wallet.created_at,
+        groups=[WalletGroupOut(id=group.id, name=group.name) for group in groups],
+    )
+
+
+def _current_wallet_out(session: Session, account: Account, wallet: Wallet) -> WalletOut:
+    """One Wallet with its derived facts read fresh — its Balance and the
+    Groups it stands for a Member in — for the writes that answer it."""
+    balances = wallet_service.wallet_balances(session, account.id)
+    groups = group_service.groups_by_wallet(session, account.id)
+    return _wallet_out(
+        wallet, balances.get(wallet.id, Decimal("0.00")), groups.get(wallet.id, ())
     )
 
 
@@ -57,7 +78,11 @@ def list_wallets(
         stmt = stmt.where(Wallet.frozen.is_(False))
     wallets = session.scalars(stmt.order_by(Wallet.id)).all()
     balances = wallet_service.wallet_balances(session, account.id)
-    return [_wallet_out(w, balances.get(w.id, Decimal("0.00"))) for w in wallets]
+    groups = group_service.groups_by_wallet(session, account.id)
+    return [
+        _wallet_out(w, balances.get(w.id, Decimal("0.00")), groups.get(w.id, ()))
+        for w in wallets
+    ]
 
 
 @router.post("", response_model=WalletOut, status_code=201)
@@ -131,8 +156,7 @@ def rename_wallet(
         raise HTTPException(status_code=422, detail="Frozen Wallets are read-only")
     except (wallet_service.WalletNameTaken, IntegrityError) as cause:
         _name_conflict(session, cause)
-    balances = wallet_service.wallet_balances(session, account.id)
-    return _wallet_out(wallet, balances.get(wallet.id, Decimal("0.00")))
+    return _current_wallet_out(session, account, wallet)
 
 
 @router.post("/{wallet_id}/freeze", response_model=WalletOut)
@@ -149,7 +173,7 @@ def freeze_wallet(
         wallet = wallet_service.freeze_wallet(session, wallet)
     except wallet_service.WalletNotFreezable as error:
         raise HTTPException(status_code=422, detail=str(error))
-    return _wallet_out(wallet, Decimal("0.00"))
+    return _current_wallet_out(session, account, wallet)
 
 
 @router.delete("/{wallet_id}", response_model=WalletOut)
@@ -180,5 +204,4 @@ def unfreeze_wallet(
     """Unfreeze a Frozen Wallet, restoring it to active (issue #48)."""
     wallet = _owned_wallet_or_403(session, account, wallet_id)
     wallet = wallet_service.unfreeze_wallet(session, wallet)
-    balances = wallet_service.wallet_balances(session, account.id)
-    return _wallet_out(wallet, balances.get(wallet.id, Decimal("0.00")))
+    return _current_wallet_out(session, account, wallet)

@@ -182,6 +182,42 @@ describe('WalletsScreen sections (issue #47)', () => {
     expect(contactRows[0]).toContain('Contact')
   })
 
+  it('names on a Contact row the Groups its person is in (issue #140)', async () => {
+    fetchWalletsMock.mockResolvedValue([
+      {
+        id: 21,
+        name: 'Marco',
+        type: 'contact',
+        balance: '0.00',
+        frozen: false,
+        created_at: createdAt,
+        groups: [
+          { id: 1, name: 'Sardinia' },
+          { id: 2, name: 'Flat' },
+        ],
+      },
+      { id: 22, name: 'Zoe', type: 'contact', balance: '0.00', frozen: false, created_at: createdAt, groups: [] },
+      {
+        id: 23,
+        name: 'Old friend',
+        type: 'contact',
+        balance: '0.00',
+        frozen: true,
+        created_at: createdAt,
+        groups: [{ id: 1, name: 'Sardinia' }],
+      },
+    ])
+    renderWithIntl(<WalletsScreen />)
+
+    const contacts = await screen.findByRole('region', { name: 'Contacts' })
+    expect(rowTapButtons(contacts).map((b) => b.textContent)).toEqual([
+      'MarcoContact · Sardinia, Flat€0.00',
+      'ZoeContact€0.00',
+    ])
+    fireEvent.click(screen.getByRole('button', { name: /Frozen wallets/ }))
+    expect(screen.getByText('Contact · Frozen · Sardinia')).toBeInTheDocument()
+  })
+
   it('signs every balance in the transaction-amount convention: +€, -€, and unsigned €0.00', async () => {
     renderWithIntl(<WalletsScreen />)
 

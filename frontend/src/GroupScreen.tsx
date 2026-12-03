@@ -10,6 +10,8 @@ import {
   type Wallet,
 } from './api'
 import { useDataVersion } from './api/dataVersion'
+import { GroupInvitationSection } from './GroupInvitationSection'
+import { MemberLinkPrompt } from './MemberLinkPrompt'
 import { MemberModal } from './MemberModal'
 
 /** The Member modal's draft: add a Member, or edit (rename, remove) one.
@@ -23,6 +25,13 @@ type ModalDraft = { kind: 'add' } | { kind: 'edit'; member: GroupMember }
  * cents of an equal split follow, so it is never re-sorted here. A Member
  * is its name and whether an Account claimed it (ADR-0037): never an
  * email. Adding, renaming and removing happen in the Member modal.
+ *
+ * Since issue #140 the page also holds the Group's invitation link (copy,
+ * revoke) and, under a Member the Account has no Contact Wallet for yet,
+ * the question that resolves it: every other Member is one of the
+ * Account's Contact Wallets, and a name the Account already uses is never
+ * reused silently (ADR-0038). Opening the page is what catches the Account
+ * up with Members others added.
  *
  * The page reads the Account's Wallets too: adding a Member means picking
  * one of the Contact Wallets or typing a new name (ADR-0038), and the
@@ -140,10 +149,21 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
                       ✎
                     </button>
                   </div>
+                  {!member.is_me && member.wallet_id === null && (
+                    <MemberLinkPrompt
+                      key={member.match_wallet_id ?? 'name'}
+                      group={group}
+                      member={member}
+                      wallets={wallets}
+                      onChanged={handleChanged}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
           </section>
+
+          <GroupInvitationSection group={group} onChanged={handleChanged} />
 
           {modal !== null && (
             <MemberModal

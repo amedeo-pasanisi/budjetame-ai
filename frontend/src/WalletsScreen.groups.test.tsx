@@ -51,9 +51,10 @@ const wallets: Wallet[] = [
 const sardinia: Group = {
   id: 7,
   name: 'Sardinia',
+  invitation_token: 'tok-7',
   members: [
-    { id: 70, name: 'Ame', position: 0, claimed: true, is_me: true, wallet_id: null },
-    { id: 71, name: 'Marco', position: 1, claimed: false, is_me: false, wallet_id: 1 },
+    { id: 70, name: 'Ame', position: 0, claimed: true, is_me: true, wallet_id: null, match_wallet_id: null },
+    { id: 71, name: 'Marco', position: 1, claimed: false, is_me: false, wallet_id: 1, match_wallet_id: null },
   ],
 }
 
@@ -117,11 +118,30 @@ describe('Wallets screen — Groups section (issue #139)', () => {
     expect(screen.queryByRole('heading', { name: 'Sardinia' })).not.toBeInTheDocument()
   })
 
+  it('shows on coming back the Contact Wallets that opening the Group created (issue #140)', async () => {
+    renderWithIntl(<WalletsScreen />)
+    fireEvent.click(await screen.findByRole('button', { name: /Sardinia/ }))
+    await screen.findByRole('heading', { name: 'Sardinia' })
+    // Opening the Group gave me a Contact Wallet for a Member someone else
+    // added: the list behind must not stay as it was loaded.
+    fetchWalletsMock.mockResolvedValue([
+      ...wallets,
+      { id: 2, name: 'Chiara', type: 'contact', balance: '0.00', frozen: false, created_at: '2026-08-01T10:00:00Z', groups: [{ id: 7, name: 'Sardinia' }] },
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to wallets' }))
+
+    expect(await screen.findByText('Contact · Sardinia')).toBeInTheDocument()
+  })
+
   it('creates a Group with its name and my name in it, then opens its page', async () => {
     const created: Group = {
       id: 9,
       name: 'Trip',
-      members: [{ id: 90, name: 'Ame', position: 0, claimed: true, is_me: true, wallet_id: null }],
+      invitation_token: 'tok-9',
+      members: [
+        { id: 90, name: 'Ame', position: 0, claimed: true, is_me: true, wallet_id: null, match_wallet_id: null },
+      ],
     }
     createGroupMock.mockResolvedValue(created)
     fetchGroupMock.mockResolvedValue(created)

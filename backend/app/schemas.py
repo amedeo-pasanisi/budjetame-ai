@@ -175,11 +175,20 @@ class WalletUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
+class WalletGroupOut(BaseModel):
+    """A Group the person behind a Contact Wallet is in (issue #140)."""
+
+    id: int
+    name: str
+
+
 class WalletOut(BaseModel):
     """A Wallet as seen through the API, with its derived balance (ADR-0001)
     and its freeze state (ADR-0002). The default wallet list hides frozen
     Wallets; `?include_frozen=true` returns them with `frozen: true` so the
-    history screen can reach their Transactions."""
+    history screen can reach their Transactions. `groups` are the Groups
+    the Wallet stands for a Member in (ADR-0038), among those the Account
+    is in itself: empty for every Wallet that is nobody's Member."""
 
     id: int
     name: str
@@ -187,6 +196,7 @@ class WalletOut(BaseModel):
     balance: Decimal
     frozen: bool
     created_at: datetime
+    groups: list[WalletGroupOut] = []
 
     @field_validator("balance")
     @classmethod
@@ -254,7 +264,12 @@ class MemberOut(BaseModel):
     never that Account's email or id. `is_me` and `wallet_id` are the
     caller's own facts: whether the caller is the claimer, and which of the
     caller's Contact Wallets stands for the Member (none for the caller's
-    own Member, and none while the Member is unresolved for the caller)."""
+    own Member, and none while the Member is unresolved for the caller).
+    `match_wallet_id` is the question of an unresolved Member (issue #140):
+    the caller's active Contact Wallet with the Member's name, to be
+    confirmed as the same person or not — null when the Member is resolved,
+    and when the name is held by a Wallet that cannot stand for it, so only
+    another Wallet name can be typed."""
 
     id: int
     name: str
@@ -262,6 +277,7 @@ class MemberOut(BaseModel):
     claimed: bool
     is_me: bool
     wallet_id: int | None
+    match_wallet_id: int | None = None
 
 
 class GroupSummaryOut(BaseModel):
@@ -273,11 +289,66 @@ class GroupSummaryOut(BaseModel):
 
 
 class GroupOut(BaseModel):
-    """A Group's page: its name and its Members in Member order."""
+    """A Group's page: its name, its Members in Member order and the token
+    of its invitation link (issue #140) — every Account in the Group may
+    read, send and revoke it."""
 
     id: int
     name: str
+    invitation_token: str
     members: list[MemberOut]
+
+
+class InvitationMemberOut(BaseModel):
+    """An unclaimed Member, as the join step offers it: its name only."""
+
+    id: int
+    name: str
+
+
+class InvitationOut(BaseModel):
+    """What an invitation link shows before joining (issue #140): the
+    Group's name and the names nobody claimed yet, and nothing else — no
+    claimed Member, no id of the Group. `joined_group_id` is the caller's
+    own fact: the Group's id when the caller is already in it."""
+
+    group_name: str
+    unclaimed_members: list[InvitationMemberOut]
+    joined_group_id: int | None
+
+
+class InvitationJoin(BaseModel):
+    """Join a Group through its link: claim an unclaimed Member
+    (`member_id`) or add oneself under a typed `name` — an Account has no
+    name of its own (ADR-0037). Exactly one of the two."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    member_id: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def _one_way_in(self) -> "InvitationJoin":
+        if (self.member_id is None) == (self.name is None):
+            raise ValueError("Claim a Member or type your name, not both")
+        return self
+
+
+class MemberLinkResolve(BaseModel):
+    """Answer "same person?" for an unresolved Member (ADR-0038): link one
+    of the caller's Contact Wallets (`wallet_id`, the same person) or type
+    the `name` of a new Contact Wallet (someone else). Exactly one."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    wallet_id: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def _one_answer(self) -> "MemberLinkResolve":
+        if (self.wallet_id is None) == (self.name is None):
+            raise ValueError("Link a Contact Wallet or type a Wallet name, not both")
+        return self
 
 
 _HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
