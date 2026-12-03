@@ -33,15 +33,22 @@ export {
 
 export {
   type Group,
+  type GroupInvitation,
+  type GroupJoinInput,
   type GroupMember,
   type GroupMemberInput,
   type GroupSummary,
+  type MemberLinkInput,
   addGroupMember,
   createGroup,
   fetchGroup,
+  fetchGroupInvitation,
   fetchGroups,
+  joinGroup,
   removeGroupMember,
   renameGroupMember,
+  resolveGroupMember,
+  revokeGroupInvitation,
 } from './groups'
 
 export {

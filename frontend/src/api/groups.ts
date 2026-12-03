@@ -22,13 +22,39 @@ export type GroupMember = {
   /** The caller's Contact Wallet for this Member: null for the caller's
    * own Member and while the Member is unresolved for the caller. */
   wallet_id: number | null
+  /** The question of an unresolved Member (issue #140, ADR-0038): the
+   * caller's Contact Wallet of the same name, to confirm as the same
+   * person or not. Null when resolved, and when the name is held by a
+   * Wallet that cannot stand for a Member — then only another Wallet name
+   * can be typed. */
+  match_wallet_id: number | null
 }
 
 export type Group = {
   id: number
   name: string
+  /** The secret of the Group's one invitation link (issue #140); the link
+   * itself is built by `invitationLink.ts`. */
+  invitation_token: string
   members: GroupMember[]
 }
+
+/** What an invitation link shows before joining: the Group's name and its
+ * unclaimed Member names, nothing else. `joined_group_id` is set when the
+ * caller is already in the Group. */
+export type GroupInvitation = {
+  group_name: string
+  unclaimed_members: { id: number; name: string }[]
+  joined_group_id: number | null
+}
+
+/** How an Account joins: by claiming an unclaimed Member, or under a new
+ * name it types. */
+export type GroupJoinInput = { memberId: number } | { name: string }
+
+/** The answer to "same person?" for an unresolved Member: link the
+ * existing Contact Wallet, or name a new one for someone else. */
+export type MemberLinkInput = { walletId: number } | { name: string }
 
 /** How a Member is added (ADR-0038): by picking one of the caller's
  * Contact Wallets, or by typing a name — the Contact Wallet is then
@@ -111,4 +137,60 @@ export async function removeGroupMember(
     token,
     errorMessage: 'Could not remove member',
   })
+}
+
+/** Answer "same person?" for an unresolved Member (ADR-0038); answers the
+ * whole Group. A typed Wallet name already in use is a 409. */
+export async function resolveGroupMember(
+  token: string,
+  groupId: number,
+  memberId: number,
+  input: MemberLinkInput,
+): Promise<Group> {
+  const response = await request(`/groups/${groupId}/members/${memberId}/link`, {
+    method: 'POST',
+    token,
+    json: 'walletId' in input ? { wallet_id: input.walletId } : { name: input.name },
+    errorMessage: 'Could not link member',
+  })
+  return (await response.json()) as Group
+}
+
+/** Replace the Group's invitation link: the old one stops working. */
+export async function revokeGroupInvitation(token: string, groupId: number): Promise<Group> {
+  const response = await request(`/groups/${groupId}/invitation/revoke`, {
+    method: 'POST',
+    token,
+    errorMessage: 'Could not revoke invitation',
+  })
+  return (await response.json()) as Group
+}
+
+/** What the invitation link leads to. A revoked or unknown link is a 403. */
+export async function fetchGroupInvitation(
+  token: string,
+  invitationToken: string,
+): Promise<GroupInvitation> {
+  const response = await request(`/invitations/${encodeURIComponent(invitationToken)}`, {
+    token,
+    errorMessage: 'Could not load invitation',
+  })
+  return (await response.json()) as GroupInvitation
+}
+
+/** Join the Group behind the link; answers the Group as the caller now
+ * sees it. A name a Member already has is a 409; an Account already in the
+ * Group, or a Member claimed in the meantime, a 422. */
+export async function joinGroup(
+  token: string,
+  invitationToken: string,
+  input: GroupJoinInput,
+): Promise<Group> {
+  const response = await request(`/invitations/${encodeURIComponent(invitationToken)}/join`, {
+    method: 'POST',
+    token,
+    json: 'memberId' in input ? { member_id: input.memberId } : { name: input.name },
+    errorMessage: 'Could not join group',
+  })
+  return (await response.json()) as Group
 }

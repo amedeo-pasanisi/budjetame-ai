@@ -7,6 +7,8 @@ import { AssistantModal } from './AssistantModal'
 import { CategoriesScreen } from './CategoriesScreen'
 import { DashboardScreen } from './DashboardScreen'
 import { useImportDraft, type ImportDraftController } from './importDraft'
+import { invitationTokenFromLocation } from './invitationLink'
+import { JoinScreen } from './JoinScreen'
 import { LoginForm } from './LoginForm'
 import { RecurringScreen } from './RecurringScreen'
 import { ResetPassword } from './ResetPassword'
@@ -67,6 +69,13 @@ function App() {
   const [resetToken, setResetToken] = useState<string | null>(
     () => new URLSearchParams(window.location.search).get('token'),
   )
+  // A Group's invitation token, when the app was opened from its link
+  // (/join?invite=..., issue #140). It lives here, above the auth switch,
+  // so it survives sign in or register: a signed-out visitor passes through
+  // the auth screen and lands on the join step.
+  const [inviteToken, setInviteToken] = useState<string | null>(invitationTokenFromLocation)
+  // The Group just joined: the shell opens on its page, in the Wallets tab.
+  const [joinedGroupId, setJoinedGroupId] = useState<number | null>(null)
   // The Account's display Locale (issue #114): loaded from the API at sign-in
   // and updated when the user changes it in Settings. The module-level
   // setLocale() is kept in sync so every format helper sees the right locale.
@@ -170,6 +179,15 @@ function App() {
     window.history.replaceState(null, '', window.location.pathname)
   }
 
+  /** Leave the join step (issue #140): the invitation is spent or declined,
+   * so the link goes from the address bar — a reload opens the app, not the
+   * join step again — and, after a join, the shell opens on that Group. */
+  const leaveJoinStep = (groupId: number | null) => {
+    setJoinedGroupId(groupId)
+    setInviteToken(null)
+    window.history.replaceState(null, '', '/')
+  }
+
   /** Store the bearer token and re-check /auth/me, which flips the screen
    * to the app shell. Shared by every sign-in door (issue #81). */
   const signInWith = async (tokenPromise: Promise<string>): Promise<void> => {
@@ -207,11 +225,22 @@ function App() {
           onSignUp={handleSignUp}
           onGoogleSignIn={handleGoogleSignIn}
           onForgotPassword={handleForgotPassword}
+          notice={inviteToken !== null ? 'auth.inviteNotice' : undefined}
+        />
+      )
+    }
+    if (inviteToken !== null) {
+      return (
+        <JoinScreen
+          invitationToken={inviteToken}
+          onJoined={leaveJoinStep}
+          onCancel={() => leaveJoinStep(null)}
         />
       )
     }
     return (
       <AppShell
+        initialGroupId={joinedGroupId}
         email={auth.account.email}
         onSignOut={handleSignOut}
         onDeleteAccount={handleDeleteAccount}
@@ -243,6 +272,10 @@ type AppShellProps = {
   onDeleteAccount: () => Promise<void>
   locale: string
   onChangeLanguage: (language: 'en' | 'it') => void
+  /** The Group joined through an invitation link just before the shell
+   * mounted (issue #140): the shell opens on the Wallets tab, on that
+   * Group's page, instead of the dashboard. Read once, at mount. */
+  initialGroupId?: number | null
 }
 
 /** The signed-in app: the undo stack provider (ADR-0031, app-wide since
@@ -263,9 +296,11 @@ function AppShellBody({
   onDeleteAccount,
   locale,
   onChangeLanguage,
+  initialGroupId = null,
 }: AppShellProps) {
   const { formatMessage } = useIntl()
-  const [tab, setTab] = useState<Tab>('dashboard')
+  const initialTab: Tab = initialGroupId !== null ? 'wallets' : 'dashboard'
+  const [tab, setTab] = useState<Tab>(initialTab)
   // A successful Restore (ADR-0030) replaced the whole state: every pending
   // undo is stale and must go, or an Undo could re-insert a row into a
   // state that no longer exists (ADR-0034).
@@ -276,7 +311,7 @@ function AppShellBody({
   // the data version (transport.ts), so every mounted tab re-fetches in the
   // background; nothing is stale when the user returns.
   const [visited, setVisited] = useState<Partial<Record<Tab, boolean>>>({
-    dashboard: true,
+    [initialTab]: true,
   })
 
   /** Switch tabs, lazily mounting the target and hiding the previous ones. */
@@ -435,6 +470,7 @@ function AppShellBody({
               pendingLedgerRequest,
               consumeLedgerRequest,
               requestLedgerFilter,
+              initialGroupId,
             )}
           </div>
         ))}
@@ -505,12 +541,18 @@ function tabContent(
   pendingLedgerRequest: LedgerFilterRequest | null,
   consumeLedgerRequest: () => void,
   requestLedgerFilter: (request: LedgerFilterRequest) => void,
+  initialGroupId: number | null,
 ): ReactNode {
   switch (tab) {
     case 'dashboard':
       return <DashboardScreen requestLedgerFilter={requestLedgerFilter} />
     case 'wallets':
-      return <WalletsScreen requestLedgerFilter={requestLedgerFilter} />
+      return (
+        <WalletsScreen
+          requestLedgerFilter={requestLedgerFilter}
+          initialGroupId={initialGroupId}
+        />
+      )
     case 'transactions':
       return (
         <TransactionsScreen

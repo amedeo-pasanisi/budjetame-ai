@@ -11,6 +11,10 @@ export type Wallet = {
   balance: string
   frozen: boolean
   created_at: string
+  /** The Groups this Wallet stands for a Member in (issue #140, ADR-0038),
+   * among those the Account is in; empty or absent for a Wallet that is
+   * nobody's Member. */
+  groups?: { id: number; name: string }[]
 }
 
 export async function fetchWallets(token: string, includeFrozen = false): Promise<Wallet[]> {

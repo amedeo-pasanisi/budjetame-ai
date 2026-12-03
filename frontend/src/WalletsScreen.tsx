@@ -10,7 +10,7 @@ import {
   type Wallet,
   type WalletType,
 } from './api'
-import { useDataVersion } from './api/dataVersion'
+import { bumpDataVersion, useDataVersion } from './api/dataVersion'
 import { GroupScreen } from './GroupScreen'
 import { GroupsSection } from './GroupsSection'
 import { useUndo } from './undoContext'
@@ -37,6 +37,15 @@ const SECTION_MESSAGE_IDS: Record<WalletType, string> = {
 // Fixed order: Contacts first, so who owes me / whom do I owe is answered the
 // moment the tab opens (issue #47).
 const SECTION_TYPES: WalletType[] = ['contact', 'checking', 'credit_card', 'cash']
+
+/** The tail of a row's subtitle naming the Groups the Wallet's person is
+ * in (issue #140, ADR-0038: a Member is a Contact Wallet) — " · Sardinia,
+ * Flat", or nothing for a Wallet that is nobody's Member. Group names are
+ * the users' own words: nothing here is translated. */
+function groupsSuffix(wallet: Wallet): string {
+  const groups = wallet.groups ?? []
+  return groups.length === 0 ? '' : ` · ${groups.map((group) => group.name).join(', ')}`
+}
 
 /** The modal's draft: create (no Wallet) or edit (a Wallet). Null means the
  * modal is closed. Create and edit share the one modal, like the
@@ -65,7 +74,11 @@ type ModalDraft = { kind: 'create' } | { kind: 'edit'; wallet: Wallet }
  * coming back is instant. */
 export function WalletsScreen({
   requestLedgerFilter,
+  initialGroupId = null,
 }: {
+  /** The Group whose page the screen opens on (issue #140): the one just
+   * joined through an invitation link. Read once, at mount. */
+  initialGroupId?: number | null
   /** Send a ledger jump (issue #90): open the Transactions tab with the
    * ledger pre-filtered to one Wallet. Fired by the whole-row tap surface
    * (issue #93). */
@@ -79,7 +92,7 @@ export function WalletsScreen({
   const [frozenExpanded, setFrozenExpanded] = useState(false)
   const [unfreezeError, setUnfreezeError] = useState<string | null>(null)
   // The Group whose page is showing in place of the list (issue #139).
-  const [openGroupId, setOpenGroupId] = useState<number | null>(null)
+  const [openGroupId, setOpenGroupId] = useState<number | null>(initialGroupId)
   // The cache clock (ADR-0022): a write anywhere re-fetches this list in
   // the background, so the tab is never stale when switched back to.
   const dataVersion = useDataVersion()
@@ -202,7 +215,19 @@ export function WalletsScreen({
   }, [wallets])
 
   if (openGroupId !== null) {
-    return <GroupScreen groupId={openGroupId} onBack={() => setOpenGroupId(null)} />
+    return (
+      <GroupScreen
+        groupId={openGroupId}
+        onBack={() => {
+          setOpenGroupId(null)
+          // Opening a Group can have given the Account Contact Wallets for
+          // Members others added (issue #140) — a read that writes, so the
+          // transport did not tick the cache clock (ADR-0022). Tick it
+          // here: the list behind, and every mounted tab, re-fetch.
+          bumpDataVersion()
+        }}
+      />
+    )
   }
 
   return (
@@ -260,8 +285,9 @@ export function WalletsScreen({
                           <span className="block truncate font-medium text-slate-900">
                             {wallet.name}
                           </span>
-                          <span className="block text-xs text-slate-500">
+                          <span className="block truncate text-xs text-slate-500">
                             {formatMessage({ id: TYPE_MESSAGE_IDS[wallet.type] })}
+                            {groupsSuffix(wallet)}
                           </span>
                         </span>
                         <span className="shrink-0 font-semibold text-slate-900">
@@ -315,9 +341,10 @@ export function WalletsScreen({
                         <span className="block truncate font-medium text-slate-900">
                           {wallet.name}
                         </span>
-                        <span className="block text-xs text-slate-500">
+                        <span className="block truncate text-xs text-slate-500">
                           {formatMessage({ id: TYPE_MESSAGE_IDS[wallet.type] })} ·{' '}
                           {formatMessage({ id: 'wallets.frozen.suffix' })}
+                          {groupsSuffix(wallet)}
                         </span>
                       </span>
                       <span className="shrink-0 font-semibold text-slate-900">
