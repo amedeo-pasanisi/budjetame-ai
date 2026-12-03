@@ -429,9 +429,17 @@ async def test_no_group_response_exposes_an_account_email_or_id(
     )
     listed = await client.get("/groups", headers=auth)
 
-    assert set(added.json()) == {"id", "name", "members"}
+    assert set(added.json()) == {"id", "name", "invitation_token", "members"}
     for member in added.json()["members"]:
-        assert set(member) == {"id", "name", "position", "claimed", "is_me", "wallet_id"}
+        assert set(member) == {
+            "id",
+            "name",
+            "position",
+            "claimed",
+            "is_me",
+            "wallet_id",
+            "match_wallet_id",
+        }
     for response in (added, listed):
         assert "groups-privacy@example.com" not in response.text
         assert "account" not in response.text

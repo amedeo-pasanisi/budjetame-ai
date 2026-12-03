@@ -11,11 +11,18 @@ For each Account in a Group, every other Member is one of that Account's
 Contact Wallets (ADR-0038); the Member link says which. A name that matches
 an existing Contact Wallet is never linked or renamed without the Account
 saying so.
+
+An Account enters a Group through its one invitation token (issue #140):
+`invited_group_or_raise` is the only way to a Group one claims nothing in,
+and `join_group` the only write behind it. Joining, and opening the Group
+afterwards, give the Account a Contact Wallet for each other Member whose
+name is free; the others stay unresolved until `resolve_member_link`.
 """
 
+import secrets
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.models import Group, GroupMember, MemberLink, Wallet, WalletType
@@ -50,10 +57,13 @@ class GroupRuleError(Exception):
 @dataclass(frozen=True)
 class MemberView:
     """A Member as one Account sees it: the shared row plus that Account's
-    own Contact Wallet for it, if it has said which."""
+    own Contact Wallet for it, if it has said which. `match_wallet_id` is
+    the question still open for an unresolved Member: the Account's Contact
+    Wallet with the Member's name that may or may not be the same person."""
 
     member: GroupMember
     wallet_id: int | None
+    match_wallet_id: int | None = None
 
 
 def claimed_group_or_raise(session: Session, account_id: int, group_id: int) -> Group:
@@ -83,12 +93,57 @@ def list_groups(session: Session, account_id: int) -> list[tuple[Group, int]]:
     return [(group, int(count)) for group, count in rows]
 
 
+def _new_invitation_token() -> str:
+    """An unguessable token for a Group's invitation link (ADR-0037)."""
+    return secrets.token_urlsafe(24)
+
+
+def invited_group_or_raise(session: Session, token: str) -> Group:
+    """The Group a live invitation token leads to; `NotInGroup` for a
+    revoked or unknown one — the holder learns nothing either way."""
+    group = session.scalar(select(Group).where(Group.invitation_token == token))
+    if group is None:
+        raise NotInGroup()
+    return group
+
+
+def revoke_invitation(session: Session, group: Group) -> Group:
+    """Replace the Group's invitation token: the old link stops working at
+    once and the new one is the Group's only link (issue #140)."""
+    group.invitation_token = _new_invitation_token()
+    session.commit()
+    return group
+
+
+def unclaimed_members(session: Session, group: Group) -> list[GroupMember]:
+    """The Members nobody claimed, in Member order: what a join may claim."""
+    return list(
+        session.scalars(
+            select(GroupMember)
+            .where(GroupMember.group_id == group.id, GroupMember.account_id.is_(None))
+            .order_by(GroupMember.position)
+        )
+    )
+
+
+def claims_member(session: Session, account_id: int, group: Group) -> bool:
+    """Whether the Account already claims a Member of the Group."""
+    return (
+        session.scalar(
+            select(GroupMember.id).where(
+                GroupMember.group_id == group.id, GroupMember.account_id == account_id
+            )
+        )
+        is not None
+    )
+
+
 def create_group(
     session: Session, account_id: int, *, name: str, member_name: str
 ) -> Group:
     """Create a Group whose first Member is the creator, claimed by their
     Account — the claim is what makes the Group visible to them at all."""
-    group = Group(name=name)
+    group = Group(name=name, invitation_token=_new_invitation_token())
     session.add(group)
     session.flush()
     session.add(
@@ -103,7 +158,11 @@ def create_group(
 
 def members_for(session: Session, account_id: int, group: Group) -> list[MemberView]:
     """The Group's Members in Member order, each with the Account's own
-    Contact Wallet for it."""
+    Contact Wallet for it — or, for an unresolved Member, the Contact
+    Wallet of the same name the Account is asked about (ADR-0038). Only an
+    active Contact Wallet that stands for no other Member of the Group can
+    be "the same person"; any other Wallet holding the name offers no
+    match, and the Account types another Wallet name."""
     rows = session.execute(
         select(GroupMember, MemberLink.wallet_id)
         .outerjoin(
@@ -114,7 +173,74 @@ def members_for(session: Session, account_id: int, group: Group) -> list[MemberV
         .where(GroupMember.group_id == group.id)
         .order_by(GroupMember.position)
     ).all()
-    return [MemberView(member=member, wallet_id=wallet_id) for member, wallet_id in rows]
+    linked = {wallet_id for _, wallet_id in rows if wallet_id is not None}
+    views: list[MemberView] = []
+    for member, wallet_id in rows:
+        match_wallet_id: int | None = None
+        if wallet_id is None and member.account_id != account_id:
+            namesake = scoping.named_row(session, Wallet, account_id, member.name)
+            if (
+                namesake is not None
+                and namesake.type == WalletType.CONTACT.value
+                and not namesake.frozen
+                and namesake.id not in linked
+            ):
+                match_wallet_id = namesake.id
+        views.append(
+            MemberView(member=member, wallet_id=wallet_id, match_wallet_id=match_wallet_id)
+        )
+    return views
+
+
+def _unlinked_members(
+    session: Session, account_id: int, group: Group
+) -> list[GroupMember]:
+    """The other Members of the Group the Account has no Contact Wallet for
+    yet, in Member order."""
+    linked = select(MemberLink.member_id).where(MemberLink.account_id == account_id)
+    return list(
+        session.scalars(
+            select(GroupMember)
+            .where(
+                GroupMember.group_id == group.id,
+                GroupMember.account_id.is_distinct_from(account_id),
+                GroupMember.id.not_in(linked),
+            )
+            .order_by(GroupMember.position)
+        )
+    )
+
+
+def _link_unmatched_members(session: Session, account_id: int, group: Group) -> None:
+    """Give the Account a Contact Wallet, named after them, for every other
+    Member it has none for and whose name no Wallet of the Account holds
+    (ADR-0038). A Member whose name is taken is left unresolved: the
+    Account is asked, nothing is reused or renamed silently. The caller
+    holds the Group lock and commits."""
+    for member in _unlinked_members(session, account_id, group):
+        if scoping.name_is_taken(session, Wallet, account_id, member.name):
+            continue
+        wallet = Wallet(
+            account_id=account_id, name=member.name, type=WalletType.CONTACT.value
+        )
+        session.add(wallet)
+        session.flush()
+        session.add(
+            MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
+        )
+
+
+def link_new_members(session: Session, account_id: int, group: Group) -> None:
+    """Catch the Account up with Members added by others since it last
+    opened the Group (issue #140): the ones with a free name get their
+    Contact Wallet silently, as on joining; the rest stay unresolved and
+    are asked about. Called when the Account opens the Group — another
+    Account's write never creates a Wallet in someone else's ledger."""
+    if not _unlinked_members(session, account_id, group):
+        return
+    _lock_group(session, group)
+    _link_unmatched_members(session, account_id, group)
+    session.commit()
 
 
 def _lock_group(session: Session, group: Group) -> None:
@@ -135,34 +261,46 @@ def _member_name_taken(
     return session.scalar(stmt) is not None
 
 
-def _append_member(
-    session: Session, account_id: int, group: Group, *, name: str, wallet: Wallet
+def _new_member(
+    session: Session, group: Group, name: str, *, account_id: int | None = None
 ) -> GroupMember:
-    """Append a Member at the end of the Member order and link it to the
-    Account's Contact Wallet. The caller holds the Group lock."""
+    """Append a Member at the end of the Member order, claimed by
+    `account_id` when given. The caller holds the Group lock."""
     if _member_name_taken(session, group.id, name):
         raise MemberNameTaken(name)
     last = session.scalar(
         select(func.max(GroupMember.position)).where(GroupMember.group_id == group.id)
     )
     member = GroupMember(
-        group_id=group.id, name=name, position=(last if last is not None else -1) + 1
+        group_id=group.id,
+        name=name,
+        position=(last if last is not None else -1) + 1,
+        account_id=account_id,
     )
     session.add(member)
     session.flush()
+    return member
+
+
+def _append_member(
+    session: Session, account_id: int, group: Group, *, name: str, wallet: Wallet
+) -> GroupMember:
+    """Append a Member at the end of the Member order and link it to the
+    Account's Contact Wallet. The caller holds the Group lock."""
+    member = _new_member(session, group, name)
     session.add(
         MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
     )
     return member
 
 
-def add_member_from_wallet(
+def _pickable_wallet(
     session: Session, account_id: int, group: Group, wallet_id: int
-) -> GroupMember:
-    """Add a Member by picking one of the Account's Contact Wallets: the
-    Member takes the Wallet's name and the Wallet is linked. A foreign or
-    missing Wallet is `scoping.NotOwned`. One Wallet stands for one person,
-    so it cannot be picked twice in the same Group."""
+) -> Wallet:
+    """One of the Account's Contact Wallets that may stand for a Member of
+    the Group: owned (`scoping.NotOwned` otherwise), a Contact Wallet,
+    active, and not already another Member of this Group — one Wallet is
+    one person. Takes the Group lock."""
     wallet = scoping.owned_or_raise(session, Wallet, account_id, wallet_id)
     if wallet.type != WalletType.CONTACT.value:
         raise GroupRuleError("Only a Contact Wallet can stand for a Member")
@@ -180,6 +318,17 @@ def add_member_from_wallet(
     )
     if already is not None:
         raise GroupRuleError("This Contact Wallet is already a Member of the Group")
+    return wallet
+
+
+def add_member_from_wallet(
+    session: Session, account_id: int, group: Group, wallet_id: int
+) -> GroupMember:
+    """Add a Member by picking one of the Account's Contact Wallets: the
+    Member takes the Wallet's name and the Wallet is linked. A foreign or
+    missing Wallet is `scoping.NotOwned`. One Wallet stands for one person,
+    so it cannot be picked twice in the same Group."""
+    wallet = _pickable_wallet(session, account_id, group, wallet_id)
     member = _append_member(session, account_id, group, name=wallet.name, wallet=wallet)
     session.commit()
     return member
@@ -207,6 +356,100 @@ def add_member_by_name(
     member = _append_member(session, account_id, group, name=name, wallet=wallet)
     session.commit()
     return member
+
+
+def join_group(
+    session: Session,
+    account_id: int,
+    group: Group,
+    *,
+    member_id: int | None = None,
+    name: str | None = None,
+) -> GroupMember:
+    """Join the Group through its invitation link (issue #140): claim the
+    unclaimed Member `member_id`, or add oneself as a new Member under
+    `name`. An Account that already claims a Member of the Group is
+    refused — it is never two people in one Group. In the same database
+    transaction the Account gets a Contact Wallet for every other Member
+    whose name is free; the rest wait for its answer (ADR-0038)."""
+    _lock_group(session, group)
+    if claims_member(session, account_id, group):
+        raise GroupRuleError("You are already a Member of this Group")
+    if member_id is not None:
+        member = member_or_raise(session, group, member_id)
+        if member.account_id is not None:
+            raise GroupRuleError("This Member is already claimed by an Account")
+        member.account_id = account_id
+        # One's own Member has no Contact Wallet: a link kept from an
+        # earlier stay in the Group ends with the claim.
+        session.execute(
+            delete(MemberLink).where(
+                MemberLink.account_id == account_id, MemberLink.member_id == member.id
+            )
+        )
+        session.flush()
+    else:
+        assert name is not None
+        member = _new_member(session, group, name, account_id=account_id)
+    _link_unmatched_members(session, account_id, group)
+    session.commit()
+    return member
+
+
+def resolve_member_link(
+    session: Session,
+    account_id: int,
+    group: Group,
+    member: GroupMember,
+    *,
+    wallet_id: int | None = None,
+    name: str | None = None,
+) -> None:
+    """Answer the question of an unresolved Member (ADR-0038): the same
+    person as one of the Account's Contact Wallets (`wallet_id`, linked as
+    it is), or someone else, who gets a new Contact Wallet under `name`.
+    The Member keeps its name in the Group either way."""
+    if member.account_id == account_id:
+        raise GroupRuleError("Your own Member has no Contact Wallet")
+    resolved = session.scalar(
+        select(MemberLink.id).where(
+            MemberLink.account_id == account_id, MemberLink.member_id == member.id
+        )
+    )
+    if resolved is not None:
+        raise GroupRuleError("This Member already has a Contact Wallet")
+    if wallet_id is not None:
+        wallet = _pickable_wallet(session, account_id, group, wallet_id)
+    else:
+        assert name is not None
+        _lock_group(session, group)
+        if scoping.name_is_taken(session, Wallet, account_id, name):
+            raise WalletNameTaken(name)
+        wallet = Wallet(account_id=account_id, name=name, type=WalletType.CONTACT.value)
+        session.add(wallet)
+        session.flush()
+    session.add(
+        MemberLink(account_id=account_id, member_id=member.id, wallet_id=wallet.id)
+    )
+    session.commit()
+
+
+def groups_by_wallet(session: Session, account_id: int) -> dict[int, list[Group]]:
+    """For each of the Account's Contact Wallets that stands for a Member,
+    the Groups its person is in — only Groups the Account itself is in, so
+    a Group it left says nothing. Oldest Group first."""
+    mine = select(GroupMember.group_id).where(GroupMember.account_id == account_id)
+    rows = session.execute(
+        select(MemberLink.wallet_id, Group)
+        .join(GroupMember, GroupMember.id == MemberLink.member_id)
+        .join(Group, Group.id == GroupMember.group_id)
+        .where(MemberLink.account_id == account_id, Group.id.in_(mine))
+        .order_by(Group.id)
+    ).all()
+    by_wallet: dict[int, list[Group]] = {}
+    for wallet_id, group in rows:
+        by_wallet.setdefault(wallet_id, []).append(group)
+    return by_wallet
 
 
 def member_or_raise(session: Session, group: Group, member_id: int) -> GroupMember:

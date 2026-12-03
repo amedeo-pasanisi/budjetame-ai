@@ -21,6 +21,7 @@ from app.draft_transactions import router as draft_transactions_router
 from app.db import check_connection, create_db_engine
 from app.google_auth import GoogleIdTokenVerifier, GoogleVerifier
 from app.backup import router as backup_router
+from app.groups import invitations_router as group_invitations_router
 from app.groups import router as groups_router
 from app.imports import router as imports_router
 from app.mailer import LoggingMailer, Mailer, SmtpMailer
@@ -101,6 +102,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(wallets_router)
     app.include_router(groups_router)
+    app.include_router(group_invitations_router)
     app.include_router(categories_router)
     app.include_router(transactions_router)
     app.include_router(dashboard_router)
