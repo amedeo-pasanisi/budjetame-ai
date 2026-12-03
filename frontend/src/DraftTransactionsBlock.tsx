@@ -10,6 +10,7 @@ import {
 import { DraftBundleCard } from './DraftBundleCard'
 import {
   draftIsForeign,
+  draftIsMirror,
   draftIsTransfer,
   draftItems,
   draftSignedAmount,
@@ -32,7 +33,11 @@ import { descriptionText } from './transactions'
  * or it stays, and whoever disagrees talks to that Member. The Drafts one
  * Shared Expense means for the Account are one bundle and one card
  * (issue #142, `DraftBundleCard`), Approved whole; any other foreign Draft
- * is a row whose Edit opens the form to set what is the Account's own. */
+ * is a row whose Edit opens the form to set what is the Account's own.
+ *
+ * A Draft that mirrors a Transaction another person recorded with the
+ * Account (issue #146) names that person instead of a Group and says that
+ * only the date and amount travelled; no Discard either. */
 export function DraftTransactionsBlock({
   drafts,
   wallets,
@@ -176,18 +181,33 @@ export function DraftTransactionsBlock({
               {foreign && (
                 <p className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
                   <span className="font-medium text-slate-700">
-                    {formatMessage({ id: 'drafts.fromGroup' }, { group: draft.group_name ?? '' })}
-                    {enteredBy !== null && (
+                    {draftIsMirror(draft) ? (
+                      enteredBy !== null ? (
+                        formatMessage({ id: 'drafts.mirror' }, { name: enteredBy })
+                      ) : (
+                        formatMessage({ id: 'drafts.mirror.unknown' })
+                      )
+                    ) : (
                       <>
-                        {' · '}
-                        {formatMessage({ id: 'drafts.enteredBy' }, { name: enteredBy })}
+                        {formatMessage(
+                          { id: 'drafts.fromGroup' },
+                          { group: draft.group_name ?? '' },
+                        )}
+                        {enteredBy !== null && (
+                          <>
+                            {' · '}
+                            {formatMessage({ id: 'drafts.enteredBy' }, { name: enteredBy })}
+                          </>
+                        )}
                       </>
                     )}
                   </span>
                   <span className="mt-0.5 block">
                     {enteredBy !== null
                       ? formatMessage({ id: 'drafts.noDiscard' }, { name: enteredBy })
-                      : formatMessage({ id: 'drafts.noDiscard.unknown' })}
+                      : draftIsMirror(draft)
+                        ? formatMessage({ id: 'drafts.mirror.noDiscard.unknown' })
+                        : formatMessage({ id: 'drafts.noDiscard.unknown' })}
                   </span>
                 </p>
               )}

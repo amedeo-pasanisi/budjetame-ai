@@ -78,6 +78,18 @@ class DraftOrigin(str, enum.Enum):
 
     ASSISTANT = "assistant"
     SHARED_EXPENSE = "shared_expense"
+    # A Transaction another Account recorded by hand on its Contact Wallet
+    # for this one (issue #146).
+    MIRROR = "mirror"
+
+
+class MirrorRole(str, enum.Enum):
+    """Which half of a mirrored pair a Transaction is (ADR-0039): the one
+    its Account recorded by hand, or the Approved mirror of it in the other
+    Account's ledger — the twin, which is never mirrored back."""
+
+    ORIGIN = "origin"
+    TWIN = "twin"
 
 
 class DraftPurpose(str, enum.Enum):
@@ -249,6 +261,14 @@ class Transaction(Base):
     shared_expense_id: Mapped[int | None] = mapped_column(
         ForeignKey("shared_expenses.id", ondelete="SET NULL"), index=True
     )
+    # The mirrored pair this Transaction belongs to (issue #146, ADR-0039),
+    # or none. Both halves carry the same key, each in its own Account's
+    # ledger: the one recorded by hand gets it when its mirror is proposed,
+    # the twin when that Draft is Approved. A value, not a reference, so
+    # one half going (a deletion, a Restore) leaves the other findable. A
+    # Restore rebuilds Transactions without it.
+    mirror_key: Mapped[str | None] = mapped_column(String(32), index=True)
+    mirror_role: Mapped[str | None] = mapped_column(String(10))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -489,6 +509,13 @@ class DraftTransaction(Base):
     # What Approving does to the ledger: add Transactions (`new`), replace
     # the ones Approved before, or only remove them. None for the Assistant.
     purpose: Mapped[str | None] = mapped_column(String(20))
+    # The Transaction a Draft of the mirror origin mirrors, in the ledger of
+    # the Account that recorded it (issue #146). The Draft goes with it (ON
+    # DELETE CASCADE): deleted, replaced by a Restore or gone with its
+    # Account, a proposal about nothing is nothing.
+    mirror_transaction_id: Mapped[int | None] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"), index=True
+    )
     # The Member whose Contact Wallet a line of a bundle touches (issue
     # #142): the Wallet of an Expense someone else paid, the destination of
     # a payer's Transfer. None is the payer's own Expense. It outlives the

@@ -33,7 +33,7 @@ export type DraftTransaction = {
    * Assistant (also when absent), or a Shared Expense another person
    * entered. Only an Assistant Draft can be Discarded, and one from a
    * Shared Expense keeps its amount, date and Wallet. */
-  origin?: 'assistant' | 'shared_expense'
+  origin?: 'assistant' | 'shared_expense' | 'mirror'
   shared_expense_id?: number | null
   /** The Drafts of one bundle are Approved together. */
   bundle_key?: string | null
@@ -44,6 +44,11 @@ export type DraftTransaction = {
   /** The name of the Member who entered the Shared Expense: whom to talk
    * to, since there is no Discard. */
   entered_by?: string | null
+  /** On a Draft that mirrors a Transaction another person recorded with
+   * the Account (issue #146, origin `mirror`): `entered_by` is that
+   * person's name, and this is the one Wallet field that is the Account's
+   * own to pick — the other is its Contact Wallet for that person. */
+  own_wallet_field?: 'source_wallet_id' | 'destination_wallet_id' | null
   /** The Member whose Contact Wallet a line of a bundle touches (issue
    * #142), and their name in the Group. Null on a line of a Shared
    * Expense is the payer's own Expense: its Wallet, like the source of

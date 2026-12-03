@@ -37,6 +37,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
+from app.services import mirrors as mirror_service
 from app.services.scoping import NotOwned, owned_or_raise
 from app.services.transactions import TransactionRuleError, create_transaction
 
@@ -94,13 +95,31 @@ def _is_foreign(draft: DraftTransaction) -> bool:
     return draft.origin != DraftOrigin.ASSISTANT.value
 
 
+_MIRROR_FIXED_MESSAGE = (
+    "A Draft that mirrors a Transaction keeps its amount, date and Contact "
+    "Wallet: only the Wallet of your own can be chosen"
+)
+
+
 def _check_fixed_fields(
-    draft: DraftTransaction, fields: dict[str, Any], *, also: tuple[str, ...] = ()
+    session: Session,
+    draft: DraftTransaction,
+    fields: dict[str, Any],
+    *,
+    also: tuple[str, ...] = (),
 ) -> None:
     """Refuse a write that would change what the Shared Expense fixed. A
     field sent back with the value it already has is no change — the form
-    sends every field."""
-    for field in (*_FIXED_BY_A_SHARED_EXPENSE, *also):
+    sends every field. A mirrored Draft (issue #146) fixes less: the
+    Wallet of one's own is the receiver's to pick, and the Description is
+    theirs, since none travelled."""
+    if mirror_service.is_mirror(draft):
+        fixed: tuple[str, ...] = mirror_service.fixed_fields(session, draft)
+        message = _MIRROR_FIXED_MESSAGE
+    else:
+        fixed = (*_FIXED_BY_A_SHARED_EXPENSE, *also)
+        message = _FIXED_MESSAGE
+    for field in fixed:
         if field not in fields:
             continue
         current = getattr(draft, field)
@@ -108,7 +127,7 @@ def _check_fixed_fields(
         if field == "date":
             value = _as_day(value)
         if value != current:
-            raise DraftRuleError(_FIXED_MESSAGE)
+            raise DraftRuleError(message)
 
 
 def _check_references(session: Session, account_id: int, fields: dict[str, Any]) -> None:
@@ -189,7 +208,7 @@ def update_draft(
     from a Shared Expense keeps what the Shared Expense fixed, Description
     included: `DraftRuleError` (issue #141)."""
     if _is_foreign(draft):
-        _check_fixed_fields(draft, changes, also=("description",))
+        _check_fixed_fields(session, draft, changes, also=("description",))
     _check_references(session, account_id, changes)
     for field, value in changes.items():
         if field not in DRAFT_FIELDS:
@@ -379,6 +398,7 @@ def approve_draft(
     the paying Member is, the Draft has no Wallet and cannot be Approved.
     A line of a payer's bundle is never Approved alone (issue #142): the
     bundle is Approved whole, through `approve_bundle`."""
+    mirrored = mirror_service.is_mirror(draft)
     if _is_foreign(draft):
         if draft.shared_expense_id is not None and _needs_paying_wallet(draft):
             raise DraftRuleError(
@@ -386,13 +406,31 @@ def approve_draft(
                 "and Approve it in one go"
             )
         if override is not None:
-            _check_fixed_fields(draft, override)
-        if draft.shared_expense_id is not None:
+            _check_fixed_fields(session, draft, override)
+        if mirrored:
+            # The receiver has not said yet which of its Contact Wallets
+            # the person who recorded the Transaction is (issue #146).
+            if getattr(draft, mirror_service.contact_slot(session, draft)) is None:
+                who = mirror_service.origin_name(session, draft) or "this person"
+                raise TransactionRuleError(
+                    "Open the Group and say which of your Contact Wallets "
+                    f"{who} is, then Approve"
+                )
+        elif draft.shared_expense_id is not None:
             _contact_wallet_or_raise(session, draft)
     fields = dict(override) if override is not None else _draft_as_create(draft)
     fields["shared_expense_id"] = draft.shared_expense_id
     try:
         transaction = create_transaction(session, account_id, commit=False, **fields)
+        if mirrored:
+            # The other half of the Transaction it mirrors, never mirrored
+            # back (ADR-0039).
+            mirror_service.approve(session, draft, transaction)
+        elif not _is_foreign(draft):
+            # Approving what one's own Assistant wrote is one's own hand,
+            # like the form: on a claimed Member's Contact Wallet it is
+            # mirrored (issue #146).
+            mirror_service.propose(session, transaction)
         session.delete(draft)
         session.commit()
     except Exception:

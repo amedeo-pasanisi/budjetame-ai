@@ -17,6 +17,7 @@ from app.models import (
     CategoryType,
     DraftOrigin,
     DraftPurpose,
+    MirrorRole,
     IntervalUnit,
     TransactionType,
     WalletType,
@@ -1007,6 +1008,14 @@ class TransactionOut(BaseModel):
     place_id: str | None
     # The Shared Expense the Transaction came from (issue #141), or null.
     shared_expense_id: int | None = None
+    # The mirrored pair (issue #146): `origin` for a Transaction recorded by
+    # hand that was proposed to the other Account, `twin` for the Approved
+    # mirror of theirs. `mirror_state` is the other side as the origin's
+    # owner may see it, the one fact of another ledger that is exposed
+    # (ADR-0037): `pending` while it is a Draft, `approved` once it is a
+    # Transaction; null on a twin.
+    mirror_role: MirrorRole | None = None
+    mirror_state: Literal["pending", "approved"] | None = None
     warning: bool
     created_at: datetime
 
@@ -1353,6 +1362,11 @@ class DraftTransactionOut(BaseModel):
     group_id: int | None = None
     group_name: str | None = None
     entered_by: str | None = None
+    # On a Draft that mirrors a Transaction another Account recorded (issue
+    # #146, origin `mirror`): `entered_by` is that person as the Account
+    # knows them, and this names the one Wallet field that is the Account's
+    # own to pick — the other is its Contact Wallet for that person.
+    own_wallet_field: Literal["source_wallet_id", "destination_wallet_id"] | None = None
     contact_member_id: int | None = None
     contact_name: str | None = None
     created_at: datetime

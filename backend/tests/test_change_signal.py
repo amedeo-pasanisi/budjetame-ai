@@ -559,6 +559,177 @@ async def test_deleting_an_account_signals_the_groups_it_was_in(
     assert _member(seen.json(), "Bea")["claimed"] is False
 
 
+# -- Mirrors: a write in one's own ledger that reaches one other Account -------
+
+
+async def _pay(client: AsyncClient, who: Person, source: int, destination: int) -> dict:
+    """A Transfer recorded by hand."""
+    response = await client.post(
+        "/transactions",
+        json={
+            "type": "transfer",
+            "amount": "20.00",
+            "date": "2026-03-02",
+            "source_wallet_id": source,
+            "destination_wallet_id": destination,
+        },
+        headers=who.auth,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_recording_a_transaction_with_a_member_signals_that_account_only(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """What Ame records on Bea's Contact Wallet is mirrored to Bea (issue
+    #146): Bea is told, Cleo — in the same Group — is not. What Ame records
+    on a Wallet of her own tells nobody."""
+    client, notifier = recorded
+    group, ame, bea, _cleo = await _group_of_three(client)
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    other = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    notifier.take()
+
+    await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
+    assert notifier.take() == [{bea.id}]
+
+    await _pay(client, ame, bank, other)
+    assert notifier.take() == []
+
+
+async def test_approving_a_mirrored_draft_signals_the_account_that_recorded_it(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, _cleo = await _group_of_three(client)
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    bea_bank = await _wallet(client, bea, f"Signal conto {next(_UNIQUE)}")
+    await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
+    (draft,) = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    notifier.take()
+
+    # Picking her own Wallet is Bea's own business.
+    picked = await client.patch(
+        f"/draft-transactions/{draft['id']}",
+        json={"destination_wallet_id": bea_bank},
+        headers=bea.auth,
+    )
+    assert picked.status_code == 200, picked.text
+    assert notifier.take() == []
+
+    approved = await client.post(
+        f"/draft-transactions/{draft['id']}/approve", headers=bea.auth
+    )
+    assert approved.status_code == 201, approved.text
+    assert notifier.take() == [{ame.id}]
+
+
+async def test_approving_my_assistants_draft_onto_a_members_wallet_signals_that_account(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, _cleo = await _group_of_three(client)
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    dictated = await client.post(
+        "/draft-transactions",
+        json={
+            "type": "transfer",
+            "amount": "12.00",
+            "date": "2026-03-02",
+            "source_wallet_id": bank,
+            "destination_wallet_id": _member(group, "Bea")["wallet_id"],
+        },
+        headers=ame.auth,
+    )
+    assert dictated.status_code == 201, dictated.text
+    notifier.take()
+
+    approved = await client.post(
+        f"/draft-transactions/{dictated.json()['id']}/approve", headers=ame.auth
+    )
+
+    assert approved.status_code == 201, approved.text
+    assert notifier.take() == [{bea.id}]
+
+
+async def test_deleting_a_mirrored_transaction_signals_the_account_it_was_proposed_to(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """The mirror still pending goes with the Transaction; a Transaction
+    that was never mirrored goes silently."""
+    client, notifier = recorded
+    group, ame, bea, _cleo = await _group_of_three(client)
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    other = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    mirrored = await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
+    private = await _pay(client, ame, bank, other)
+    notifier.take()
+
+    gone = await client.delete(f"/transactions/{mirrored['id']}", headers=ame.auth)
+    assert gone.status_code == 200, gone.text
+    assert notifier.take() == [{bea.id}]
+    assert (await client.get("/draft-transactions", headers=bea.auth)).json() == []
+
+    gone = await client.delete(f"/transactions/{private['id']}", headers=ame.auth)
+    assert gone.status_code == 200, gone.text
+    assert notifier.take() == []
+
+
+async def test_a_restore_signals_the_accounts_holding_a_mirror_of_what_it_replaced(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    backup = await client.get("/backup/export", headers=cleo.auth)
+    xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    notifier.take()
+
+    # Cleo has mirrored nothing: her Restore is her own business.
+    restored = await client.post(
+        "/backup/restore",
+        files={"file": ("backup.xlsx", backup.content, xlsx)},
+        headers=cleo.auth,
+    )
+    assert restored.status_code == 200, restored.text
+    assert notifier.take() == []
+
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
+    backup = await client.get("/backup/export", headers=ame.auth)
+    notifier.take()
+
+    restored = await client.post(
+        "/backup/restore",
+        files={"file": ("backup.xlsx", backup.content, xlsx)},
+        headers=ame.auth,
+    )
+    assert restored.status_code == 200, restored.text
+    assert notifier.take() == [{bea.id}]
+
+
+async def test_deleting_an_account_signals_whoever_held_a_mirror_with_it(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """Dana and Ame no longer need a Group in common for this: Ame's
+    Transaction was mirrored to Dana while they shared one, and it goes
+    with Ame's Account like the pending mirror of it."""
+    client, notifier = recorded
+    ame = await _register(client, "ame")
+    dana = await _register(client, "dana")
+    group = await _create_group(client, ame)
+    group = await _add_member(client, ame, group["id"], "Dana")
+    await _join(client, dana, group, "Dana")
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    await _pay(client, ame, bank, _member(group, "Dana")["wallet_id"])
+    notifier.take()
+
+    assert (await client.delete("/auth/me", headers=ame.auth)).status_code == 204
+
+    assert notifier.take() == [{dana.id}]
+    assert (await client.get("/draft-transactions", headers=dana.auth)).json() == []
+
+
 # -- The guard: no write route is left unclassified ---------------------------
 
 # Routes whose write another Account sees. Each has a test above asserting
@@ -570,10 +741,18 @@ SIGNALLING = {
     ("POST", "/groups/{group_id}/invitation/revoke"),
     ("POST", "/groups/{group_id}/shared-expenses"),
     ("POST", "/invitations/{token}/join"),
-    # Only for a Draft that came from a Shared Expense.
+    # Only for a Draft that came from a Shared Expense or mirrors a
+    # Transaction, and for one's own Draft Approved onto a Member's Contact
+    # Wallet (issue #146).
     ("POST", "/draft-transactions/{draft_id}/approve"),
     ("POST", "/draft-transactions/approve-bundle"),
     ("DELETE", "/auth/me"),
+    # Only when the Transaction is mirrored to another Account (issue #146):
+    # recorded on a claimed Member's Contact Wallet, deleted while its
+    # mirror is pending or Approved, or replaced by a Restore.
+    ("POST", "/transactions"),
+    ("DELETE", "/transactions/{transaction_id}"),
+    ("POST", "/backup/restore"),
 }
 
 # Routes whose write touches the caller's own data only.
@@ -587,7 +766,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("PUT", "/auth/me/language"),
     ("POST", "/auth/register"),
     ("POST", "/auth/reset-password"),
-    ("POST", "/backup/restore"),
     ("POST", "/categories"),
     ("DELETE", "/categories/{category_id}"),
     ("PATCH", "/categories/{category_id}"),
@@ -615,9 +793,7 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/recurring-incomes/{definition_id}/freeze"),
     ("PUT", "/recurring-incomes/{definition_id}/occurrences/{occurrence_date}"),
     ("POST", "/recurring-incomes/{definition_id}/unfreeze"),
-    ("POST", "/transactions"),
     ("POST", "/transactions/undo"),
-    ("DELETE", "/transactions/{transaction_id}"),
     ("PATCH", "/transactions/{transaction_id}"),
     ("POST", "/wallets"),
     ("POST", "/wallets/undo"),
