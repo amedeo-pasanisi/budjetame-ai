@@ -29,12 +29,41 @@ export type DraftTransaction = {
   recurring_cost_id: number | null
   recurring_income_id: number | null
   description: string | null
+  /** Who produced the Draft (ADR-0039, issue #141): the Account's own
+   * Assistant (also when absent), or a Shared Expense another person
+   * entered. Only an Assistant Draft can be Discarded, and one from a
+   * Shared Expense keeps its amount, date and Wallet. */
+  origin?: 'assistant' | 'shared_expense'
+  shared_expense_id?: number | null
+  /** The Drafts of one bundle are Approved together. */
+  bundle_key?: string | null
+  /** What Approving does: add, replace or remove Transactions. */
+  purpose?: 'new' | 'replacement' | 'removal' | null
+  group_id?: number | null
+  group_name?: string | null
+  /** The name of the Member who entered the Shared Expense: whom to talk
+   * to, since there is no Discard. */
+  entered_by?: string | null
   created_at: string
 }
 
 /** The writable fields of a Draft: any subset on create; on update a field
  * present is applied even when null (clearing it), absent is untouched. */
-export type DraftTransactionInput = Partial<Omit<DraftTransaction, 'id' | 'created_at'>>
+export type DraftTransactionInput = Partial<
+  Pick<
+    DraftTransaction,
+    | 'type'
+    | 'amount'
+    | 'date'
+    | 'wallet_id'
+    | 'source_wallet_id'
+    | 'destination_wallet_id'
+    | 'category_id'
+    | 'recurring_cost_id'
+    | 'recurring_income_id'
+    | 'description'
+  >
+>
 
 export async function fetchDraftTransactions(token: string): Promise<DraftTransaction[]> {
   const response = await request('/draft-transactions', {

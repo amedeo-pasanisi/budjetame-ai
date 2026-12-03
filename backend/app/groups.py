@@ -28,9 +28,14 @@ from app.schemas import (
     MemberLinkResolve,
     MemberOut,
     MemberUpdate,
+    SharedExpenseCreate,
+    SharedExpenseOut,
+    ShareOut,
 )
 from app.services import groups as group_service
 from app.services import scoping
+from app.services import shared_expenses as shared_expense_service
+from app.services.transactions import TransactionRuleError
 
 router = APIRouter(prefix="/groups", tags=["groups"])
 # The invitation link's own endpoints (issue #140): the one door into a
@@ -77,6 +82,22 @@ def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
                 match_wallet_id=view.match_wallet_id,
             )
             for view in group_service.members_for(session, account.id, group)
+        ],
+        shared_expenses=[
+            SharedExpenseOut(
+                id=view.shared_expense.id,
+                date=view.shared_expense.date.isoformat(),
+                amount=view.shared_expense.amount,
+                description=view.shared_expense.description,
+                payer_member_id=view.shared_expense.payer_member_id,
+                entered_by_member_id=view.shared_expense.entered_by_member_id,
+                changed_by_member_id=view.shared_expense.changed_by_member_id,
+                shares=[
+                    ShareOut(member_id=share.member_id, amount=share.amount)
+                    for share in view.shares
+                ],
+            )
+            for view in shared_expense_service.shared_expenses_of(session, group)
         ],
     )
 
@@ -249,6 +270,39 @@ def revoke_invitation(
     working. Any Account in the Group may do it."""
     group = _claimed_group_or_403(session, account, group_id)
     group_service.revoke_invitation(session, group)
+    return _group_out(session, account, group)
+
+
+@router.post("/{group_id}/shared-expenses", response_model=GroupOut, status_code=201)
+def create_shared_expense(
+    group_id: int,
+    payload: SharedExpenseCreate,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+) -> GroupOut:
+    """Enter a Shared Expense the caller paid, split equally (issue #141).
+    On Save the caller's own Transactions exist — an Expense for their own
+    Share, a Transfer to each other Member's Contact Wallet — and every
+    other Account it was for has a Draft Transaction, which only its own
+    Approve turns into a Transaction (ADR-0039). One database transaction:
+    a broken rule (422), a Member of another Group or a foreign Wallet or
+    Category (403) writes nothing. Answers the whole Group."""
+    group = _claimed_group_or_403(session, account, group_id)
+    try:
+        shared_expense_service.create_shared_expense(
+            session, account.id, group, **payload.model_dump()
+        )
+    except group_service.NotInGroup:
+        raise HTTPException(status_code=403, detail="Member not found") from None
+    except scoping.NotOwned:
+        raise HTTPException(
+            status_code=403, detail="Wallet or Category not found"
+        ) from None
+    except (
+        shared_expense_service.SharedExpenseRuleError,
+        TransactionRuleError,
+    ) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
     return _group_out(session, account, group)
 
 

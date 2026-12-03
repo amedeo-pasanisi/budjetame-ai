@@ -47,6 +47,34 @@ here and on GitHub Releases.
   `POST /groups/{id}/members/{member_id}/link`; a revoked or unknown link
   answers 403, and an Account outside the Group still gets 403 for
   everything in it. English and Italian.
+- **Groups: a Shared Expense you paid, split equally** (#141, third slice
+  of #138; ADR-0039): a Group's page lists its Shared Expenses — day,
+  amount, Description, who paid, each Member's Share and who entered it —
+  and "New shared expense" enters one you paid: the day, the amount, a
+  Description, the Members it was for (all ticked to start with, you in or
+  out), the Wallet you paid with and the Category of your own Share. The
+  split is equal, each Share floored to the cent and the leftover cents
+  given one each in the Group's Member order, shown as you type. On Save
+  your own Transactions exist at once: an Expense for your own Share (none
+  when it was not for you) and a Transfer to each other Member's Contact
+  Wallet for theirs — so only your Share lowers Net Worth and Spendable
+  Today, and the rest is owed to you. Every other Account it was for finds
+  a Draft Transaction above its ledger: an Expense of its Share on your
+  Contact Wallet in their books, with the day, amount and Description
+  only, the Group's name and who entered it. That Draft has Approve and no
+  Discard — whoever disagrees talks to the person who entered it — its
+  amount, date and Wallet cannot be changed, its Category can be set
+  through Edit, and Approve creates the Transaction through the same rules
+  as the form; until then it counts toward no Balance, Net Worth, Budget,
+  dashboard figure, Export or Backup. A Member it was not for, and a
+  Member nobody claimed, receive nothing. If you have not yet said which
+  of your Contact Wallets the payer is, the Draft waits for that answer on
+  the Group page. A Transaction that came from a Shared Expense remembers
+  it, and a Member with a Share or a payment can no longer be removed.
+  Entering one on behalf of another Member, typed Shares, corrections and
+  deletions follow. Served by `POST /groups/{id}/shared-expenses`; the
+  Group read lists the Shared Expenses and the Draft list says each
+  Draft's origin. English and Italian.
 - **Groups: a Restore keeps your Groups** (#150, slice of #138; ADR-0030,
   ADR-0037): a Backup carries no Group, Member or link — only your own
   data — and restoring one rewrites nothing shared. After a Restore you

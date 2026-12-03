@@ -31,6 +31,9 @@ export type Transaction = {
   // Google place_id), written and cleared together with the coordinates.
   place_name: string | null
   place_id: string | null
+  // The Shared Expense the Transaction came from (issue #141, ADR-0039);
+  // null or absent for one typed by hand.
+  shared_expense_id?: number | null
   warning: boolean
   created_at: string
 }

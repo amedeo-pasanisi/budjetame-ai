@@ -29,6 +29,7 @@ vi.mock('./api', async () => {
     formatEuros,
     formatSignedEuros,
     fetchWallets: vi.fn(),
+    fetchCategories: vi.fn(async () => []),
     unfreezeWallet: vi.fn(),
     fetchGroups: vi.fn(),
     fetchGroup: vi.fn(),

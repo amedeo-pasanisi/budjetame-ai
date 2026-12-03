@@ -13,10 +13,17 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
 from app.deps import get_session
-from app.models import Account, DraftTransaction, TransactionType
+from app.models import (
+    Account,
+    DraftOrigin,
+    DraftPurpose,
+    DraftTransaction,
+    TransactionType,
+)
 from app.schemas import DraftTransactionOut, DraftTransactionWrite, TransactionCreate, TransactionOut
 from app.services import draft_transactions as draft_service
 from app.services import scoping, transactions as transaction_service
+from app.services.shared_expenses import DraftProvenance, draft_provenance
 from app.transactions import _transaction_out, _write_warning
 
 router = APIRouter(prefix="/draft-transactions", tags=["draft-transactions"])
@@ -35,8 +42,17 @@ def _owned_draft_or_403(
         raise HTTPException(status_code=403, detail="Draft transaction not found") from None
 
 
-def _draft_out(draft: DraftTransaction) -> DraftTransactionOut:
+def _draft_out(
+    draft: DraftTransaction, provenance: DraftProvenance | None = None
+) -> DraftTransactionOut:
     return DraftTransactionOut(
+        origin=DraftOrigin(draft.origin),
+        shared_expense_id=draft.shared_expense_id,
+        bundle_key=draft.bundle_key,
+        purpose=DraftPurpose(draft.purpose) if draft.purpose is not None else None,
+        group_id=provenance.group_id if provenance is not None else None,
+        group_name=provenance.group_name if provenance is not None else None,
+        entered_by=provenance.entered_by if provenance is not None else None,
         id=draft.id,
         type=TransactionType(draft.type) if draft.type is not None else None,
         amount=draft.amount,
@@ -59,7 +75,9 @@ def list_draft_transactions(
 ) -> list[DraftTransactionOut]:
     """The Account's Drafts, oldest first, for the pinned block above the
     ledger. Never paginated: Drafts are a handful awaiting a tap."""
-    return [_draft_out(d) for d in draft_service.list_drafts(session, account.id)]
+    drafts = draft_service.list_drafts(session, account.id)
+    provenance = draft_provenance(session, drafts)
+    return [_draft_out(d, provenance.get(d.id)) for d in drafts]
 
 
 @router.post("", response_model=DraftTransactionOut, status_code=201)
@@ -91,7 +109,9 @@ def update_draft_transaction(
         )
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
-    return _draft_out(draft)
+    except draft_service.DraftRuleError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    return _draft_out(draft, draft_provenance(session, [draft]).get(draft.id))
 
 
 @router.delete("/{draft_id}", status_code=204)
@@ -103,7 +123,10 @@ def discard_draft_transaction(
     """Discard (ADR-0036): the Draft is removed, nothing is created, nothing
     it referred to changes, and there is no Undo."""
     draft = _owned_draft_or_403(session, account, draft_id)
-    draft_service.delete_draft(session, draft)
+    try:
+        draft_service.delete_draft(session, draft)
+    except draft_service.DraftRuleError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
     return Response(status_code=204)
 
 
@@ -136,7 +159,10 @@ def approve_draft_transaction(
         )
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
-    except transaction_service.TransactionRuleError as error:
+    except (
+        transaction_service.TransactionRuleError,
+        draft_service.DraftRuleError,
+    ) as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
     return _transaction_out(
         session,

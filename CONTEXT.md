@@ -179,12 +179,12 @@ A named person in a Group. A Member starts as a name only and may later be claim
 _Avoid_: participant, friend, user, contact (alone)
 
 **Shared Expense**:
-One record in a Group of something a Member paid for several: a date, an amount, a Description, the paying Member, and one Share per Member it was for. It is not a Transaction and not an Expense: it touches no Wallet, Balance or Budget by itself, and reaches an Account's ledger only as Draft Transactions that Account may Approve. Any Member with an Account can enter one on behalf of any paying Member.
+One record in a Group of something a Member paid for several: a date, an amount, a Description, the paying Member, and one Share per Member it was for. It is not a Transaction and not an Expense: it touches no Wallet, Balance or Budget by itself, and reaches an Account's ledger only as Draft Transactions that Account may Approve. Any Member with an Account can enter one on behalf of any paying Member. In Italian the term is "Spesa condivisa".
 _Avoid_: expense (alone), group expense, split, bill
 
 **Share**:
-The euro amount of a Shared Expense that one Member consumed. The Shares of a Shared Expense always sum exactly to its amount; they are either equal or typed one by one. What a Member owes for a Shared Expense, they owe to the Member who paid it — debts are never rearranged between other Members.
-_Avoid_: quota, portion, split, part
+The euro amount of a Shared Expense that one Member consumed. The Shares of a Shared Expense always sum exactly to its amount; they are either equal or typed one by one. What a Member owes for a Shared Expense, they owe to the Member who paid it — debts are never rearranged between other Members. An equal split floors each Share to the cent and gives the leftover cents one each in the Group's Member order. In Italian the term is "Quota".
+_Avoid_: quota (in English), portion, split, part
 
 **Group Tally**:
 For two Members of a Group, the net of what each paid for the other's Shares in that Group — shown on the Group's page for every pair. It says what the Group generated between them, not what is still owed: repayments belong to no Group and never enter it, so it does not return to zero when a debt is paid. What is actually outstanding between an Account and a Member is the Balance of that Member's Contact Wallet, shown beside it.

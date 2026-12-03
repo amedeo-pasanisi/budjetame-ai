@@ -357,8 +357,12 @@ def create_transaction(
     longitude: Decimal | None = None,
     place_name: str | None = None,
     place_id: str | None = None,
+    shared_expense_id: int | None = None,
     commit: bool = True,
 ) -> Transaction:
+    # `shared_expense_id` is the Shared Expense the Transaction came from
+    # (issue #141): set only by the Shared Expense write and by the Approve
+    # of a Draft of that origin, never by the form or an import.
     # The rules are checked here (and by the import preview, through
     # validate_create) before any lock or insert: one set of rules for every
     # create path.
@@ -412,6 +416,7 @@ def create_transaction(
             longitude=longitude,
             place_name=place_name,
             place_id=place_id,
+            shared_expense_id=shared_expense_id,
         )
     else:
         transaction = Transaction(
@@ -429,6 +434,7 @@ def create_transaction(
             longitude=longitude,
             place_name=place_name,
             place_id=place_id,
+            shared_expense_id=shared_expense_id,
         )
     session.add(transaction)
     if commit:

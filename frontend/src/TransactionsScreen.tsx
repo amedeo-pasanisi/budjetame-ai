@@ -29,6 +29,7 @@ import { useDataVersion, getDataVersion } from './api/dataVersion'
 import type { LedgerFilterRequest } from './App'
 import { CategoryModal } from './CategoryModal'
 import { DraftTransactionsBlock } from './DraftTransactionsBlock'
+import { draftIsForeign } from './draftTransactions'
 import { ImportScreen } from './ImportScreen'
 import type { ImportDraftController } from './importDraft'
 import { RecurringDefinitionModal } from './RecurringDefinitionModal'
@@ -746,6 +747,14 @@ export function TransactionsScreen({
       .then((transaction) => handleApproved(draft, transaction))
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 422) {
+          // A Draft that came from a Shared Expense (issue #141) keeps its
+          // amount, date and Wallet: what the rules refuse — a Contact
+          // Wallet not yet named, a frozen one — is not the form's to
+          // fix, so the message stays in the block.
+          if (draftIsForeign(draft)) {
+            setDraftError(error.message)
+            return
+          }
           setForm({ kind: 'approve', draft, message: error.message })
           return
         }
@@ -1253,6 +1262,7 @@ export function TransactionsScreen({
           // from the start — the Field Errors then point at what is left.
           initialValues={form.kind === 'approve' ? form.draft : null}
           initialError={form.kind === 'approve' ? form.message : null}
+          fixedByOrigin={form.kind === 'approve' && draftIsForeign(form.draft)}
           save={
             form.kind === 'approve'
               ? (input) => approveDraftTransaction(token, form.draft.id, input)

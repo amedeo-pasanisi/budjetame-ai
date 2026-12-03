@@ -112,6 +112,7 @@ def _transaction_out(
         longitude=fmt_coord(transaction.longitude),
         place_name=transaction.place_name,
         place_id=transaction.place_id,
+        shared_expense_id=transaction.shared_expense_id,
         warning=warning,
         created_at=transaction.created_at,
     )

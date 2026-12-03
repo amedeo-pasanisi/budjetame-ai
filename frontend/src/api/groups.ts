@@ -37,6 +37,41 @@ export type Group = {
    * itself is built by `invitationLink.ts`. */
   invitation_token: string
   members: GroupMember[]
+  /** The Group's Shared Expenses, newest day first (issue #141). */
+  shared_expenses?: SharedExpense[]
+}
+
+/** One Member's Share of a Shared Expense, exact to the cent. */
+export type Share = { member_id: number; amount: string }
+
+/** What a Member paid for the Group (issue #141, ADR-0039): the same for
+ * every Account in it. Payer, author and Shares are Members — names, never
+ * Accounts; the author is null once that Member was removed. */
+export type SharedExpense = {
+  id: number
+  /** The Europe/Rome calendar day, `YYYY-MM-DD`. */
+  date: string
+  amount: string
+  description: string
+  payer_member_id: number
+  entered_by_member_id: number | null
+  changed_by_member_id: number | null
+  /** In the Group's Member order. */
+  shares: Share[]
+}
+
+/** A Shared Expense as the form enters it: split equally among
+ * `memberIds`. `walletId` and `categoryId` are the author's own side — the
+ * Wallet the money left and the Category of their own Share — and reach
+ * nobody else. */
+export type SharedExpenseInput = {
+  date: string
+  amount: string
+  description: string
+  payerMemberId: number
+  memberIds: number[]
+  walletId: number | null
+  categoryId: number | null
 }
 
 /** What an invitation link shows before joining: the Group's name and its
@@ -152,6 +187,33 @@ export async function resolveGroupMember(
     token,
     json: 'walletId' in input ? { wallet_id: input.walletId } : { name: input.name },
     errorMessage: 'Could not link member',
+  })
+  return (await response.json()) as Group
+}
+
+/** Enter a Shared Expense the caller paid (issue #141); answers the whole
+ * Group. The caller's own Transactions exist at once; every other Account
+ * it was for receives a Draft Transaction. A broken rule is a 422 whose
+ * message is the server's. */
+export async function createSharedExpense(
+  token: string,
+  groupId: number,
+  input: SharedExpenseInput,
+): Promise<Group> {
+  const response = await request(`/groups/${groupId}/shared-expenses`, {
+    method: 'POST',
+    token,
+    json: {
+      date: input.date,
+      amount: input.amount,
+      description: input.description,
+      payer_member_id: input.payerMemberId,
+      member_ids: input.memberIds,
+      wallet_id: input.walletId,
+      category_id: input.categoryId,
+    },
+    errorMessage: 'Could not save shared expense',
+    readDetail: true,
   })
   return (await response.json()) as Group
 }
