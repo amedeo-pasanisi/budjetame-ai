@@ -58,6 +58,8 @@ vi.mock('./api', async () => {
     getLocale,
     login: vi.fn(),
     fetchCurrentAccount: vi.fn(),
+    // The sign-in screen, which the live-signal cases pass through (#148).
+    fetchAuthConfig: vi.fn(async () => ({ google_client_id: '' })),
     fetchWallets: vi.fn(),
     // The Groups section of the Wallets tab (issue #139): no Group here.
     fetchGroups: vi.fn(async () => []),
@@ -106,6 +108,8 @@ vi.mock('./api', async () => {
     restoreBackup: vi.fn(),
     fetchAccountLanguage: vi.fn().mockResolvedValue('en'),
     updateAccountLanguage: vi.fn().mockResolvedValue(undefined),
+    // The shell opens the live signal's stream at mount (#148).
+    openChangeStream: vi.fn(() => () => {}),
     // The Settings modal loads the Assistant Settings status on open (#126).
     ASSISTANT_PROVIDERS: ['anthropic', 'openrouter', 'gemini'],
     fetchAssistantSettings: vi.fn().mockResolvedValue({
@@ -149,7 +153,7 @@ import {
 } from './api'
 import { getLocale, setLocale } from './api/format'
 import { setRecurringSide } from './recurringSide'
-import { TOKEN_KEY } from './api'
+import { TOKEN_KEY, openChangeStream } from './api'
 import type { Account, Category, RecurringCost, RecurringIncome, Wallet } from './api'
 
 const fetchWalletsMock = vi.mocked(fetchWallets)
@@ -1319,5 +1323,65 @@ describe('AppShell Assistant (ADR-0035, issue #132)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Assistente' })
     expect(within(dialog).getByRole('button', { name: 'Invia' })).toBeInTheDocument()
     expect(within(dialog).getByLabelText('La tua frase')).toBeInTheDocument()
+  })
+})
+
+describe('AppShell live signal (issue #148)', () => {
+  const openChangeStreamMock = vi.mocked(openChangeStream)
+  const closeStream = vi.fn()
+
+  beforeEach(() => {
+    closeStream.mockClear()
+    openChangeStreamMock.mockClear()
+    openChangeStreamMock.mockReturnValue(closeStream)
+    fetchCurrentAccountMock.mockResolvedValue({
+      id: 1,
+      email: 'demo@budjetame.example',
+      language: 'en',
+    } satisfies Account)
+  })
+
+  afterEach(() => {
+    localStorage.removeItem(TOKEN_KEY)
+    openChangeStreamMock.mockReturnValue(() => {})
+  })
+
+  it('does not open the stream while signed out', async () => {
+    renderWithIntl(<App />)
+
+    await screen.findByRole('button', { name: 'Sign in' })
+    expect(openChangeStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('opens one stream with the token once signed in, and closes it on sign out', async () => {
+    localStorage.setItem(TOKEN_KEY, 'test-token')
+    renderWithIntl(<App />)
+    await screen.findByText('demo@budjetame.example')
+
+    expect(openChangeStreamMock).toHaveBeenCalledTimes(1)
+    expect(openChangeStreamMock).toHaveBeenCalledWith('test-token')
+    expect(closeStream).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    await screen.findByRole('button', { name: 'Sign in' })
+    expect(closeStream).toHaveBeenCalledTimes(1)
+    expect(openChangeStreamMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a signal re-fetches every mounted tab, like a local write', async () => {
+    await renderShell()
+    fireEvent.click(screen.getByRole('button', { name: 'Wallets' }))
+    await expectTab('wallets')
+    const dashboardReads = fetchDashboardSummaryMock.mock.calls.length
+    const walletReads = fetchWalletsMock.mock.calls.length
+
+    // What the stream does on a `changed` event (api/changeStream.ts).
+    act(() => bumpDataVersion())
+
+    await waitFor(() => {
+      expect(fetchDashboardSummaryMock.mock.calls.length).toBeGreaterThan(dashboardReads)
+      expect(fetchWalletsMock.mock.calls.length).toBeGreaterThan(walletReads)
+    })
   })
 })

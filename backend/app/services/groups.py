@@ -169,6 +169,14 @@ def others_in_group(session: Session, group_id: int, account_id: int) -> list[in
     )
 
 
+def group_id_of_shared_expense(session: Session, shared_expense_id: int) -> int | None:
+    """The Group a Shared Expense belongs to, for the live signal (issue
+    #148): a write on one Account's side of it is seen on the Group's page."""
+    return session.scalar(
+        select(SharedExpense.group_id).where(SharedExpense.id == shared_expense_id)
+    )
+
+
 def accounts_sharing_a_group(session: Session, account_id: int) -> set[int]:
     """Every other Account that claims a Member in any Group `account_id`
     is in: who sees it when the Account's claims all change at once — it is

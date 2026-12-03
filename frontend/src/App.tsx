@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { IntlProvider, useIntl } from 'react-intl'
 
-import { fetchAccountLanguage, fetchAssistantSettings, setLocale, TOKEN_KEY, deleteAccount, fetchCurrentAccount, googleSignIn, login, register, requestPasswordReset, resetPassword, type Account, updateAccountLanguage } from './api'
+import { fetchAccountLanguage, fetchAssistantSettings, openChangeStream, setLocale, TOKEN_KEY, deleteAccount, fetchCurrentAccount, googleSignIn, login, register, requestPasswordReset, resetPassword, type Account, updateAccountLanguage } from './api'
 import { enMessages, itMessages } from './i18n/catalogs'
 import { AssistantModal } from './AssistantModal'
 import { CategoriesScreen } from './CategoriesScreen'
@@ -325,6 +325,13 @@ function AppShellBody({
     setTab(tab)
     setVisited((current) => (current[tab] ? current : { ...current, [tab]: true }))
   }
+
+  // The live signal (issue #148, ADR-0037): while the shell is mounted —
+  // that is, while signed in — one stream tells the app when another
+  // Account changed a Group or a Draft of this one, by bumping the same
+  // data version a local write bumps. Signing out unmounts the shell,
+  // which closes the stream. Nothing is shown: it is not a notification.
+  useEffect(() => openChangeStream(localStorage.getItem(TOKEN_KEY) ?? ''), [])
 
   const [settingsOpen, setSettingsOpen] = useState(false)
 

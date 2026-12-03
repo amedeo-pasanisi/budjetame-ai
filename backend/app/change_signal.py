@@ -9,8 +9,10 @@ makes when what it wrote is seen by other Accounts.
 The rule: **every write that changes a Group, or creates, changes or
 removes another Account's Draft, signals exactly the Accounts it reached**
 — `signal.group(group)` for anything a Group's page shows (every other
-Account claiming a Member of it), `signal.accounts(ids)` for a write that
-reaches named Accounts outside a Group's page. The acting Account is never
+Account claiming a Member of it), `signal.shared_expense(id)` for the same
+when the handler holds a Draft or a Transaction rather than the Group (a
+side turning Approved), `signal.accounts(ids)` for a write that reaches
+named Accounts outside a Group's page (a mirror). The acting Account is never
 signalled: its own app re-reads after its own write (ADR-0022). A write
 that only touches the caller's own data (their Wallets, links, Transactions,
 their own Drafts) signals nobody.
@@ -60,6 +62,22 @@ class ChangeSignal:
         self.accounts(
             group_service.others_in_group(self._session, group.id, self._actor_id)
         )
+
+    def shared_expense(self, shared_expense_id: int | None) -> None:
+        """One Account's side of a Shared Expense changed — it Approved a
+        Draft that came from it: the Group's page shows that, so this is
+        `group` for the Shared Expense's Group. `None` (a Draft or a
+        Transaction that comes from no Shared Expense) signals nobody, so
+        a handler can pass the column as it is."""
+        if shared_expense_id is None:
+            return
+        group_id = group_service.group_id_of_shared_expense(
+            self._session, shared_expense_id
+        )
+        if group_id is not None:
+            self.accounts(
+                group_service.others_in_group(self._session, group_id, self._actor_id)
+            )
 
     def accounts(self, account_ids: Iterable[int]) -> None:
         """Tell these Accounts — the ones whose Drafts the write created,

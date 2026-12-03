@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import (
     Account,
@@ -136,6 +137,7 @@ def approve_draft_transaction(
     payload: TransactionCreate | None = None,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> TransactionOut:
     """Approve (ADR-0036, #125): one request creates the Transaction through
     the ledger's create rules and removes the Draft, in one database
@@ -164,6 +166,10 @@ def approve_draft_transaction(
         draft_service.DraftRuleError,
     ) as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+    # A Draft that came from a Shared Expense: this Account's side of it is
+    # now Approved, which its Group sees (issue #148). Any other Draft is
+    # the Account's own business and signals nobody.
+    signal.shared_expense(transaction.shared_expense_id)
     return _transaction_out(
         session,
         account,

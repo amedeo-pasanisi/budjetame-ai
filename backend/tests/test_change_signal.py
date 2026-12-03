@@ -450,8 +450,9 @@ async def test_a_refused_write_signals_nobody(
 async def test_what_touches_only_ones_own_data_signals_nobody(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
-    """Reading, creating a Group, answering "same person?", Approving one's
-    own Draft and one's own ledger are nobody else's business."""
+    """Reading, creating a Group, answering "same person?", one's own
+    ledger and a Draft that comes from no Shared Expense are nobody else's
+    business."""
     client, notifier = recorded
     group, ame, bea, cleo = await _group_of_three(client)
     ame_wallet = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
@@ -477,14 +478,45 @@ async def test_what_touches_only_ones_own_data_signals_nobody(
         headers=cleo.auth,
     )
     assert resolved.status_code == 200, resolved.text
-    await _wallet(client, bea, f"Signal conto {next(_UNIQUE)}")
-    drafts = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    bea_wallet = await _wallet(client, bea, f"Signal conto {next(_UNIQUE)}")
+    own_draft = await client.post(
+        "/draft-transactions",
+        json={
+            "type": "expense",
+            "amount": "4.00",
+            "date": "2026-03-02",
+            "wallet_id": bea_wallet,
+            "description": "Coffee",
+        },
+        headers=bea.auth,
+    )
+    assert own_draft.status_code == 201, own_draft.text
     approved = await client.post(
-        f"/draft-transactions/{drafts[0]['id']}/approve", headers=bea.auth
+        f"/draft-transactions/{own_draft.json()['id']}/approve", headers=bea.auth
     )
     assert approved.status_code == 201, approved.text
 
     assert notifier.take() == []
+
+
+async def test_approving_a_draft_from_a_shared_expense_signals_its_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """A side turning Approved is a change to the Group: the author and
+    the bystander are told, the Account that Approved is not."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    ame_wallet = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    expense = await _share_dinner(client, ame, group, ame_wallet)
+    assert expense.status_code == 201, expense.text
+    drafts = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    notifier.take()
+
+    approved = await client.post(
+        f"/draft-transactions/{drafts[0]['id']}/approve", headers=bea.auth
+    )
+    assert approved.status_code == 201, approved.text
+    assert notifier.take() == [{ame.id, cleo.id}]
 
 
 async def test_deleting_an_account_signals_the_groups_it_was_in(
@@ -516,6 +548,8 @@ SIGNALLING = {
     ("POST", "/groups/{group_id}/invitation/revoke"),
     ("POST", "/groups/{group_id}/shared-expenses"),
     ("POST", "/invitations/{token}/join"),
+    # Only for a Draft that came from a Shared Expense.
+    ("POST", "/draft-transactions/{draft_id}/approve"),
     ("DELETE", "/auth/me"),
 }
 
@@ -538,7 +572,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/draft-transactions"),
     ("DELETE", "/draft-transactions/{draft_id}"),
     ("PATCH", "/draft-transactions/{draft_id}"),
-    ("POST", "/draft-transactions/{draft_id}/approve"),
     ("POST", "/groups"),
     ("POST", "/groups/{group_id}/members/{member_id}/link"),
     ("POST", "/import/confirm"),
