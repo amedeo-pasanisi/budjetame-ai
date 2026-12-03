@@ -87,7 +87,8 @@ export function SharedExpenseForm({
     (wallet) => NON_CONTACT_WALLET_TYPES.includes(wallet.type) && !wallet.frozen,
   )
   const expenseCategories = categories.filter((category) => category.type === 'expense')
-  const seed = editing !== null ? sharedExpenseAsInput(editing) : initialValues
+  const seed: SharedExpenseInitialValues | null =
+    editing !== null ? sharedExpenseAsInput(editing) : initialValues
   // Whether the Account already has Transactions for the Shared Expense
   // being corrected: its side reads Approved. Without the side (an older
   // server) the payer is taken to have them.
