@@ -23,7 +23,7 @@ here ever writes a Transaction into another Account's ledger (ADR-0039).
 """
 
 from datetime import date as DateObj
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -46,8 +46,7 @@ from app.services.transactions import create_transaction
 
 # What the other side of a mirrored Transaction looks like to the Account
 # that recorded it: the one fact of another ledger it may see (ADR-0037).
-PENDING = "pending"
-APPROVED = "approved"
+MirrorState = Literal["pending", "approved"]
 
 
 def bundle_key(mirror_key: str) -> str:
@@ -256,7 +255,7 @@ def approve(session: Session, draft: DraftTransaction, twin: Transaction) -> Non
     twin.mirror_role = MirrorRole.TWIN.value
 
 
-def state_of(session: Session, transaction: Transaction) -> str | None:
+def state_of(session: Session, transaction: Transaction) -> MirrorState | None:
     """For a Transaction its Account recorded by hand and that was mirrored:
     whether the other Account's side is still a Draft (`pending`) or a
     Transaction (`approved`). None for every other Transaction, the twin
@@ -270,7 +269,7 @@ def state_of(session: Session, transaction: Transaction) -> str | None:
         .limit(1)
     )
     if pending is not None:
-        return PENDING
+        return "pending"
     twin = session.scalar(
         select(Transaction.id)
         .where(
@@ -279,7 +278,7 @@ def state_of(session: Session, transaction: Transaction) -> str | None:
         )
         .limit(1)
     )
-    return APPROVED if twin is not None else None
+    return "approved" if twin is not None else None
 
 
 def give_wallet_to_waiting_drafts(
