@@ -5,14 +5,17 @@ import {
   ApiError,
   TOKEN_KEY,
   createSharedExpense,
+  deleteSharedExpense,
   formatEuros,
+  updateSharedExpense,
   type Category,
   type Group,
+  type SharedExpense,
   type SharedExpenseInput,
   type Wallet,
 } from './api'
 import { FieldError } from './FieldError'
-import { centsToAmount, splitEqually } from './sharedExpenses'
+import { centsToAmount, sharedExpenseAsInput, splitEqually } from './sharedExpenses'
 import { NON_CONTACT_WALLET_TYPES, todayInRome } from './transactions'
 import { fieldErrorProps, parseAmount, type FieldErrors } from './validation'
 
@@ -27,6 +30,11 @@ type SharedExpenseFormProps = {
   wallets: Wallet[]
   categories: Category[]
   initialValues?: SharedExpenseInitialValues | null
+  /** The Shared Expense being corrected (issue #143): the form starts
+   * from it, Save corrects it and Delete is offered. */
+  editing?: SharedExpense | null
+  /** Called after the Shared Expense being corrected was deleted. */
+  onDeleted?: (sharedExpenseId: number) => void
   /** A caller-supplied save, in place of the create endpoint. */
   save?: (input: SharedExpenseInput) => Promise<Group>
   /** A message the banner shows from the start. */
@@ -53,12 +61,21 @@ type SharedExpenseFormProps = {
  * computed here: floored to the cent, leftover cents one each in Member
  * order. Typed Shares must add up to the amount exactly. Field Errors
  * appear on Save only (ADR-0029); a server refusal keeps the form-level
- * banner, with the server's message. */
+ * banner, with the server's message.
+ *
+ * Correcting one (issue #143) is the same form started from it, whoever
+ * entered it. The Account's own Transactions for it change on Save, so
+ * the Wallet and Category it already chose are kept unless it picks
+ * others — the Wallet is asked only when the correction makes the Account
+ * the payer. Everyone else is only proposed the change. Delete, with a
+ * second tap to confirm, withdraws it for everyone. */
 export function SharedExpenseForm({
   group,
   wallets,
   categories,
   initialValues = null,
+  editing = null,
+  onDeleted,
   save,
   initialError = null,
   onSaved,
@@ -70,37 +87,50 @@ export function SharedExpenseForm({
     (wallet) => NON_CONTACT_WALLET_TYPES.includes(wallet.type) && !wallet.frozen,
   )
   const expenseCategories = categories.filter((category) => category.type === 'expense')
+  const seed = editing !== null ? sharedExpenseAsInput(editing) : initialValues
+  // Whether the Account already has Transactions for the Shared Expense
+  // being corrected: its side reads Approved. Without the side (an older
+  // server) the payer is taken to have them.
+  const mySide = editing?.sides?.find((side) => side.member_id === me?.id)?.state
+  const hasTransactions =
+    editing !== null &&
+    me !== undefined &&
+    (mySide !== undefined ? mySide === 'approved' : editing.payer_member_id === me.id)
+  // …and paid it: there is a paying Wallet to keep.
+  const keepsWallet = hasTransactions && editing?.payer_member_id === me?.id
 
-  const [date, setDate] = useState(initialValues?.date ?? todayInRome())
-  const [amount, setAmount] = useState(initialValues?.amount ?? '')
-  const [description, setDescription] = useState(initialValues?.description ?? '')
+  const [date, setDate] = useState(seed?.date ?? todayInRome())
+  const [amount, setAmount] = useState(seed?.amount ?? '')
+  const [description, setDescription] = useState(seed?.description ?? '')
   const [memberIds, setMemberIds] = useState<Set<number>>(
-    () => new Set(initialValues?.memberIds ?? group.members.map((member) => member.id)),
+    () => new Set(seed?.memberIds ?? group.members.map((member) => member.id)),
   )
   const [walletId, setWalletId] = useState(
-    initialValues?.walletId != null
-      ? String(initialValues.walletId)
-      : ownWallets.length === 1
+    seed?.walletId != null
+      ? String(seed.walletId)
+      : ownWallets.length === 1 && !keepsWallet
         ? String(ownWallets[0].id)
         : '',
   )
   const [categoryId, setCategoryId] = useState(
-    initialValues?.categoryId != null ? String(initialValues.categoryId) : '',
+    seed?.categoryId != null ? String(seed.categoryId) : '',
   )
   const [payerId, setPayerId] = useState(
-    String(initialValues?.payerMemberId ?? me?.id ?? group.members[0]?.id ?? ''),
+    String(seed?.payerMemberId ?? me?.id ?? group.members[0]?.id ?? ''),
   )
   // Typed Shares, as text by Member id: an empty one is a Member it was
   // not for.
-  const [typed, setTyped] = useState(initialValues?.shares !== undefined)
+  const [typed, setTyped] = useState(seed?.shares !== undefined)
   const [typedShares, setTypedShares] = useState<Record<number, string>>(() =>
     Object.fromEntries(
-      (initialValues?.shares ?? []).map((share) => [share.memberId, share.amount]),
+      (seed?.shares ?? []).map((share) => [share.memberId, share.amount]),
     ),
   )
   const [errors, setErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(initialError)
   const [submitting, setSubmitting] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const payer = group.members.find((member) => String(member.id) === payerId)
   const iPaid = me !== undefined && payer?.id === me.id
@@ -186,7 +216,7 @@ export function SharedExpenseForm({
     } else if (!typed && cents !== null && cents < chosen.length) {
       found.members = formatMessage({ id: 'sharedExpenseForm.validation.tooSmall' })
     }
-    if (iPaid && walletId === '') {
+    if (iPaid && walletId === '' && !keepsWallet) {
       found.wallet = formatMessage({ id: 'txForm.validation.walletRequired' })
     }
     return found
@@ -214,7 +244,8 @@ export function SharedExpenseForm({
           }
         : {}),
       // The author's own side exists only when the author paid.
-      walletId: iPaid ? Number(walletId) : null,
+      // Left empty while correcting, the Wallet already paid with is kept.
+      walletId: iPaid && walletId !== '' ? Number(walletId) : null,
       // The Category is of the author's own Share: with no Share of
       // theirs there is no Expense to carry it.
       categoryId: iPaid && mine && categoryId !== '' ? Number(categoryId) : null,
@@ -224,7 +255,9 @@ export function SharedExpenseForm({
       onSaved(
         save !== undefined
           ? await save(input)
-          : await createSharedExpense(token, group.id, input),
+          : editing !== null
+            ? await updateSharedExpense(token, group.id, editing.id, input)
+            : await createSharedExpense(token, group.id, input),
       )
     } catch (err) {
       setError(
@@ -233,6 +266,28 @@ export function SharedExpenseForm({
           : formatMessage({ id: 'sharedExpenseForm.error.save' }),
       )
     } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (editing === null) return
+    if (!confirmingDelete) {
+      setConfirmingDelete(true)
+      return
+    }
+    setSubmitting(true)
+    setDeleteError(null)
+    try {
+      const token = localStorage.getItem(TOKEN_KEY) ?? ''
+      await deleteSharedExpense(token, group.id, editing.id)
+      onDeleted?.(editing.id)
+    } catch (err) {
+      setDeleteError(
+        err instanceof ApiError && err.status === 422
+          ? err.message
+          : formatMessage({ id: 'sharedExpenseForm.delete.error' }),
+      )
       setSubmitting(false)
     }
   }
@@ -409,7 +464,13 @@ export function SharedExpenseForm({
             {...fieldErrorProps('wallet', errors)}
             className={controlClass}
           >
-            <option value="">{formatMessage({ id: 'sharedExpenseForm.wallet.choose' })}</option>
+            <option value="">
+              {formatMessage({
+                id: keepsWallet
+                  ? 'sharedExpenseForm.wallet.same'
+                  : 'sharedExpenseForm.wallet.choose',
+              })}
+            </option>
             {ownWallets.map((wallet) => (
               <option key={wallet.id} value={wallet.id}>
                 {wallet.name}
@@ -431,7 +492,13 @@ export function SharedExpenseForm({
             onChange={(event) => setCategoryId(event.target.value)}
             className={controlClass}
           >
-            <option value="">{formatMessage({ id: 'transactions.filter.uncategorized' })}</option>
+            <option value="">
+              {formatMessage({
+                id: hasTransactions
+                  ? 'sharedExpenseForm.category.same'
+                  : 'transactions.filter.uncategorized',
+              })}
+            </option>
             {expenseCategories.map((category) => (
               <option key={category.id} value={category.id}>
                 {category.name}
@@ -442,9 +509,14 @@ export function SharedExpenseForm({
       )}
 
       <p className="text-xs text-slate-500">
-        {iPaid
-          ? formatMessage({ id: 'sharedExpenseForm.hint' })
-          : formatMessage({ id: 'sharedExpenseForm.hint.onBehalf' }, { name: payer?.name ?? '' })}
+        {editing !== null
+          ? formatMessage({ id: 'sharedExpenseForm.hint.edit' })
+          : iPaid
+            ? formatMessage({ id: 'sharedExpenseForm.hint' })
+            : formatMessage(
+                { id: 'sharedExpenseForm.hint.onBehalf' },
+                { name: payer?.name ?? '' },
+              )}
       </p>
 
       {error !== null && <p className="text-sm text-red-600">{error}</p>}
@@ -468,6 +540,31 @@ export function SharedExpenseForm({
           {formatMessage({ id: 'txForm.cancel' })}
         </button>
       </div>
+
+      {editing !== null && (
+        <div className="border-t border-slate-200 pt-4">
+          <p className="text-xs text-slate-500">
+            {formatMessage({ id: 'sharedExpenseForm.delete.hint' })}
+          </p>
+          {deleteError !== null && <p className="mt-2 text-sm text-red-600">{deleteError}</p>}
+          <button
+            type="button"
+            onClick={handleDelete}
+            disabled={submitting}
+            className={`mt-2 w-full rounded-lg border px-4 py-2 text-sm font-medium ${
+              confirmingDelete
+                ? 'border-red-600 bg-red-600 text-white'
+                : 'border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50'
+            }`}
+          >
+            {formatMessage({
+              id: confirmingDelete
+                ? 'sharedExpenseForm.delete.confirm'
+                : 'sharedExpenseForm.delete',
+            })}
+          </button>
+        </div>
+      )}
     </form>
   )
 }

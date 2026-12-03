@@ -354,3 +354,100 @@ describe('a bundle from a Shared Expense', () => {
     expect(within(bundle).getByRole('alert')).toHaveTextContent('Scegli un portafoglio.')
   })
 })
+
+describe('a bundle that follows a correction or a deletion (issue #143)', () => {
+  /** Ame's Lunch, which I Approved, was corrected by Chiara. */
+  const replacement: DraftTransaction = {
+    ...oneLine,
+    amount: '40.00',
+    category_id: 1,
+    purpose: 'replacement',
+    changed_by: 'Chiara',
+  }
+  /** …and then deleted by her: the Draft is my own Transaction to remove. */
+  const removal: DraftTransaction = {
+    ...oneLine,
+    purpose: 'removal',
+    changed_by: 'Chiara',
+    contact_member_id: null,
+    contact_name: null,
+  }
+  const removedTransfer: DraftTransaction = {
+    ...removal,
+    id: 41,
+    type: 'transfer',
+    wallet_id: null,
+    source_wallet_id: 1,
+    destination_wallet_id: 3,
+  }
+
+  it('a replacement says what it replaces and who changed it, and has no Discard', async () => {
+    fetchDraftsMock.mockResolvedValue([replacement])
+    approveBundleMock.mockResolvedValue([approved(2)])
+    const block = await renderBlock()
+    const [bundle] = cards(block)
+
+    expect(bundle).toHaveTextContent(
+      'Correction: approving replaces the transactions you approved for it.',
+    )
+    expect(lines(bundle)).toEqual(['Expense · Ame-€40.00'])
+    expect(bundle).toHaveTextContent('From the group Sardinia · changed by Chiara')
+    expect(bundle).toHaveTextContent('No Discard. Wrong? Talk to Chiara')
+    // It starts from the Category I had chosen.
+    expect(within(bundle).getByLabelText('Category')).toHaveValue('1')
+    expect(within(bundle).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Approve',
+    ])
+
+    fireEvent.click(within(bundle).getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() =>
+      expect(approveBundleMock).toHaveBeenCalledWith('', 'shared-expense:502', {
+        walletId: null,
+        categoryId: 1,
+      }),
+    )
+  })
+
+  it('a removal lists the Transactions it removes and asks for nothing', async () => {
+    fetchDraftsMock.mockResolvedValue([removal, removedTransfer])
+    approveBundleMock.mockResolvedValue([])
+    const block = await renderBlock()
+    const [bundle] = cards(block)
+
+    expect(bundle).toHaveTextContent('Withdrawn: approving removes these transactions of yours.')
+    expect(lines(bundle)).toEqual(['Expense · Ame-€33.33', 'Transfer · Intesa → Chiara€33.33'])
+    expect(within(bundle).queryByLabelText('Paid with')).not.toBeInTheDocument()
+    expect(within(bundle).queryByLabelText('Category')).not.toBeInTheDocument()
+    expect(bundle).toHaveTextContent('changed by Chiara')
+    expect(within(bundle).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Approve',
+    ])
+    fetchDraftsMock.mockResolvedValue([])
+
+    fireEvent.click(within(bundle).getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() =>
+      expect(approveBundleMock).toHaveBeenCalledWith('', 'shared-expense:502', {
+        walletId: null,
+        categoryId: null,
+      }),
+    )
+    await waitFor(() => expect(screen.queryByText('Lunch')).not.toBeInTheDocument())
+  })
+
+  it('says both in Italian under Locale it', async () => {
+    fetchDraftsMock.mockResolvedValue([
+      replacement,
+      { ...removal, id: 60, shared_expense_id: 503, bundle_key: 'shared-expense:503' },
+    ])
+    const block = await renderBlock('it')
+    const [replaces, removes] = cards(block)
+
+    expect(replaces).toHaveTextContent(
+      'Correzione: approvando sostituisci le transazioni che avevi approvato per questa spesa.',
+    )
+    expect(replaces).toHaveTextContent('modificata da Chiara')
+    expect(removes).toHaveTextContent('Ritirata: approvando rimuovi queste tue transazioni.')
+  })
+})

@@ -576,6 +576,7 @@ async def test_a_transaction_from_a_shared_expense_keeps_its_amount_and_date_and
         key=lambda t: t["id"],
     )
     (mine,) = transactions
+    assert mine["locked_by_shared_expense"] is True
     url = f"/transactions/{mine['id']}"
 
     assert (await client.patch(url, json={"amount": "5.00"}, headers=ame)).status_code == 422

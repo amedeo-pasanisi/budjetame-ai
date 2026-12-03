@@ -9,6 +9,26 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Groups: correct and delete a Shared Expense** (#143, slice of #138;
+  ADR-0039): every Shared Expense on a Group's page has an Edit button,
+  whoever entered it. The same form corrects its date, amount,
+  Description, payer and Shares, or deletes it behind a second tap, and
+  the row says who last changed it. Nobody else's Transactions change by
+  that: a Draft still waiting changes or disappears by itself; an Account
+  that already Approved receives a card that says "Correction" and
+  replaces its Transactions for that Shared Expense when Approved, in one
+  step, or — after a deletion, or a correction that leaves it no Share —
+  a card that lists the Transactions it removes. Both name who made the
+  change and have no Discard. The Account that makes the change is its
+  own hand: its own Transactions change at once, on the Wallet and
+  Category it had chosen unless it picks others (the Wallet is asked when
+  the correction makes it the payer). A Transaction that came from a
+  Shared Expense keeps its amount and date and cannot be deleted from the
+  ledger while the Account is in that Group; its Category, Description,
+  Geographic Location and Recurring link stay editable. A deleted Shared
+  Expense is listed for nobody and leaves the Group Tally. New
+  `PATCH` and `DELETE /groups/{id}/shared-expenses/{id}`; `approve-bundle`
+  honours a bundle's purpose. English and Italian. Web only for now.
 - **Groups: what others do shows up without a reload** (#148, slice of
   #138; ADR-0037, ADR-0022): with the app open, a Draft that arrives from
   a Shared Expense, a Member added, renamed, removed or claimed, a new

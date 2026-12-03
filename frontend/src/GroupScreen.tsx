@@ -12,6 +12,7 @@ import {
   type Category,
   type Group,
   type GroupMember,
+  type SharedExpense,
   type TallyRow,
   type Wallet,
 } from './api'
@@ -56,7 +57,11 @@ type ModalDraft = { kind: 'add' } | { kind: 'edit'; member: GroupMember }
  * Tally lists every pair of Members with the net of their Shares, labelled
  * as what the Group generated; and beside each other Member stands the
  * Balance of the Account's own Contact Wallet for them, the figure that is
- * really outstanding (ADR-0038). */
+ * really outstanding (ADR-0038).
+ *
+ * Since issue #143 every Shared Expense has an Edit button, whoever
+ * entered it: the same modal corrects it or deletes it, and the row says
+ * who last changed it when that is not who entered it. */
 export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () => void }) {
   const { formatMessage } = useIntl()
   const token = localStorage.getItem(TOKEN_KEY) ?? ''
@@ -65,7 +70,11 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
   const [loadError, setLoadError] = useState(false)
   const [categories, setCategories] = useState<Category[]>([])
   const [modal, setModal] = useState<ModalDraft | null>(null)
-  const [enteringExpense, setEnteringExpense] = useState(false)
+  // The Shared Expense modal: entering a new one, or correcting (and
+  // possibly deleting) one — anyone's (issue #143). Null means closed.
+  const [expenseModal, setExpenseModal] = useState<
+    { kind: 'new' } | { kind: 'edit'; sharedExpense: SharedExpense } | null
+  >(null)
   // The cache clock (ADR-0022): a write anywhere — a Member added here
   // creates a Contact Wallet — re-fetches both reads in the background.
   const dataVersion = useDataVersion()
@@ -105,7 +114,23 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
   const handleChanged = (changed: Group) => {
     setGroup(changed)
     setModal(null)
-    setEnteringExpense(false)
+    setExpenseModal(null)
+  }
+
+  // A deleted Shared Expense is gone for everyone; the write also ticks
+  // the cache clock, which re-reads the Group and its Tally.
+  const handleExpenseDeleted = (sharedExpenseId: number) => {
+    setGroup((current) =>
+      current === null
+        ? current
+        : {
+            ...current,
+            shared_expenses: (current.shared_expenses ?? []).filter(
+              (sharedExpense) => sharedExpense.id !== sharedExpenseId,
+            ),
+          },
+    )
+    setExpenseModal(null)
   }
 
   const memberName = (memberId: number | null) =>
@@ -233,7 +258,7 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
               </h3>
               <button
                 type="button"
-                onClick={() => setEnteringExpense(true)}
+                onClick={() => setExpenseModal({ kind: 'new' })}
                 className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white"
               >
                 {formatMessage({ id: 'group.newSharedExpense' })}
@@ -247,18 +272,35 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
               <ul className="mt-2 space-y-3">
                 {(group.shared_expenses ?? []).map((sharedExpense) => {
                   const enteredBy = memberName(sharedExpense.entered_by_member_id)
+                  // Who last changed it, when that is someone else than
+                  // who entered it (issue #143).
+                  const changedBy =
+                    sharedExpense.changed_by_member_id !== sharedExpense.entered_by_member_id
+                      ? memberName(sharedExpense.changed_by_member_id)
+                      : null
                   return (
                     <li
                       key={sharedExpense.id}
                       className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
                     >
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="min-w-0 truncate font-medium text-slate-900">
+                        <span className="min-w-0 flex-1 truncate font-medium text-slate-900">
                           {sharedExpense.description}
                         </span>
                         <span className="shrink-0 font-semibold text-slate-900">
                           {formatEuros(sharedExpense.amount)}
                         </span>
+                        <button
+                          type="button"
+                          aria-label={formatMessage(
+                            { id: 'group.sharedExpense.editLabel' },
+                            { description: sharedExpense.description },
+                          )}
+                          onClick={() => setExpenseModal({ kind: 'edit', sharedExpense })}
+                          className="-mr-2 grid h-7 w-7 shrink-0 place-items-center self-center rounded-full text-lg text-slate-400 hover:text-slate-700"
+                        >
+                          ✎
+                        </button>
                       </div>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {formatLedgerDate(sharedExpense.date)}
@@ -273,6 +315,15 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
                             {formatMessage(
                               { id: 'group.sharedExpense.enteredBy' },
                               { name: enteredBy },
+                            )}
+                          </>
+                        )}
+                        {changedBy !== null && (
+                          <>
+                            {' · '}
+                            {formatMessage(
+                              { id: 'group.sharedExpense.changedBy' },
+                              { name: changedBy },
                             )}
                           </>
                         )}
@@ -332,13 +383,15 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
 
           <GroupInvitationSection group={group} onChanged={handleChanged} />
 
-          {enteringExpense && (
+          {expenseModal !== null && (
             <SharedExpenseModal
               group={group}
               wallets={wallets}
               categories={categories}
+              editing={expenseModal.kind === 'edit' ? expenseModal.sharedExpense : null}
               onSaved={handleChanged}
-              onClose={() => setEnteringExpense(false)}
+              onDeleted={handleExpenseDeleted}
+              onClose={() => setExpenseModal(null)}
             />
           )}
 

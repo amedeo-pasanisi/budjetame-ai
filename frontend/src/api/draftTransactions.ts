@@ -44,6 +44,9 @@ export type DraftTransaction = {
   /** The name of the Member who entered the Shared Expense: whom to talk
    * to, since there is no Discard. */
   entered_by?: string | null
+  /** The name of the Member who last changed the Shared Expense (issue
+   * #143): whom to talk to about a replacement or a removal. */
+  changed_by?: string | null
   /** The Member whose Contact Wallet a line of a bundle touches (issue
    * #142), and their name in the Group. Null on a line of a Shared
    * Expense is the payer's own Expense: its Wallet, like the source of

@@ -1007,6 +1007,10 @@ class TransactionOut(BaseModel):
     place_id: str | None
     # The Shared Expense the Transaction came from (issue #141), or null.
     shared_expense_id: int | None = None
+    # True while that Shared Expense fixes the Transaction's amount and
+    # date and keeps it in the ledger (issue #143): for as long as the
+    # Account is in its Group.
+    locked_by_shared_expense: bool = False
     warning: bool
     created_at: datetime
 

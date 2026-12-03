@@ -34,6 +34,9 @@ export type Transaction = {
   // The Shared Expense the Transaction came from (issue #141, ADR-0039);
   // null or absent for one typed by hand.
   shared_expense_id?: number | null
+  // True while that Shared Expense fixes the amount and date and the
+  // Transaction cannot be deleted from the ledger (issue #143).
+  locked_by_shared_expense?: boolean
   warning: boolean
   created_at: string
 }

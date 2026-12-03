@@ -416,6 +416,12 @@ export function TransactionForm({
   const [submitting, setSubmitting] = useState(false)
 
   const isEditing = editing !== null
+  // A Transaction that came from a Shared Expense (issue #143): its amount
+  // and date are the Group's — they change by correcting the Shared
+  // Expense — and it cannot be deleted from the ledger. Category,
+  // Description, Geographic Location and Recurring link stay the
+  // Account's own.
+  const lockedByShare = editing?.locked_by_shared_expense === true
   const isTransfer = type === 'transfer'
 
   // The Occurrence the picker says the link will pay (issue #57): for a new
@@ -699,7 +705,7 @@ export function TransactionForm({
             type="text"
             inputMode="decimal"
             required
-            disabled={fixedByOrigin}
+            disabled={fixedByOrigin || lockedByShare}
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
             placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
@@ -716,7 +722,7 @@ export function TransactionForm({
             id="tx-date"
             type="date"
             required
-            disabled={fixedByOrigin}
+            disabled={fixedByOrigin || lockedByShare}
             value={date}
             onChange={(event) => setDate(event.target.value)}
             {...fieldErrorProps('date', errors)}
@@ -959,7 +965,13 @@ export function TransactionForm({
         </button>
       </div>
 
-      {isEditing && (
+      {lockedByShare && (
+        <p className="text-xs text-slate-500">
+          {formatMessage({ id: 'txForm.lockedByShare' })}
+        </p>
+      )}
+
+      {isEditing && !lockedByShare && (
         <button
           type="button"
           onClick={handleDelete}
