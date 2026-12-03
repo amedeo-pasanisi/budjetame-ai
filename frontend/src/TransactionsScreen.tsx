@@ -4,10 +4,13 @@ import { useIntl } from 'react-intl'
 import {
   PAGE_LIMIT,
   approveDraftBundle,
+  approveDraftSharedExpense,
   approveDraftTransaction,
+  discardDraftSharedExpense,
   discardDraftTransaction,
   exportTransactions,
   fetchCategories,
+  fetchDraftSharedExpenses,
   fetchDraftTransactions,
   fetchRecurringCosts,
   fetchRecurringIncomes,
@@ -19,6 +22,7 @@ import {
   ApiError,
   type Category,
   type DraftBundleChoices,
+  type DraftSharedExpense,
   type DraftTransaction,
   type RecurringCost,
   type RecurringIncome,
@@ -30,6 +34,7 @@ import {
 import { useDataVersion, getDataVersion } from './api/dataVersion'
 import type { LedgerFilterRequest } from './App'
 import { CategoryModal } from './CategoryModal'
+import { DraftSharedExpenseModal } from './DraftSharedExpenseModal'
 import { DraftTransactionsBlock } from './DraftTransactionsBlock'
 import { draftIsForeign, draftIsMirror, draftOwnTransferLeg } from './draftTransactions'
 import { ImportScreen } from './ImportScreen'
@@ -156,6 +161,14 @@ export function TransactionsScreen({
   // stays hidden until the next reload. Empty hides the block.
   const [drafts, setDrafts] = useState<DraftTransaction[]>([])
   const [draftError, setDraftError] = useState<string | null>(null)
+  // The Draft Shared Expenses (issue #149), pinned in the same block, and
+  // the one whose Shared Expense form is open: after a refused Approve
+  // (with the rule's message) or from Edit (with none).
+  const [sharedDrafts, setSharedDrafts] = useState<DraftSharedExpense[]>([])
+  const [sharedForm, setSharedForm] = useState<{
+    draft: DraftSharedExpense
+    message: string | null
+  } | null>(null)
   const [transactions, setTransactions] = useState<Transaction[] | null>(null)
   // The accumulated list pages one at a time: the sentinel at the bottom of
   // the list (IntersectionObserver) fetches the next page while scrolling.
@@ -447,6 +460,9 @@ export function TransactionsScreen({
     // writes them from any tab, and a write anywhere bumps the clock.
     fetchDraftTransactions(token)
       .then((data) => setDrafts(data))
+      .catch(() => {})
+    fetchDraftSharedExpenses(token)
+      .then((data) => setSharedDrafts(data))
       .catch(() => {})
   }, [token, requestFilters, formatMessage])
 
@@ -795,6 +811,55 @@ export function TransactionsScreen({
   const handleEditDraft = (draft: DraftTransaction) => {
     setDraftError(null)
     setForm({ kind: 'approve', draft, message: null })
+  }
+
+  // A Draft Shared Expense entered its Group (issue #149): its card goes
+  // at once and the ledger reloads — when the author paid, their own
+  // Transactions exist now.
+  const handleSharedApproved = (draft: DraftSharedExpense) => {
+    setSharedDrafts((current) => current.filter((d) => d.id !== draft.id))
+    setSharedForm(null)
+    setSavedWarning(null)
+    reload()
+  }
+
+  // Approve of a Draft Shared Expense: one tap, the Draft as it stands. A
+  // 422 is something missing or refused — the paying Wallet, the Group, a
+  // Member not yet given a Contact Wallet — and opens the Shared Expense
+  // form pre-filled, the message in its banner, whose Save goes back
+  // through Approve. Any other failure stays in the block and refetches.
+  const handleApproveSharedDraft = (draft: DraftSharedExpense) => {
+    setDraftError(null)
+    approveDraftSharedExpense(token, draft.id)
+      .then(() => handleSharedApproved(draft))
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 422) {
+          setSharedForm({ draft, message: error.message })
+          return
+        }
+        setDraftError(formatMessage({ id: 'drafts.error.approve' }))
+        reload()
+      })
+  }
+
+  const handleEditSharedDraft = (draft: DraftSharedExpense) => {
+    setDraftError(null)
+    setSharedForm({ draft, message: null })
+  }
+
+  // Discard of a Draft Shared Expense: like a Draft Transaction's, the
+  // card goes at once and comes back with a message if the call fails.
+  const handleDiscardSharedDraft = (draft: DraftSharedExpense) => {
+    setDraftError(null)
+    setSharedDrafts((current) => current.filter((d) => d.id !== draft.id))
+    discardDraftSharedExpense(token, draft.id).catch(() => {
+      setSharedDrafts((current) =>
+        current.some((d) => d.id === draft.id)
+          ? current
+          : [...current, draft].sort((a, b) => a.id - b.id),
+      )
+      setDraftError(formatMessage({ id: 'drafts.error.discard' }))
+    })
   }
 
   const handleDeleted = (deleted: Transaction) => {
@@ -1208,6 +1273,10 @@ export function TransactionsScreen({
               onApproveBundle={handleApproveBundle}
               onEdit={handleEditDraft}
               onDiscard={handleDiscardDraft}
+              sharedExpenses={sharedDrafts}
+              onApproveSharedExpense={handleApproveSharedDraft}
+              onEditSharedExpense={handleEditSharedDraft}
+              onDiscardSharedExpense={handleDiscardSharedDraft}
             />
           )}
 
@@ -1290,6 +1359,18 @@ export function TransactionsScreen({
             </div>
           )}
         </>
+      )}
+
+      {sharedForm !== null && wallets !== null && categories !== null && (
+        <DraftSharedExpenseModal
+          key={`draft-shared-expense-${sharedForm.draft.id}`}
+          draft={sharedForm.draft}
+          wallets={wallets}
+          categories={categories}
+          message={sharedForm.message}
+          onApproved={() => handleSharedApproved(sharedForm.draft)}
+          onClose={() => setSharedForm(null)}
+        />
       )}
 
       {form !== null && wallets !== null && categories !== null && (
