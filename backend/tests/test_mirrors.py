@@ -771,3 +771,40 @@ def _sheet_cells(content: bytes) -> list[list[object]]:
         [sheet.title, *[cell for row in sheet.iter_rows(values_only=True) for cell in row]]
         for sheet in workbook.worksheets
     ]
+
+
+async def test_mirroring_ends_with_the_other_accounts_claim(client: AsyncClient) -> None:
+    """Mirroring lasts for as long as an Account stands behind the Member:
+    once Marco's Account is gone his Member is a name again, what I record
+    with him stays in my ledger, and the mirror I was waiting on is no
+    longer pending anywhere."""
+    ame, marco, _group = await _trio(client, "gone")
+    bank = await _wallet(client, ame, "Bank", opening="500.00")
+    to_marco = await _wallet_id(client, ame, "Marco")
+    await _transfer(client, ame, bank, to_marco, amount="20.00")
+    assert len(await _drafts(client, marco)) == 1
+
+    deleted = await client.delete("/auth/me", headers=marco)
+    assert deleted.status_code == 204
+
+    later = await _transfer(client, ame, bank, to_marco, amount="5.00")
+    assert (later["mirror_role"], later["mirror_state"]) == (None, None)
+    rows = await _transactions_on(client, ame, to_marco)
+    assert {row["amount"]: row["mirror_state"] for row in rows} == {
+        "20.00": None,
+        "5.00": None,
+    }
+
+
+async def test_a_mirror_still_pending_goes_with_the_account_that_recorded_it(
+    client: AsyncClient,
+) -> None:
+    ame, marco, _group = await _trio(client, "left")
+    bank = await _wallet(client, ame, "Bank", opening="500.00")
+    await _transfer(client, ame, bank, await _wallet_id(client, ame, "Marco"))
+    assert len(await _drafts(client, marco)) == 1
+
+    deleted = await client.delete("/auth/me", headers=ame)
+    assert deleted.status_code == 204
+
+    assert await _drafts(client, marco) == []
