@@ -1,0 +1,629 @@
+"""The live signal through the HTTP seam (issue #148, ADR-0037): an open
+app is told that something changed — never what — when another Account
+touches a Group it is in or one of its Drafts.
+
+Two halves. The stream (`GET /changes`) is read here as a raw ASGI call,
+because httpx's ASGI transport buffers a response until it ends and this
+one never does. Who is signalled is asserted with a recording notifier
+injected through the app factory, like the fake mailer: every write that
+reaches another Account names exactly the Accounts it reached.
+
+Every test registers its own Accounts (emails prefixed `signal-`): the
+database is shared for the whole session.
+"""
+
+import asyncio
+import itertools
+from collections.abc import AsyncIterator, Iterable
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from app.main import create_app
+
+from conftest import SEED_EMAIL, SEED_PASSWORD
+
+Auth = dict[str, str]
+
+_UNIQUE = itertools.count(1)
+
+
+class RecordingNotifier:
+    """The change-notifier seam's fake: remembers who was signalled, one
+    entry per call."""
+
+    def __init__(self) -> None:
+        self.signalled: list[set[int]] = []
+
+    def notify(self, account_ids: Iterable[int]) -> None:
+        self.signalled.append(set(account_ids))
+
+    def subscribe(self, account_id: int) -> Any:
+        raise AssertionError("the recording notifier has no stream")
+
+    def take(self) -> list[set[int]]:
+        """What was signalled since the last look."""
+        taken, self.signalled = self.signalled, []
+        return taken
+
+
+@pytest.fixture
+async def live(database_url: str) -> AsyncIterator[tuple[AsyncClient, FastAPI]]:
+    """The app with its production, in-process notifier, and the app itself
+    so that a test can hold a stream open beside the client."""
+    app = create_app(database_url, seed_email=SEED_EMAIL, seed_password=SEED_PASSWORD)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as async_client:
+        yield async_client, app
+    app.state.engine.dispose()
+
+
+@pytest.fixture
+async def recorded(
+    database_url: str,
+) -> AsyncIterator[tuple[AsyncClient, RecordingNotifier]]:
+    notifier = RecordingNotifier()
+    app = create_app(
+        database_url,
+        seed_email=SEED_EMAIL,
+        seed_password=SEED_PASSWORD,
+        change_notifier=notifier,
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as async_client:
+        yield async_client, notifier
+    app.state.engine.dispose()
+
+
+class Person:
+    """A registered Account: its Authorization header and its id — the id
+    only to compare with what the recording notifier was told."""
+
+    def __init__(self, auth: Auth, account_id: int) -> None:
+        self.auth = auth
+        self.id = account_id
+
+
+async def _register(client: AsyncClient, name: str) -> Person:
+    response = await client.post(
+        "/auth/register",
+        json={
+            "email": f"signal-{name}-{next(_UNIQUE)}@example.com",
+            "password": "hunter2-hunter2",
+        },
+    )
+    assert response.status_code == 200, response.text
+    auth = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    me = await client.get("/auth/me", headers=auth)
+    return Person(auth, me.json()["id"])
+
+
+async def _create_group(client: AsyncClient, who: Person, me: str = "Ame") -> dict:
+    response = await client.post(
+        "/groups", json={"name": "Sardinia", "member_name": me}, headers=who.auth
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _add_member(client: AsyncClient, who: Person, group_id: int, name: str) -> dict:
+    response = await client.post(
+        f"/groups/{group_id}/members", json={"name": name}, headers=who.auth
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _member(group: dict, name: str) -> dict:
+    return next(member for member in group["members"] if member["name"] == name)
+
+
+async def _join(client: AsyncClient, who: Person, group: dict, name: str) -> dict:
+    """Join by claiming the unclaimed Member `name`."""
+    response = await client.post(
+        f"/invitations/{group['invitation_token']}/join",
+        json={"member_id": _member(group, name)["id"]},
+        headers=who.auth,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _wallet(client: AsyncClient, who: Person, name: str) -> int:
+    response = await client.post(
+        "/wallets",
+        json={"name": name, "type": "checking", "opening_balance": "0.00"},
+        headers=who.auth,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _group_of_three(
+    client: AsyncClient,
+) -> tuple[dict, Person, Person, Person]:
+    """A Group of Ame, Bea and Cleo, each claimed by its own Account. The
+    Group is returned as Ame sees it after both joins."""
+    ame = await _register(client, "ame")
+    bea = await _register(client, "bea")
+    cleo = await _register(client, "cleo")
+    group = await _create_group(client, ame)
+    await _add_member(client, ame, group["id"], "Bea")
+    group = await _add_member(client, ame, group["id"], "Cleo")
+    await _join(client, bea, group, "Bea")
+    await _join(client, cleo, group, "Cleo")
+    response = await client.get(f"/groups/{group['id']}", headers=ame.auth)
+    return response.json(), ame, bea, cleo
+
+
+# -- The stream ---------------------------------------------------------------
+
+
+class OpenStream:
+    """`GET /changes` held open as a raw ASGI call: what the app sent so
+    far, and a way to hang up."""
+
+    def __init__(self, app: FastAPI, auth: Auth) -> None:
+        self._messages: asyncio.Queue[dict] = asyncio.Queue()
+        self._hung_up = asyncio.Event()
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/changes",
+            "raw_path": b"/changes",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [
+                (name.lower().encode(), value.encode()) for name, value in auth.items()
+            ],
+            "client": ("testclient", 50000),
+            "server": ("test", 80),
+        }
+        self._task = asyncio.create_task(app(scope, self._receive, self._messages.put))
+
+    async def _receive(self) -> dict:
+        await self._hung_up.wait()
+        return {"type": "http.disconnect"}
+
+    async def start(self) -> dict:
+        """The response's first message: status and headers."""
+        message = await asyncio.wait_for(self._messages.get(), timeout=5)
+        assert message["type"] == "http.response.start"
+        return message
+
+    async def next_event(self, timeout: float = 5) -> str:
+        """The next event on the stream, skipping comment lines (the
+        opening one and the keep-alives)."""
+        while True:
+            message = await asyncio.wait_for(self._messages.get(), timeout=timeout)
+            text = message.get("body", b"").decode()
+            if text and not text.startswith(":"):
+                return text
+
+    async def is_silent(self, wait: float = 0.3) -> bool:
+        try:
+            await self.next_event(timeout=wait)
+        except asyncio.TimeoutError:
+            return True
+        return False
+
+    async def hang_up(self) -> None:
+        self._hung_up.set()
+        await asyncio.wait_for(self._task, timeout=5)
+
+
+async def _open(app: FastAPI, who: Person) -> OpenStream:
+    stream = OpenStream(app, who.auth)
+    start = await stream.start()
+    assert start["status"] == 200
+    headers = dict(start["headers"])
+    assert headers[b"content-type"].startswith(b"text/event-stream")
+    return stream
+
+
+async def test_the_stream_needs_a_signed_in_account(
+    live: tuple[AsyncClient, FastAPI],
+) -> None:
+    client, _ = live
+    assert (await client.get("/changes")).status_code == 401
+    bad = await client.get("/changes", headers={"Authorization": "Bearer nope"})
+    assert bad.status_code == 401
+
+
+async def test_a_change_by_another_account_reaches_the_open_streams_of_its_group_only(
+    live: tuple[AsyncClient, FastAPI],
+) -> None:
+    client, app = live
+    group, ame, bea, cleo = await _group_of_three(client)
+    outsider = await _register(client, "dora")
+    streams = {
+        who: await _open(app, who) for who in (ame, bea, cleo, outsider)
+    }
+    try:
+        await _add_member(client, ame, group["id"], "Dario")
+
+        # A bare event: it says that something changed and carries nothing.
+        assert await streams[bea].next_event() == "event: changed\ndata:\n\n"
+        assert await streams[cleo].next_event() == "event: changed\ndata:\n\n"
+        # Ame's own app already knows, and an Account outside the Group
+        # learns nothing at all.
+        assert await streams[ame].is_silent()
+        assert await streams[outsider].is_silent()
+    finally:
+        for stream in streams.values():
+            await stream.hang_up()
+
+
+async def test_every_open_app_of_an_account_is_told(
+    live: tuple[AsyncClient, FastAPI],
+) -> None:
+    client, app = live
+    group, ame, bea, _ = await _group_of_three(client)
+    phone, laptop = await _open(app, bea), await _open(app, bea)
+    try:
+        await _add_member(client, ame, group["id"], "Dario")
+        assert await phone.next_event() == "event: changed\ndata:\n\n"
+        assert await laptop.next_event() == "event: changed\ndata:\n\n"
+    finally:
+        await phone.hang_up()
+        await laptop.hang_up()
+
+
+async def test_a_stream_that_hung_up_is_no_longer_told(
+    live: tuple[AsyncClient, FastAPI],
+) -> None:
+    client, app = live
+    group, ame, bea, _ = await _group_of_three(client)
+    gone, still = await _open(app, bea), await _open(app, bea)
+    await gone.hang_up()
+    try:
+        # The write does not trip over the closed stream.
+        await _add_member(client, ame, group["id"], "Dario")
+        assert await still.next_event() == "event: changed\ndata:\n\n"
+    finally:
+        await still.hang_up()
+
+
+# -- Who is signalled ---------------------------------------------------------
+
+
+async def _share_dinner(
+    client: AsyncClient, who: Person, group: dict, wallet_id: int | None
+) -> Any:
+    """Ame's dinner for Ame and Bea, 30 euros, entered by `who`."""
+    payload: dict[str, Any] = {
+        "date": "2026-03-01",
+        "amount": "30.00",
+        "description": "Dinner",
+        "payer_member_id": _member(group, "Ame")["id"],
+        "member_ids": [_member(group, "Ame")["id"], _member(group, "Bea")["id"]],
+    }
+    if wallet_id is not None:
+        payload["wallet_id"] = wallet_id
+    return await client.post(
+        f"/groups/{group['id']}/shared-expenses", json=payload, headers=who.auth
+    )
+
+
+async def test_member_writes_signal_the_other_accounts_of_the_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    await _register(client, "outsider")
+    notifier.take()
+
+    added = await _add_member(client, bea, group["id"], "Dario")
+    assert notifier.take() == [{ame.id, cleo.id}]
+
+    dario = _member(added, "Dario")["id"]
+    renamed = await client.patch(
+        f"/groups/{group['id']}/members/{dario}",
+        json={"name": "Dario R."},
+        headers=cleo.auth,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert notifier.take() == [{ame.id, bea.id}]
+
+    removed = await client.delete(
+        f"/groups/{group['id']}/members/{dario}", headers=ame.auth
+    )
+    assert removed.status_code == 204, removed.text
+    assert notifier.take() == [{bea.id, cleo.id}]
+
+
+async def test_adding_a_member_by_picking_a_contact_wallet_signals_the_others(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    wallet = await client.post(
+        "/wallets", json={"name": "Signal Elio", "type": "contact"}, headers=ame.auth
+    )
+    assert wallet.status_code == 201, wallet.text
+    notifier.take()
+
+    response = await client.post(
+        f"/groups/{group['id']}/members",
+        json={"wallet_id": wallet.json()["id"]},
+        headers=ame.auth,
+    )
+    assert response.status_code == 201, response.text
+    assert notifier.take() == [{bea.id, cleo.id}]
+
+
+async def test_joining_signals_the_accounts_already_in_the_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    ame = await _register(client, "ame")
+    bea = await _register(client, "bea")
+    cleo = await _register(client, "cleo")
+    group = await _create_group(client, ame)
+    group = await _add_member(client, ame, group["id"], "Bea")
+    # Alone in the Group: nobody else sees it yet.
+    assert notifier.take() == []
+
+    await _join(client, bea, group, "Bea")
+    assert notifier.take() == [{ame.id}]
+
+    # Joining under a typed name adds a Member: the same signal.
+    joined = await client.post(
+        f"/invitations/{group['invitation_token']}/join",
+        json={"name": "Cleo"},
+        headers=cleo.auth,
+    )
+    assert joined.status_code == 200, joined.text
+    assert notifier.take() == [{ame.id, bea.id}]
+
+
+async def test_revoking_the_invitation_signals_the_others(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    notifier.take()
+
+    response = await client.post(
+        f"/groups/{group['id']}/invitation/revoke", headers=bea.auth
+    )
+    assert response.status_code == 200, response.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+
+
+async def test_a_shared_expense_signals_every_other_account_of_the_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """Bea gets a Draft and Cleo, whom it was not for, sees it on the
+    Group's page: both are told, the author is not."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    wallet_id = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    notifier.take()
+
+    response = await _share_dinner(client, ame, group, wallet_id)
+    assert response.status_code == 201, response.text
+    assert notifier.take() == [{bea.id, cleo.id}]
+    drafts = await client.get("/draft-transactions", headers=bea.auth)
+    assert len(drafts.json()) == 1
+
+
+async def test_a_refused_write_signals_nobody(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, _ = await _group_of_three(client)
+    outsider = await _register(client, "outsider")
+    notifier.take()
+
+    taken = await client.post(
+        f"/groups/{group['id']}/members", json={"name": "Bea"}, headers=ame.auth
+    )
+    assert taken.status_code == 409
+    claimed = await client.delete(
+        f"/groups/{group['id']}/members/{_member(group, 'Bea')['id']}", headers=ame.auth
+    )
+    assert claimed.status_code == 422
+    foreign = await client.post(
+        f"/groups/{group['id']}/members", json={"name": "Zed"}, headers=outsider.auth
+    )
+    assert foreign.status_code == 403
+    no_wallet = await _share_dinner(client, ame, group, None)
+    assert no_wallet.status_code == 422
+    again = await client.post(
+        f"/invitations/{group['invitation_token']}/join",
+        json={"name": "Twice"},
+        headers=bea.auth,
+    )
+    assert again.status_code == 422
+
+    assert notifier.take() == []
+
+
+async def test_what_touches_only_ones_own_data_signals_nobody(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """Reading, creating a Group, answering "same person?", one's own
+    ledger and a Draft that comes from no Shared Expense are nobody else's
+    business."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    ame_wallet = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    expense = await _share_dinner(client, ame, group, ame_wallet)
+    assert expense.status_code == 201, expense.text
+    # Cleo holds a Contact Wallet named like a Member Ame adds next: the
+    # Member comes back unresolved for Cleo, who then answers.
+    namesake = await client.post(
+        "/wallets", json={"name": "Dario", "type": "contact"}, headers=cleo.auth
+    )
+    assert namesake.status_code == 201, namesake.text
+    added = await _add_member(client, ame, group["id"], "Dario")
+    notifier.take()
+
+    assert (await client.get("/groups", headers=bea.auth)).status_code == 200
+    assert (
+        await client.get(f"/groups/{group['id']}", headers=bea.auth)
+    ).status_code == 200
+    await _create_group(client, bea, me="Bea")
+    resolved = await client.post(
+        f"/groups/{group['id']}/members/{_member(added, 'Dario')['id']}/link",
+        json={"wallet_id": namesake.json()["id"]},
+        headers=cleo.auth,
+    )
+    assert resolved.status_code == 200, resolved.text
+    bea_wallet = await _wallet(client, bea, f"Signal conto {next(_UNIQUE)}")
+    own_draft = await client.post(
+        "/draft-transactions",
+        json={
+            "type": "expense",
+            "amount": "4.00",
+            "date": "2026-03-02",
+            "wallet_id": bea_wallet,
+            "description": "Coffee",
+        },
+        headers=bea.auth,
+    )
+    assert own_draft.status_code == 201, own_draft.text
+    approved = await client.post(
+        f"/draft-transactions/{own_draft.json()['id']}/approve", headers=bea.auth
+    )
+    assert approved.status_code == 201, approved.text
+
+    assert notifier.take() == []
+
+
+async def test_approving_a_draft_from_a_shared_expense_signals_its_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """A side turning Approved is a change to the Group: the author and
+    the bystander are told, the Account that Approved is not."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    ame_wallet = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    expense = await _share_dinner(client, ame, group, ame_wallet)
+    assert expense.status_code == 201, expense.text
+    drafts = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    notifier.take()
+
+    approved = await client.post(
+        f"/draft-transactions/{drafts[0]['id']}/approve", headers=bea.auth
+    )
+    assert approved.status_code == 201, approved.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+
+
+async def test_deleting_an_account_signals_the_groups_it_was_in(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """Its Members go back to unclaimed: the others see that."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    loner = await _register(client, "loner")
+    notifier.take()
+
+    assert (await client.delete("/auth/me", headers=loner.auth)).status_code == 204
+    assert notifier.take() == []
+
+    assert (await client.delete("/auth/me", headers=bea.auth)).status_code == 204
+    assert notifier.take() == [{ame.id, cleo.id}]
+    seen = await client.get(f"/groups/{group['id']}", headers=ame.auth)
+    assert _member(seen.json(), "Bea")["claimed"] is False
+
+
+# -- The guard: no write route is left unclassified ---------------------------
+
+# Routes whose write another Account sees. Each has a test above asserting
+# exactly who it signals.
+SIGNALLING = {
+    ("POST", "/groups/{group_id}/members"),
+    ("PATCH", "/groups/{group_id}/members/{member_id}"),
+    ("DELETE", "/groups/{group_id}/members/{member_id}"),
+    ("POST", "/groups/{group_id}/invitation/revoke"),
+    ("POST", "/groups/{group_id}/shared-expenses"),
+    ("POST", "/invitations/{token}/join"),
+    # Only for a Draft that came from a Shared Expense.
+    ("POST", "/draft-transactions/{draft_id}/approve"),
+    ("DELETE", "/auth/me"),
+}
+
+# Routes whose write touches the caller's own data only.
+OWN_DATA_ONLY: set[tuple[str, str]] = {
+    ("DELETE", "/assistant/settings"),
+    ("PUT", "/assistant/settings"),
+    ("POST", "/assistant/turns"),
+    ("POST", "/auth/forgot-password"),
+    ("POST", "/auth/google"),
+    ("POST", "/auth/login"),
+    ("PUT", "/auth/me/language"),
+    ("POST", "/auth/register"),
+    ("POST", "/auth/reset-password"),
+    ("POST", "/backup/restore"),
+    ("POST", "/categories"),
+    ("DELETE", "/categories/{category_id}"),
+    ("PATCH", "/categories/{category_id}"),
+    ("POST", "/categories/{category_id}/merge"),
+    ("POST", "/draft-transactions"),
+    ("DELETE", "/draft-transactions/{draft_id}"),
+    ("PATCH", "/draft-transactions/{draft_id}"),
+    ("POST", "/groups"),
+    ("POST", "/groups/{group_id}/members/{member_id}/link"),
+    ("POST", "/import/confirm"),
+    ("POST", "/import/preview"),
+    ("POST", "/import/revalidate-rows"),
+    ("POST", "/import/validate-row"),
+    ("POST", "/recurring-costs"),
+    ("POST", "/recurring-costs/undo"),
+    ("DELETE", "/recurring-costs/{definition_id}"),
+    ("PATCH", "/recurring-costs/{definition_id}"),
+    ("POST", "/recurring-costs/{definition_id}/freeze"),
+    ("PUT", "/recurring-costs/{definition_id}/occurrences/{occurrence_date}"),
+    ("POST", "/recurring-costs/{definition_id}/unfreeze"),
+    ("POST", "/recurring-incomes"),
+    ("POST", "/recurring-incomes/undo"),
+    ("DELETE", "/recurring-incomes/{definition_id}"),
+    ("PATCH", "/recurring-incomes/{definition_id}"),
+    ("POST", "/recurring-incomes/{definition_id}/freeze"),
+    ("PUT", "/recurring-incomes/{definition_id}/occurrences/{occurrence_date}"),
+    ("POST", "/recurring-incomes/{definition_id}/unfreeze"),
+    ("POST", "/transactions"),
+    ("POST", "/transactions/undo"),
+    ("DELETE", "/transactions/{transaction_id}"),
+    ("PATCH", "/transactions/{transaction_id}"),
+    ("POST", "/wallets"),
+    ("POST", "/wallets/undo"),
+    ("DELETE", "/wallets/{wallet_id}"),
+    ("PATCH", "/wallets/{wallet_id}"),
+    ("POST", "/wallets/{wallet_id}/freeze"),
+    ("POST", "/wallets/{wallet_id}/unfreeze"),
+}
+
+
+def test_every_write_route_says_whether_it_signals(database_url: str) -> None:
+    """A new write route must be put in one of the two lists above (and, in
+    the first, covered by a test with the recording notifier): see
+    `app/change_signal.py` and docs/agents/working-in-this-repo.md. A
+    route that starts reaching other Accounts moves to the first list."""
+    app = create_app(database_url, seed_email=SEED_EMAIL, seed_password=SEED_PASSWORD)
+    try:
+        writes = {
+            (method.upper(), path)
+            for path, operations in app.openapi()["paths"].items()
+            for method in operations
+            if method != "get"
+        }
+    finally:
+        app.state.engine.dispose()
+    unclassified = writes - SIGNALLING - OWN_DATA_ONLY
+    assert unclassified == set(), (
+        "say whether these writes signal other Accounts (issue #148): "
+        f"{sorted(unclassified)}"
+    )
+    assert (SIGNALLING | OWN_DATA_ONLY) - writes == set(), "a listed route is gone"
+    assert SIGNALLING & OWN_DATA_ONLY == set()
