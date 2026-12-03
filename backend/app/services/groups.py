@@ -238,12 +238,12 @@ def link_new_members(session: Session, account_id: int, group: Group) -> None:
     Account's write never creates a Wallet in someone else's ledger."""
     if not _unlinked_members(session, account_id, group):
         return
-    _lock_group(session, group)
+    lock_group(session, group)
     _link_unmatched_members(session, account_id, group)
     session.commit()
 
 
-def _lock_group(session: Session, group: Group) -> None:
+def lock_group(session: Session, group: Group) -> None:
     """Serialise Member writes on one Group: the next position and the name
     check are read and written under this row lock."""
     session.scalar(select(Group.id).where(Group.id == group.id).with_for_update())
@@ -306,7 +306,7 @@ def _pickable_wallet(
         raise GroupRuleError("Only a Contact Wallet can stand for a Member")
     if wallet.frozen:
         raise GroupRuleError("Frozen Wallets are read-only")
-    _lock_group(session, group)
+    lock_group(session, group)
     already = session.scalar(
         select(MemberLink.id)
         .join(GroupMember, GroupMember.id == MemberLink.member_id)
@@ -347,7 +347,7 @@ def add_member_by_name(
         if existing.type == WalletType.CONTACT.value and not existing.frozen:
             raise ContactWalletExists(existing.name)
         raise WalletNameTaken(existing.name)
-    _lock_group(session, group)
+    lock_group(session, group)
     if _member_name_taken(session, group.id, name):
         raise MemberNameTaken(name)
     wallet = Wallet(account_id=account_id, name=name, type=WalletType.CONTACT.value)
@@ -372,7 +372,7 @@ def join_group(
     refused — it is never two people in one Group. In the same database
     transaction the Account gets a Contact Wallet for every other Member
     whose name is free; the rest wait for its answer (ADR-0038)."""
-    _lock_group(session, group)
+    lock_group(session, group)
     if claims_member(session, account_id, group):
         raise GroupRuleError("You are already a Member of this Group")
     if member_id is not None:
@@ -422,7 +422,7 @@ def resolve_member_link(
         wallet = _pickable_wallet(session, account_id, group, wallet_id)
     else:
         assert name is not None
-        _lock_group(session, group)
+        lock_group(session, group)
         if scoping.name_is_taken(session, Wallet, account_id, name):
             raise WalletNameTaken(name)
         wallet = Wallet(account_id=account_id, name=name, type=WalletType.CONTACT.value)
@@ -466,7 +466,7 @@ def rename_member(
 ) -> GroupMember:
     """Rename a Member in the Group. No Contact Wallet is renamed: each
     Account's Wallet for the Member is its own (ADR-0038)."""
-    _lock_group(session, group)
+    lock_group(session, group)
     if _member_name_taken(session, group.id, new_name, exclude_id=member.id):
         raise MemberNameTaken(new_name)
     member.name = new_name
@@ -484,6 +484,6 @@ def remove_member(session: Session, group: Group, member: GroupMember) -> None:
         raise GroupRuleError(
             "A Member claimed by an Account cannot be removed"
         )
-    _lock_group(session, group)
+    lock_group(session, group)
     session.delete(member)
     session.commit()

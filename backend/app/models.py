@@ -71,6 +71,25 @@ class AssistantProvider(str, enum.Enum):
     GEMINI = "gemini"
 
 
+class DraftOrigin(str, enum.Enum):
+    """Who produced a Draft Transaction (ADR-0036, ADR-0039): the Account's
+    own Assistant, or a Shared Expense written by a person's hand. Only an
+    Assistant Draft can be Discarded."""
+
+    ASSISTANT = "assistant"
+    SHARED_EXPENSE = "shared_expense"
+
+
+class DraftPurpose(str, enum.Enum):
+    """What Approving a Draft that came from another person does (ADR-0039):
+    add its Transactions, replace the ones Approved before for the same
+    origin, or only remove them."""
+
+    NEW = "new"
+    REPLACEMENT = "replacement"
+    REMOVAL = "removal"
+
+
 class Account(Base):
     """A person's login identity and personal data space (ADR-0020): created
     by email+password registration or by a first Google sign-in (issue #81,
@@ -221,6 +240,14 @@ class Transaction(Base):
     # Transfer only the one its pair's direction allows (ADR-0027).
     recurring_income_id: Mapped[int | None] = mapped_column(
         ForeignKey("recurring_incomes.id", ondelete="SET NULL"), index=True
+    )
+    # The Shared Expense this Transaction came from (issue #141, ADR-0039),
+    # or none: what lets a correction replace exactly the right rows, and
+    # what keeps it from ever being mirrored. A Group that disappears leaves
+    # an ordinary Transaction (ON DELETE SET NULL); a Restore rebuilds
+    # Transactions without it.
+    shared_expense_id: Mapped[int | None] = mapped_column(
+        ForeignKey("shared_expenses.id", ondelete="SET NULL"), index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -442,6 +469,26 @@ class DraftTransaction(Base):
         ForeignKey("recurring_incomes.id", ondelete="SET NULL"), index=True
     )
     description: Mapped[str | None] = mapped_column(Text)
+    # Where the Draft came from (ADR-0039, issue #141): the Account's own
+    # Assistant, or a Shared Expense another person's hand wrote. A Draft
+    # with a foreign origin has no Discard and keeps its amount, date and
+    # Wallets. The mirror origin joins these with its own ticket.
+    origin: Mapped[str] = mapped_column(
+        String(20),
+        default=DraftOrigin.ASSISTANT.value,
+        server_default=DraftOrigin.ASSISTANT.value,
+    )
+    # The Shared Expense behind a Draft of that origin. The Draft goes with
+    # it (ON DELETE CASCADE): a proposal about nothing is nothing.
+    shared_expense_id: Mapped[int | None] = mapped_column(
+        ForeignKey("shared_expenses.id", ondelete="CASCADE"), index=True
+    )
+    # The Drafts one Shared Expense means for this Account share a bundle
+    # key and are Approved together, never in part (ADR-0039).
+    bundle_key: Mapped[str | None] = mapped_column(String(64))
+    # What Approving does to the ledger: add Transactions (`new`), replace
+    # the ones Approved before, or only remove them. None for the Assistant.
+    purpose: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -540,3 +587,71 @@ class MemberLink(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class SharedExpense(Base):
+    """What a Member paid for the Group (CONTEXT.md "Shared Expense", issue
+    #141): shared data like the Group itself, owned by no Account. It never
+    writes into anyone's ledger by itself — each Account it concerns gets
+    its own side through `app.services.shared_expenses` (ADR-0039).
+
+    `date` is a Europe/Rome calendar day, like a Draft's. The paying Member
+    and the Members of its Shares keep their rows for as long as this one
+    exists (no ON DELETE on those references: the database refuses, the
+    service says why). Who entered and who last changed it are remembered
+    as Members, the only names a Group shows; a Member removed later leaves
+    them empty (ON DELETE SET NULL).
+
+    Deleting is soft (`deleted_at`): an Account that already Approved keeps
+    Transactions pointing here until it Approves their removal, so the row
+    must outlive the deletion."""
+
+    __tablename__ = "shared_expenses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), index=True
+    )
+    date: Mapped[OccurrenceDate] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    description: Mapped[str] = mapped_column(Text)
+    payer_member_id: Mapped[int] = mapped_column(
+        ForeignKey("group_members.id"), index=True
+    )
+    entered_by_member_id: Mapped[int | None] = mapped_column(
+        ForeignKey("group_members.id", ondelete="SET NULL"), index=True
+    )
+    changed_by_member_id: Mapped[int | None] = mapped_column(
+        ForeignKey("group_members.id", ondelete="SET NULL"), index=True
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class Share(Base):
+    """The part of a Shared Expense that falls on one Member (CONTEXT.md
+    "Share"). Exact to the cent, in the ledger's own money representation;
+    a Shared Expense's Shares always sum to its amount, and a Member it was
+    not for has no row."""
+
+    __tablename__ = "shared_expense_shares"
+    __table_args__ = (
+        Index(
+            "uq_shared_expense_shares_expense_member",
+            "shared_expense_id",
+            "member_id",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shared_expense_id: Mapped[int] = mapped_column(
+        ForeignKey("shared_expenses.id", ondelete="CASCADE"), index=True
+    )
+    member_id: Mapped[int] = mapped_column(ForeignKey("group_members.id"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))

@@ -288,15 +288,50 @@ class GroupSummaryOut(BaseModel):
     member_count: int
 
 
+class ShareOut(BaseModel):
+    """One Member's Share of a Shared Expense, exact to the cent."""
+
+    member_id: int
+    amount: Decimal
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_in_euros(cls, value: Decimal) -> Decimal:
+        return value.quantize(Decimal("0.01"))
+
+
+class SharedExpenseOut(BaseModel):
+    """A Shared Expense as every Account in the Group sees it (issue #141):
+    its day, amount and Description, the Member who paid, each Share in
+    Member order, and the Members who entered and last changed it — Members,
+    never Accounts (ADR-0037); null once that Member was removed."""
+
+    id: int
+    date: str
+    amount: Decimal
+    description: str
+    payer_member_id: int
+    entered_by_member_id: int | None
+    changed_by_member_id: int | None
+    shares: list[ShareOut]
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_in_euros(cls, value: Decimal) -> Decimal:
+        return value.quantize(Decimal("0.01"))
+
+
 class GroupOut(BaseModel):
-    """A Group's page: its name, its Members in Member order and the token
-    of its invitation link (issue #140) — every Account in the Group may
-    read, send and revoke it."""
+    """A Group's page: its name, its Members in Member order, the token of
+    its invitation link (issue #140) — every Account in the Group may read,
+    send and revoke it — and its Shared Expenses, newest day first (issue
+    #141)."""
 
     id: int
     name: str
     invitation_token: str
     members: list[MemberOut]
+    shared_expenses: list[SharedExpenseOut] = []
 
 
 class InvitationMemberOut(BaseModel):
@@ -510,6 +545,44 @@ class TransactionCreate(BaseModel):
             if self.type == "expense" and self.recurring_income_id is not None:
                 raise ValueError("Only Incomes can be linked to a Recurring Income")
         return self
+
+
+class SharedExpenseCreate(BaseModel):
+    """Enter a Shared Expense (issue #141): the day (Europe/Rome), the euro
+    amount, a Description, the Member who paid and the Members it was for —
+    split equally among them, the payer in or out. `wallet_id` and
+    `category_id` are the author's own side when the author is the payer:
+    the Wallet the money left and the Category of the author's own Share
+    (ADR-0039). They travel to nobody else."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    date: str
+    amount: Decimal = Field(gt=0, le=_MAX_AMOUNT)
+    description: str = Field(min_length=1, max_length=500)
+    payer_member_id: int
+    member_ids: list[int] = Field(min_length=1)
+    wallet_id: int | None = None
+    category_id: int | None = None
+
+    @field_validator("date")
+    @classmethod
+    def _date_is_a_rome_day(cls, value: str) -> str:
+        return _valid_rome_day(value)
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_to_the_cent(cls, value: Decimal) -> Decimal:
+        if value != value.quantize(Decimal("0.01")):
+            raise ValueError("An amount has at most two decimals")
+        return value.quantize(Decimal("0.01"))
+
+    @field_validator("member_ids")
+    @classmethod
+    def _each_member_once(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("A Member has one Share")
+        return value
 
 
 class TransactionUpdate(BaseModel):
