@@ -363,6 +363,48 @@ def create_shared_expense(
     return shared_expense
 
 
+def propose_history(session: Session, group: Group, member: GroupMember) -> None:
+    """A late claim (issue #145, ADR-0039): the Account that has just
+    claimed `member` is proposed one new bundle for every Shared Expense of
+    the Group that already concerns the Member, exactly as if each had been
+    entered with the Member claimed — nobody's hand is behind it, so
+    nothing is ever written to its ledger. A Shared Expense the Account
+    already has Transactions for (it Approved, left and came back) is
+    skipped: its side is there, and only a correction or a deletion
+    proposes a change to it. The caller holds the Group lock and commits."""
+    account_id = member.account_id
+    assert account_id is not None  # a claim was just made
+    members = {
+        row.id: row
+        for row in session.scalars(
+            select(GroupMember)
+            .where(GroupMember.group_id == group.id)
+            .order_by(GroupMember.position)
+        )
+    }
+    already = set(
+        session.scalars(
+            select(Transaction.shared_expense_id).where(
+                Transaction.account_id == account_id,
+                Transaction.shared_expense_id.is_not(None),
+            )
+        )
+    )
+    # Oldest first, so the bundles are listed in the order they were entered.
+    for view in reversed(shared_expenses_of(session, group)):
+        if view.shared_expense.id in already:
+            continue
+        _sync_side(
+            session,
+            group,
+            view.shared_expense,
+            {share.member_id: share.amount for share in view.shares},
+            member,
+            members,
+            actor_account_id=None,
+        )
+
+
 def shared_expenses_of(session: Session, group: Group) -> list[SharedExpenseView]:
     """The Group's Shared Expenses, newest day first, each with its Shares
     in Member order. Deleted ones are not listed."""

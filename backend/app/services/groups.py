@@ -469,7 +469,9 @@ def join_group(
     `name`. An Account that already claims a Member of the Group is
     refused — it is never two people in one Group. In the same database
     transaction the Account gets a Contact Wallet for every other Member
-    whose name is free; the rest wait for its answer (ADR-0038)."""
+    whose name is free; the rest wait for its answer (ADR-0038). Then it
+    is proposed a bundle of Drafts for every Shared Expense that already
+    concerns its Member (issue #145)."""
     lock_group(session, group)
     if claims_member(session, account_id, group):
         raise GroupRuleError("You are already a Member of this Group")
@@ -490,6 +492,12 @@ def join_group(
         assert name is not None
         member = _new_member(session, group, name, account_id=account_id)
     _link_unmatched_members(session, account_id, group)
+    # A late claim (issue #145): the Shared Expenses that already name the
+    # Member reach the Account as Drafts, after its Contact Wallets exist.
+    # Imported here: the Shared Expense rules are built on this module.
+    from app.services import shared_expenses
+
+    shared_expenses.propose_history(session, group, member)
     session.commit()
     return member
 
