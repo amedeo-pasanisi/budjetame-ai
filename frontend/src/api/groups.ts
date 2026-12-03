@@ -28,7 +28,24 @@ export type GroupMember = {
    * Wallet that cannot stand for a Member — then only another Wallet name
    * can be typed. */
   match_wallet_id: number | null
+  /** The Balance of that Contact Wallet in the caller's own ledger (issue
+   * #144, ADR-0038): what is really outstanding between the two, across
+   * every Group and outside them. Null where `wallet_id` is. */
+  wallet_balance?: string | null
 }
+
+/** Where one Member's side of a Shared Expense stands (issue #144): the
+ * one word an Account learns about another Account's ledger. `unclaimed`
+ * is a Member no Account claimed — not on the app. */
+export type SideState = 'pending' | 'approved' | 'not_concerned' | 'unclaimed'
+
+export type Side = { member_id: number; state: SideState }
+
+/** One pair's Group Tally (issue #144, ADR-0038): what `member_id` paid
+ * for `other_member_id`'s Shares in this Group minus the reverse — above
+ * zero when the first paid more for the second. What the Group generated,
+ * never what is outstanding: repayments do not enter it. */
+export type TallyRow = { member_id: number; other_member_id: number; amount: string }
 
 export type Group = {
   id: number
@@ -39,6 +56,9 @@ export type Group = {
   members: GroupMember[]
   /** The Group's Shared Expenses, newest day first (issue #141). */
   shared_expenses?: SharedExpense[]
+  /** Every pair of Members once, the earlier in Member order first (issue
+   * #144). */
+  tally?: TallyRow[]
 }
 
 /** One Member's Share of a Shared Expense, exact to the cent. */
@@ -58,6 +78,8 @@ export type SharedExpense = {
   changed_by_member_id: number | null
   /** In the Group's Member order. */
   shares: Share[]
+  /** Every Member's side, in the Group's Member order (issue #144). */
+  sides?: Side[]
 }
 
 /** A Shared Expense as the form enters it: split equally among
