@@ -1317,3 +1317,86 @@ class DraftTransactionOut(BaseModel):
     @classmethod
     def _amount_in_euros(cls, value: Decimal | None) -> Decimal | None:
         return value.quantize(Decimal("0.01")) if value is not None else None
+
+
+class DraftSharedExpenseWrite(BaseModel):
+    """Correct a Draft Shared Expense (issue #149): the fields of
+    `SharedExpenseCreate` plus the Group, every one optional. A field
+    present is applied even when null (clearing it); absent is untouched.
+    `shares` types each Member's Share, `member_ids` splits equally among
+    them, and a null `member_ids` is the default again: everyone in the
+    Group. The Shared Expense rules judge the whole at Approve, never
+    here."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    group_id: int | None = None
+    date: str | None = None
+    amount: Decimal | None = Field(default=None, gt=0, le=_MAX_AMOUNT)
+    description: str | None = Field(default=None, max_length=500)
+    payer_member_id: int | None = None
+    member_ids: list[int] | None = None
+    shares: list[ShareWrite] | None = Field(default=None, min_length=1)
+    wallet_id: int | None = None
+    category_id: int | None = None
+
+    @field_validator("date")
+    @classmethod
+    def _date_is_a_rome_day(cls, value: str | None) -> str | None:
+        return _valid_rome_day(value) if value is not None else None
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_to_the_cent(cls, value: Decimal | None) -> Decimal | None:
+        return _to_the_cent(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def _one_way_to_split(self) -> "DraftSharedExpenseWrite":
+        if self.member_ids is not None and self.shares is not None:
+            raise ValueError("Send either member_ids or shares")
+        ids = (
+            self.member_ids
+            if self.member_ids is not None
+            else [share.member_id for share in self.shares or []]
+        )
+        if len(set(ids)) != len(ids):
+            raise ValueError("A Member has one Share")
+        return self
+
+
+class DraftSharedExpenseApprove(SharedExpenseCreate):
+    """What the Shared Expense form sends back to Approve a Draft Shared
+    Expense it opened (issue #149): the whole of `SharedExpenseCreate`, and
+    the Group — a Draft may not have caught it. Used in place of the
+    Draft's own fields."""
+
+    group_id: int
+
+
+class DraftSharedExpenseOut(BaseModel):
+    """A Draft Shared Expense as its author sees it (issue #149): the
+    fields of a Shared Expense, each nullable because the Assistant may not
+    have caught it, with the names the pinned block shows. `member_ids`
+    null is the default — everyone in the Group, equally; `shares` is set
+    only when each Share was typed. `wallet_id` and `category_id` are the
+    author's own side. Only Member names, never an Account (ADR-0037)."""
+
+    id: int
+    group_id: int | None
+    group_name: str | None
+    date: str | None
+    amount: Decimal | None
+    description: str | None
+    payer_member_id: int | None
+    payer_name: str | None
+    member_ids: list[int] | None
+    member_names: list[str] | None
+    shares: list[ShareOut] | None
+    wallet_id: int | None
+    category_id: int | None
+    created_at: datetime
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_in_euros(cls, value: Decimal | None) -> Decimal | None:
+        return value.quantize(Decimal("0.01")) if value is not None else None
