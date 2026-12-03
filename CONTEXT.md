@@ -101,8 +101,8 @@ A user-defined label that groups Transactions of one type. Each Category is eith
 _Avoid_: tag, label, group
 
 **Uncategorized**:
-An Expense or an Income that has no Category, whether none was chosen or its Category was deleted. A Transfer or an Opening Balance is never Uncategorized: it can never carry a Category, so it is not missing one.
-_Avoid_: no category, none, unassigned, other
+An Expense or an Income that has no Category, whether none was chosen or its Category was deleted. A Transfer or an Opening Balance is never Uncategorized: it can never carry a Category, so it is not missing one. In Italian the term is "Senza categoria", on the dashboard pie and in the ledger alike.
+_Avoid_: no category, none, unassigned, other; in Italian: nessuna, non categorizzato
 
 **Description**:
 A free-text note a user attaches to a Transaction, optional and up to 500 characters. A blank or missing description is treated as the same value (e.g. by import duplicates).
