@@ -47,6 +47,15 @@ here and on GitHub Releases.
   `POST /groups/{id}/members/{member_id}/link`; a revoked or unknown link
   answers 403, and an Account outside the Group still gets 403 for
   everything in it. English and Italian.
+- **Groups: a Restore keeps your Groups** (#150, slice of #138; ADR-0030,
+  ADR-0037): a Backup carries no Group, Member or link — only your own
+  data — and restoring one rewrites nothing shared. After a Restore you
+  are still a Member of your Groups, the other Accounts see no change,
+  and each other Member is re-attached to the restored Contact Wallet
+  with the same name, whatever the case. A Member none of the restored
+  Contact Wallets is named after is not given a new one silently: the
+  Group page asks which of your Contact Wallets that person is, or lets
+  you create a new one named after them. English and Italian.
 
 ## [v1.14.0] — 2026-12-03
 

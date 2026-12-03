@@ -17,6 +17,11 @@ An Account enters a Group through its one invitation token (issue #140):
 and `join_group` the only write behind it. Joining, and opening the Group
 afterwards, give the Account a Contact Wallet for each other Member whose
 name is free; the others stay unresolved until `resolve_member_link`.
+
+A Restore replaces the Account's Wallets and nothing of a Group (issue
+#150): `relink_after_restore` re-attaches its links by name and leaves a
+link with no Wallet where no name matches — unresolved too, but never
+given a Wallet silently.
 """
 
 import secrets
