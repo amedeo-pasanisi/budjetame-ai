@@ -27,8 +27,10 @@ from sqlalchemy.orm import Session
 from app.dates import from_rome_day
 from app.models import (
     Category,
+    GroupMember,
     RecurringCost,
     RecurringIncome,
+    SharedExpense,
     Transaction,
     TransactionType,
     Wallet,
@@ -457,6 +459,19 @@ def update_transaction(
 
     _ensure_transaction_wallets_writable(session, transaction)
 
+    # What a Shared Expense fixed stays fixed (issue #143); the form sends
+    # every field, so a value sent back unchanged is no change. Category,
+    # Description, Geographic Location and Recurring link are the
+    # Account's own.
+    if came_from_a_live_shared_expense(session, transaction) and (
+        ("amount" in changes and changes["amount"] != transaction.amount)
+        or ("date" in changes and from_rome_day(changes["date"]) != transaction.date)
+    ):
+        raise TransactionRuleError(
+            "A Transaction that came from a Shared Expense keeps its amount "
+            "and date: correct the Shared Expense in its Group"
+        )
+
     if transaction.type == TransactionType.TRANSFER.value:
         if "category_id" in changes:
             raise TransactionRuleError("Transfers never carry a Category")
@@ -597,9 +612,47 @@ def update_transaction(
     return transaction
 
 
+def came_from_a_live_shared_expense(session: Session, transaction: Transaction) -> bool:
+    """Whether the Transaction came from a Shared Expense of a Group its
+    Account is still in (issue #143). Such a Transaction changes only
+    through the Shared Expense: its amount, date and Wallets are what the
+    Group agreed on, and removing it from the ledger alone would leave the
+    Account's side reading as never Approved. Once the Account has left
+    the Group nobody can correct it for them any more, and the Transaction
+    is an ordinary one again."""
+    if transaction.shared_expense_id is None:
+        return False
+    return (
+        session.scalar(
+            select(GroupMember.id)
+            .join(SharedExpense, SharedExpense.group_id == GroupMember.group_id)
+            .where(
+                SharedExpense.id == transaction.shared_expense_id,
+                GroupMember.account_id == transaction.account_id,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def remove_transaction(session: Session, transaction: Transaction) -> None:
+    """Remove a Transaction as part of a larger write: the frozen-Wallet
+    rule of a delete, no commit. It is how a Shared Expense takes back the
+    Transactions it gave (issue #143) — by the Account's own correction or
+    deletion, or by its Approve of a replacement or removal."""
+    _ensure_transaction_wallets_writable(session, transaction)
+    session.delete(transaction)
+
+
 def delete_transaction(session: Session, transaction: Transaction) -> None:
     if transaction.type == TransactionType.OPENING_BALANCE.value:
         raise TransactionRuleError("Opening Balance Transactions are read-only")
+    if came_from_a_live_shared_expense(session, transaction):
+        raise TransactionRuleError(
+            "A Transaction that came from a Shared Expense cannot be deleted "
+            "from the ledger: delete the Shared Expense in its Group"
+        )
     _ensure_transaction_wallets_writable(session, transaction)
     session.delete(transaction)
     session.commit()

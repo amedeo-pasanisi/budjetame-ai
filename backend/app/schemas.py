@@ -1309,6 +1309,9 @@ class DraftTransactionOut(BaseModel):
     group_id: int | None = None
     group_name: str | None = None
     entered_by: str | None = None
+    # The name of the Member who last changed the Shared Expense (issue
+    # #143): whom to talk to about a replacement or a removal.
+    changed_by: str | None = None
     contact_member_id: int | None = None
     contact_name: str | None = None
     created_at: datetime

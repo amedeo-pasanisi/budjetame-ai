@@ -541,6 +541,60 @@ async def test_approving_a_bundle_signals_its_group(
     assert notifier.take() == [{ame.id, cleo.id}]
 
 
+async def test_correcting_and_deleting_a_shared_expense_signal_the_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """Issue #143: a correction or a deletion changes the Group's page and
+    the Drafts of whoever it concerns; Approving the removal it proposed
+    turns a side again. Each tells every other Account of the Group."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    wallet_id = await _wallet(client, ame, f"Signal correzione {next(_UNIQUE)}")
+    entered = await _share_dinner(client, ame, group, wallet_id)
+    assert entered.status_code == 201, entered.text
+    (entry,) = entered.json()["shared_expenses"]
+    url = f"/groups/{group['id']}/shared-expenses/{entry['id']}"
+    correction = {
+        "date": "2026-03-01",
+        "amount": "40.00",
+        "description": "Dinner",
+        "payer_member_id": entry["payer_member_id"],
+        "member_ids": [share["member_id"] for share in entry["shares"]],
+    }
+    notifier.take()
+
+    refused = await client.patch(url, json=correction | {"amount": "0"}, headers=bea.auth)
+    assert refused.status_code == 422
+    assert notifier.take() == []
+
+    corrected = await client.patch(url, json=correction, headers=bea.auth)
+    assert corrected.status_code == 200, corrected.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+
+    drafts = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    approved = await client.post(
+        "/draft-transactions/approve-bundle",
+        json={"bundle_key": drafts[0]["bundle_key"]},
+        headers=bea.auth,
+    )
+    assert approved.status_code == 201, approved.text
+    notifier.take()
+
+    deleted = await client.delete(url, headers=ame.auth)
+    assert deleted.status_code == 204, deleted.text
+    assert notifier.take() == [{bea.id, cleo.id}]
+
+    removal = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    assert [draft["purpose"] for draft in removal] == ["removal"]
+    removed = await client.post(
+        "/draft-transactions/approve-bundle",
+        json={"bundle_key": removal[0]["bundle_key"]},
+        headers=bea.auth,
+    )
+    assert removed.status_code == 201, removed.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+
+
 async def test_deleting_an_account_signals_the_groups_it_was_in(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
@@ -569,6 +623,8 @@ SIGNALLING = {
     ("DELETE", "/groups/{group_id}/members/{member_id}"),
     ("POST", "/groups/{group_id}/invitation/revoke"),
     ("POST", "/groups/{group_id}/shared-expenses"),
+    ("PATCH", "/groups/{group_id}/shared-expenses/{shared_expense_id}"),
+    ("DELETE", "/groups/{group_id}/shared-expenses/{shared_expense_id}"),
     ("POST", "/invitations/{token}/join"),
     # Only for a Draft that came from a Shared Expense.
     ("POST", "/draft-transactions/{draft_id}/approve"),

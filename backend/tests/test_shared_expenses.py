@@ -341,6 +341,7 @@ async def test_every_other_account_it_was_for_gets_one_draft_on_the_payers_conta
         "group_id": group["id"],
         "group_name": "Sardinia",
         "entered_by": "Ame",
+        "changed_by": "Ame",
         "contact_member_id": _member(group, "Ame")["id"],
         "contact_name": "Ame",
     }
