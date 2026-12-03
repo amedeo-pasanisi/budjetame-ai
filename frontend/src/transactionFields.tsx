@@ -138,6 +138,7 @@ export function TransferWalletFields({
   sourceWalletId,
   destinationWalletId,
   disabled,
+  openLeg = null,
   onSourceChange,
   onDestinationChange,
   onAdd,
@@ -147,6 +148,9 @@ export function TransferWalletFields({
   sourceWalletId: number | undefined
   destinationWalletId: number | undefined
   disabled: boolean
+  /** The one leg that stays open while `disabled` (issue #146): the
+   * Wallet of one's own in a mirrored Draft. */
+  openLeg?: 'source' | 'destination' | null
   onSourceChange: (walletId: number) => void
   onDestinationChange: (walletId: number) => void
   /** Opens the Wallet create modal, hosted by the screen, with the field
@@ -164,7 +168,7 @@ export function TransferWalletFields({
         field="source"
         wallets={wallets}
         value={sourceWalletId}
-        disabled={disabled}
+        disabled={disabled && openLeg !== 'source'}
         onChange={onSourceChange}
         onAdd={() => onAdd('source')}
         errors={errors}
@@ -175,7 +179,7 @@ export function TransferWalletFields({
         field="destination"
         wallets={wallets}
         value={destinationWalletId}
-        disabled={disabled}
+        disabled={disabled && openLeg !== 'destination'}
         onChange={onDestinationChange}
         onAdd={() => onAdd('destination')}
         errors={errors}
