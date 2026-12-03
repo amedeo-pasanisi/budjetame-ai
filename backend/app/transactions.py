@@ -13,6 +13,7 @@ from app.deps import get_session
 from app.models import (
     Account,
     Category,
+    MirrorRole,
     RecurringCost,
     RecurringIncome,
     Transaction,
@@ -29,6 +30,7 @@ from app.schemas import (
     TransactionUpdate,
     fmt_coord,
 )
+from app.services import mirrors as mirror_service
 from app.services import scoping, transactions as transaction_service
 from app.services import wallets as wallet_service
 from app.services.exports import ExportRow, build_export_workbook
@@ -113,6 +115,12 @@ def _transaction_out(
         place_name=transaction.place_name,
         place_id=transaction.place_id,
         shared_expense_id=transaction.shared_expense_id,
+        mirror_role=(
+            MirrorRole(transaction.mirror_role)
+            if transaction.mirror_role is not None
+            else None
+        ),
+        mirror_state=mirror_service.state_of(session, transaction),
         warning=warning,
         created_at=transaction.created_at,
     )
@@ -454,8 +462,11 @@ def create_transaction(
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
 ) -> TransactionOut:
+    # The form is a person's own hand: what it records on the Contact Wallet
+    # of a Member another Account claimed is mirrored to it (issue #146).
+    # Imports and Approve create through the service and are not.
     try:
-        transaction = transaction_service.create_transaction(
+        transaction = mirror_service.record_by_hand(
             session,
             account.id,
             type=payload.type,

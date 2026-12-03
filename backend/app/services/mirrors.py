@@ -1,0 +1,309 @@
+"""Mirroring of hand-recorded Transactions (issue #146, ADR-0038/0039).
+Called by the HTTP layer and by the Draft and Group services; never from
+tests.
+
+For an Account in a Group, every other Member is one of its Contact Wallets
+and what the two owe each other is that Wallet's Balance. So that the two
+ledgers do not drift apart, a Transaction an Account records by hand on the
+Contact Wallet of a Member another Account claimed is proposed to that
+Account as a Draft Transaction mirroring it: date and amount only, never
+the Description, the Category or the Geographic Location.
+
+Mirroring is deliberately not part of `create_transaction`: imports, the
+Shared Expense write and the Approve of a Draft that came from another
+person all create Transactions through that service and none of them may
+produce a mirror. The two entrances for a person's own hand call `propose`
+explicitly: the Transaction form (`record_by_hand`) and the Approve of a
+Draft the Account's own Assistant wrote.
+
+The pair is stored as a key both halves carry (`Transaction.mirror_key`)
+plus which half each is (`mirror_role`); the pending Draft points at the
+Transaction it mirrors (`DraftTransaction.mirror_transaction_id`). Nothing
+here ever writes a Transaction into another Account's ledger (ADR-0039).
+"""
+
+from datetime import date as DateObj
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.dates import to_rome_day
+from app.models import (
+    DraftOrigin,
+    DraftPurpose,
+    DraftTransaction,
+    GroupMember,
+    MemberLink,
+    MirrorRole,
+    Transaction,
+    TransactionType,
+    Wallet,
+    WalletType,
+)
+from app.services.transactions import create_transaction
+
+# What the other side of a mirrored Transaction looks like to the Account
+# that recorded it: the one fact of another ledger it may see (ADR-0037).
+PENDING = "pending"
+APPROVED = "approved"
+
+
+def bundle_key(mirror_key: str) -> str:
+    """The bundle key of the Draft that mirrors one Transaction."""
+    return f"mirror:{mirror_key}"
+
+
+def _contact_side(session: Session, transaction: Transaction) -> tuple[int, bool] | None:
+    """The Contact Wallet a Transaction touches and whether its person
+    received money from one of the Account's own Wallets, or None when the
+    Transaction is not between the Account and one person: no Contact
+    Wallet, or a Transfer between two of them."""
+    if transaction.type == TransactionType.EXPENSE.value:
+        wallet = session.get(Wallet, transaction.wallet_id)
+        if wallet is not None and wallet.type == WalletType.CONTACT.value:
+            return wallet.id, False
+        return None
+    if transaction.type != TransactionType.TRANSFER.value:
+        return None
+    source = session.get(Wallet, transaction.source_wallet_id)
+    destination = session.get(Wallet, transaction.destination_wallet_id)
+    if source is None or destination is None:
+        return None
+    source_is_contact = source.type == WalletType.CONTACT.value
+    destination_is_contact = destination.type == WalletType.CONTACT.value
+    if source_is_contact == destination_is_contact:
+        return None
+    if destination_is_contact:
+        return destination.id, True
+    return source.id, False
+
+
+def _groups_of(account_id: int) -> Any:
+    """The Groups an Account currently claims a Member in, as a subquery."""
+    return select(GroupMember.group_id).where(GroupMember.account_id == account_id)
+
+
+def _account_behind(session: Session, account_id: int, wallet_id: int) -> int | None:
+    """The other Account a Contact Wallet stands for: the claimer of a
+    Member the Wallet is linked to, in a Group the Account itself is in —
+    which is what "the two share a Group" means here. None for a Wallet
+    that stands for nobody, for an unclaimed Member, and once the Account
+    is no longer in that Group."""
+    return session.scalar(
+        select(GroupMember.account_id)
+        .join(MemberLink, MemberLink.member_id == GroupMember.id)
+        .where(
+            MemberLink.account_id == account_id,
+            MemberLink.wallet_id == wallet_id,
+            GroupMember.account_id.is_not(None),
+            GroupMember.account_id != account_id,
+            GroupMember.group_id.in_(_groups_of(account_id)),
+        )
+        .order_by(GroupMember.id)
+        .limit(1)
+    )
+
+
+def _contact_wallet_for(session: Session, account_id: int, other_account_id: int) -> int | None:
+    """The Contact Wallet that stands, for `account_id`, for the Member the
+    other Account claims in a Group they share; None while it has not said
+    which Wallet that is."""
+    return session.scalar(
+        select(MemberLink.wallet_id)
+        .join(GroupMember, GroupMember.id == MemberLink.member_id)
+        .where(
+            MemberLink.account_id == account_id,
+            MemberLink.wallet_id.is_not(None),
+            GroupMember.account_id == other_account_id,
+            GroupMember.group_id.in_(_groups_of(account_id)),
+        )
+        .order_by(GroupMember.id)
+        .limit(1)
+    )
+
+
+def _contact_slot(they_received: bool) -> str:
+    """The field of a mirrored Draft that holds the receiver's Contact
+    Wallet for the Account that recorded the Transaction. Paid by that
+    Account, the money came from it; otherwise it went to it."""
+    return "source_wallet_id" if they_received else "destination_wallet_id"
+
+
+def propose(session: Session, transaction: Transaction) -> None:
+    """Propose the mirror of a Transaction its Account has just recorded by
+    hand, if it is on the Contact Wallet of a Member another Account claims
+    in a Group the two share (CONTEXT.md, the mirroring rules):
+
+    - I paid them (a Transfer from a Wallet of mine to the Contact Wallet):
+      a Draft Transfer from their Contact Wallet for me to a Wallet they
+      pick;
+    - they paid for me or sent me money (an Expense on the Contact Wallet,
+      a Transfer from it): a Draft Transfer from a Wallet they pick to
+      their Contact Wallet for me.
+
+    Only the date and amount travel. A Transaction that came from a Shared
+    Expense, and one that already belongs to a pair, is never mirrored.
+    The caller commits."""
+    if transaction.shared_expense_id is not None or transaction.mirror_key is not None:
+        return
+    side = _contact_side(session, transaction)
+    if side is None:
+        return
+    wallet_id, they_received = side
+    other_account_id = _account_behind(session, transaction.account_id, wallet_id)
+    if other_account_id is None:
+        return
+    session.flush()  # the Draft points at the Transaction's id
+    transaction.mirror_key = uuid4().hex
+    transaction.mirror_role = MirrorRole.ORIGIN.value
+    draft = DraftTransaction(
+        account_id=other_account_id,
+        type=TransactionType.TRANSFER.value,
+        amount=transaction.amount,
+        date=DateObj.fromisoformat(to_rome_day(transaction.date)),
+        origin=DraftOrigin.MIRROR.value,
+        mirror_transaction_id=transaction.id,
+        bundle_key=bundle_key(transaction.mirror_key),
+        purpose=DraftPurpose.NEW.value,
+    )
+    # Another Account's write never creates a Wallet: while the receiver
+    # has not said which Contact Wallet this Account is, the slot waits.
+    setattr(
+        draft,
+        _contact_slot(they_received),
+        _contact_wallet_for(session, other_account_id, transaction.account_id),
+    )
+    session.add(draft)
+
+
+def record_by_hand(session: Session, account_id: int, **fields: Any) -> Transaction:
+    """Create the Transaction the form sent — the ledger's own create rules
+    — and propose its mirror, in one database transaction."""
+    try:
+        transaction = create_transaction(session, account_id, commit=False, **fields)
+        propose(session, transaction)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    session.refresh(transaction)
+    return transaction
+
+
+def is_mirror(draft: DraftTransaction) -> bool:
+    return draft.origin == DraftOrigin.MIRROR.value
+
+
+def _mirrored(session: Session, draft: DraftTransaction) -> Transaction:
+    """The Transaction a mirrored Draft mirrors. It exists for as long as
+    the Draft does: the Draft goes with it (ON DELETE CASCADE)."""
+    transaction = session.get(Transaction, draft.mirror_transaction_id)
+    assert transaction is not None
+    return transaction
+
+
+def contact_slot(session: Session, draft: DraftTransaction) -> str:
+    """Which Wallet field of a mirrored Draft is the Contact Wallet of the
+    person who recorded the Transaction; the other one is the receiver's
+    own Wallet, theirs to pick."""
+    side = _contact_side(session, _mirrored(session, draft))
+    assert side is not None  # only such a Transaction is ever mirrored
+    return _contact_slot(side[1])
+
+
+def fixed_fields(session: Session, draft: DraftTransaction) -> tuple[str, ...]:
+    """What the receiver of a mirrored Draft cannot change: it is a
+    Transfer of that amount on that day with that person. The Wallet of
+    their own, the Description and the Recurring link are theirs."""
+    return ("type", "amount", "date", "wallet_id", contact_slot(session, draft))
+
+
+def origin_name(session: Session, draft: DraftTransaction) -> str | None:
+    """Who recorded the Transaction behind a mirrored Draft, as the
+    receiver knows them — never an Account (ADR-0037): the name of the
+    receiver's Contact Wallet for them, or, while the receiver has not
+    said which Wallet that is, their Member name in a Group the two
+    share."""
+    wallet_id = getattr(draft, contact_slot(session, draft))
+    if wallet_id is not None:
+        wallet = session.get(Wallet, wallet_id)
+        if wallet is not None:
+            return wallet.name
+    return session.scalar(
+        select(GroupMember.name)
+        .where(
+            GroupMember.account_id == _mirrored(session, draft).account_id,
+            GroupMember.group_id.in_(_groups_of(draft.account_id)),
+        )
+        .order_by(GroupMember.id)
+        .limit(1)
+    )
+
+
+def origin_names(session: Session, drafts: list[DraftTransaction]) -> dict[int, str | None]:
+    """`origin_name` for each mirrored Draft among `drafts`, by Draft id."""
+    return {draft.id: origin_name(session, draft) for draft in drafts if is_mirror(draft)}
+
+
+def approve(session: Session, draft: DraftTransaction, twin: Transaction) -> None:
+    """Make the Transaction an Approve has just created from a mirrored
+    Draft the other half of the one it mirrors: the same key, the twin's
+    role — which is what keeps it from ever being mirrored back. The
+    caller commits."""
+    twin.mirror_key = _mirrored(session, draft).mirror_key
+    twin.mirror_role = MirrorRole.TWIN.value
+
+
+def state_of(session: Session, transaction: Transaction) -> str | None:
+    """For a Transaction its Account recorded by hand and that was mirrored:
+    whether the other Account's side is still a Draft (`pending`) or a
+    Transaction (`approved`). None for every other Transaction, the twin
+    included, and when the other side is gone (a Restore, a deleted
+    Account)."""
+    if transaction.mirror_role != MirrorRole.ORIGIN.value:
+        return None
+    pending = session.scalar(
+        select(DraftTransaction.id)
+        .where(DraftTransaction.mirror_transaction_id == transaction.id)
+        .limit(1)
+    )
+    if pending is not None:
+        return PENDING
+    twin = session.scalar(
+        select(Transaction.id)
+        .where(
+            Transaction.mirror_key == transaction.mirror_key,
+            Transaction.id != transaction.id,
+        )
+        .limit(1)
+    )
+    return APPROVED if twin is not None else None
+
+
+def give_wallet_to_waiting_drafts(
+    session: Session, account_id: int, member_id: int, wallet_id: int
+) -> None:
+    """Fill in the Contact Wallet of the Account's mirrored Drafts that were
+    waiting for it: the Transactions the Account behind the Member recorded
+    before this Account said which of its Contact Wallets that person is,
+    or before a Restore replaced that Wallet. The caller commits."""
+    other_account_id = session.scalar(
+        select(GroupMember.account_id).where(GroupMember.id == member_id)
+    )
+    if other_account_id is None:
+        return
+    waiting = session.scalars(
+        select(DraftTransaction)
+        .join(Transaction, Transaction.id == DraftTransaction.mirror_transaction_id)
+        .where(
+            DraftTransaction.account_id == account_id,
+            DraftTransaction.origin == DraftOrigin.MIRROR.value,
+            Transaction.account_id == other_account_id,
+        )
+    )
+    for draft in waiting:
+        slot = contact_slot(session, draft)
+        if getattr(draft, slot) is None:
+            setattr(draft, slot, wallet_id)

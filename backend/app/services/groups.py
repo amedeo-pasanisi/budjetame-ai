@@ -42,6 +42,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
+from app.services import mirrors as mirror_service
 from app.services import scoping
 
 
@@ -276,6 +277,10 @@ def _give_wallet_to_waiting_drafts(
             DraftTransaction.shared_expense_id.in_(paid_by_member),
         )
         .values(wallet_id=wallet_id)
+    )
+    # A mirrored Draft waits for the same answer (issue #146).
+    mirror_service.give_wallet_to_waiting_drafts(
+        session, account_id, member_id, wallet_id
     )
 
 

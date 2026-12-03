@@ -22,6 +22,7 @@ from app.models import (
 )
 from app.schemas import DraftTransactionOut, DraftTransactionWrite, TransactionCreate, TransactionOut
 from app.services import draft_transactions as draft_service
+from app.services import mirrors as mirror_service
 from app.services import scoping, transactions as transaction_service
 from app.services.shared_expenses import DraftProvenance, draft_provenance
 from app.transactions import _transaction_out, _write_warning
@@ -43,8 +44,15 @@ def _owned_draft_or_403(
 
 
 def _draft_out(
-    draft: DraftTransaction, provenance: DraftProvenance | None = None
+    draft: DraftTransaction,
+    provenance: DraftProvenance | None = None,
+    recorded_by: str | None = None,
 ) -> DraftTransactionOut:
+    """`provenance` is where a Draft from a Shared Expense came from;
+    `recorded_by` who recorded the Transaction a mirrored Draft mirrors
+    (issue #146) — the name the Account knows them by, as `entered_by`."""
+    if provenance is not None:
+        recorded_by = provenance.entered_by
     return DraftTransactionOut(
         origin=DraftOrigin(draft.origin),
         shared_expense_id=draft.shared_expense_id,
@@ -52,7 +60,7 @@ def _draft_out(
         purpose=DraftPurpose(draft.purpose) if draft.purpose is not None else None,
         group_id=provenance.group_id if provenance is not None else None,
         group_name=provenance.group_name if provenance is not None else None,
-        entered_by=provenance.entered_by if provenance is not None else None,
+        entered_by=recorded_by,
         id=draft.id,
         type=TransactionType(draft.type) if draft.type is not None else None,
         amount=draft.amount,
@@ -77,7 +85,10 @@ def list_draft_transactions(
     ledger. Never paginated: Drafts are a handful awaiting a tap."""
     drafts = draft_service.list_drafts(session, account.id)
     provenance = draft_provenance(session, drafts)
-    return [_draft_out(d, provenance.get(d.id)) for d in drafts]
+    recorded_by = mirror_service.origin_names(session, drafts)
+    return [
+        _draft_out(d, provenance.get(d.id), recorded_by.get(d.id)) for d in drafts
+    ]
 
 
 @router.post("", response_model=DraftTransactionOut, status_code=201)
@@ -111,7 +122,11 @@ def update_draft_transaction(
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
     except draft_service.DraftRuleError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
-    return _draft_out(draft, draft_provenance(session, [draft]).get(draft.id))
+    return _draft_out(
+        draft,
+        draft_provenance(session, [draft]).get(draft.id),
+        mirror_service.origin_names(session, [draft]).get(draft.id),
+    )
 
 
 @router.delete("/{draft_id}", status_code=204)
