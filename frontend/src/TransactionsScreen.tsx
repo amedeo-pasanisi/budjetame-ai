@@ -3,6 +3,7 @@ import { useIntl } from 'react-intl'
 
 import {
   PAGE_LIMIT,
+  approveDraftBundle,
   approveDraftTransaction,
   discardDraftTransaction,
   exportTransactions,
@@ -17,6 +18,7 @@ import {
   TOKEN_KEY,
   ApiError,
   type Category,
+  type DraftBundleChoices,
   type DraftTransaction,
   type RecurringCost,
   type RecurringIncome,
@@ -765,6 +767,29 @@ export function TransactionsScreen({
       })
   }
 
+  // Approve a bundle (issue #142, ADR-0039): the Drafts one Shared Expense
+  // means for the Account become Transactions in one call, with the paying
+  // Wallet and the Category chosen once on the card. The card goes at
+  // once and the ledger reloads; a refusal is thrown back to the card,
+  // which stays as it was with the rule. Anything but a rule (the bundle
+  // Approved from another device, the network) also refetches.
+  const handleApproveBundle = async (bundleKey: string, choices: DraftBundleChoices) => {
+    setDraftError(null)
+    try {
+      const approved = await approveDraftBundle(token, bundleKey, choices)
+      setDrafts((current) => current.filter((d) => d.bundle_key !== bundleKey))
+      reload()
+      setSavedWarning(
+        approved.some((transaction) => transaction.warning)
+          ? formatMessage({ id: 'transactions.warning.negativeCash' })
+          : null,
+      )
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 422)) reload()
+      throw error
+    }
+  }
+
   // Edit (ADR-0036): the same pre-filled form, opened directly — no round
   // trip first, no message; the Save goes through Approve all the same.
   const handleEditDraft = (draft: DraftTransaction) => {
@@ -1180,6 +1205,7 @@ export function TransactionsScreen({
               categories={categories}
               error={draftError}
               onApprove={handleApproveDraft}
+              onApproveBundle={handleApproveBundle}
               onEdit={handleEditDraft}
               onDiscard={handleDiscardDraft}
             />

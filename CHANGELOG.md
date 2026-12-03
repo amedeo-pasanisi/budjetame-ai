@@ -101,6 +101,25 @@ here and on GitHub Releases.
   Contact Wallets is named after is not given a new one silently: the
   Group page asks which of your Contact Wallets that person is, or lets
   you create a new one named after them. English and Italian.
+- **Groups: a Shared Expense on someone's behalf, bundles and typed
+  Shares** (#142, slice of #138; ADR-0039): the Shared Expense form lets
+  any Member be the payer, a Member with no Account included. Entered on
+  behalf of another Member it creates no Transaction for anyone on Save:
+  everyone it concerns, you included, receives Drafts. The Account that
+  paid receives its side as one bundle — an Expense for its own Share
+  plus a Transfer to each other Member's Contact Wallet, Transfers only
+  when it was not among the Members it was for — and everyone else one
+  Expense on the payer's Contact Wallet. Above the ledger the Drafts of
+  one Shared Expense are one card with its lines, who entered it, one
+  Approve and no Discard; the card asks for the paying Wallet and the
+  Category once and Approve applies them to the whole bundle, in one step:
+  if any line is refused (no paying Wallet, a frozen Wallet, a Member you
+  have not given a Contact Wallet yet) nothing is written and the card
+  stays with the reason. Shares can also be typed Member by Member
+  instead of split equally; Save is refused until they add up exactly to
+  the amount. Served by `POST /draft-transactions/approve-bundle` and by
+  `shares` on `POST /groups/{id}/shared-expenses`; a line of a payer's
+  bundle can no longer be Approved alone. English and Italian.
 
 - **Groups: what you record with a Member reaches them** (#146, slice of
   #138; ADR-0038, ADR-0039): a Transaction you record by hand on the

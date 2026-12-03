@@ -282,6 +282,159 @@ describe('the Shared Expense form', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
+  it('lets any Member be the payer', async () => {
+    const dialog = await openForm()
+
+    const payer = within(dialog).getByLabelText('Paid by')
+    expect(payer).toHaveValue('70')
+    expect(within(payer).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Ame (you)',
+      'Marco',
+      'Chiara',
+    ])
+  })
+
+  it('on behalf of another Member asks for no Wallet or Category and sends none', async () => {
+    createSharedExpenseMock.mockResolvedValue(group)
+    const dialog = await openForm()
+    fill(dialog, 'Amount (€)', '60')
+    fill(dialog, 'Date', '2026-12-01')
+    fill(dialog, 'Description', 'Dinner')
+    fill(dialog, 'Paid with', '1')
+    fill(dialog, 'Category of your share', '10')
+
+    fill(dialog, 'Paid by', '71')
+
+    expect(within(dialog).queryByLabelText('Paid with')).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Category of your share')).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent(
+      'Marco paid: no transaction is created on Save. Everyone it concerns, you included, receives a draft to approve.',
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(createSharedExpenseMock).toHaveBeenCalledWith('', 7, {
+        date: '2026-12-01',
+        amount: '60.00',
+        description: 'Dinner',
+        payerMemberId: 71,
+        memberIds: [70, 71, 72],
+        walletId: null,
+        categoryId: null,
+      }),
+    )
+  })
+
+  it('on behalf does not wait for me to say who a Member is', async () => {
+    createSharedExpenseMock.mockResolvedValue(group)
+    fetchGroupMock.mockResolvedValue({
+      ...group,
+      members: [...group.members, member(73, 'Luca', 3, null)],
+    })
+    const dialog = await openForm()
+    fill(dialog, 'Amount (€)', '40')
+    fill(dialog, 'Description', 'Taxi')
+    fill(dialog, 'Paid by', '72')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(createSharedExpenseMock).toHaveBeenCalled())
+    expect(createSharedExpenseMock.mock.calls[0][2]).toMatchObject({
+      payerMemberId: 72,
+      memberIds: [70, 71, 72, 73],
+    })
+  })
+
+  it('takes each Share typed by hand, for the Members given one', async () => {
+    createSharedExpenseMock.mockResolvedValue(group)
+    const dialog = await openForm()
+    fill(dialog, 'Amount (€)', '60')
+    fill(dialog, 'Date', '2026-12-01')
+    fill(dialog, 'Description', 'Dinner')
+    fill(dialog, 'Paid with', '1')
+
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'By amount' }))
+
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+    fill(dialog, 'Share of Ame', '45.50')
+    fill(dialog, 'Share of Chiara', '14,5')
+    expect(dialog).toHaveTextContent('Left to assign: €0.00')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(createSharedExpenseMock).toHaveBeenCalledWith('', 7, {
+        date: '2026-12-01',
+        amount: '60.00',
+        description: 'Dinner',
+        payerMemberId: 70,
+        memberIds: [70, 72],
+        shares: [
+          { memberId: 70, amount: '45.50' },
+          { memberId: 72, amount: '14.50' },
+        ],
+        walletId: 1,
+        categoryId: null,
+      }),
+    )
+  })
+
+  it('refuses typed Shares with a Field Error until they add up to the amount', async () => {
+    const dialog = await openForm()
+    fill(dialog, 'Amount (€)', '60')
+    fill(dialog, 'Description', 'Dinner')
+    fill(dialog, 'Paid with', '1')
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'By amount' }))
+    fill(dialog, 'Share of Ame', '30')
+    fill(dialog, 'Share of Marco', '20')
+    expect(dialog).toHaveTextContent('Left to assign: €10.00')
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'The shares add up to €50.00, not €60.00.',
+    )
+    expect(within(dialog).getByRole('group', { name: 'For' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+    expect(createSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a typed Share that is not an amount, and no Share at all', async () => {
+    const dialog = await openForm()
+    fill(dialog, 'Amount (€)', '60')
+    fill(dialog, 'Description', 'Dinner')
+    fill(dialog, 'Paid with', '1')
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'By amount' }))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Enter at least one share.')
+
+    fill(dialog, 'Share of Marco', 'half')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'Enter each share as an amount, or leave it empty.',
+    )
+    expect(createSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('speaks Italian for the payer and the typed Shares', async () => {
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />, { locale: 'it' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Nuova spesa condivisa' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nuova spesa condivisa' })
+
+    fill(dialog, 'Importo (€)', '60')
+    fill(dialog, 'Pagata da', '71')
+    expect(dialog).toHaveTextContent(
+      'Ha pagato Marco: al salvataggio non viene creata nessuna transazione. Tutti gli interessati, te incluso, ricevono una bozza da approvare.',
+    )
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Per importo' }))
+    fill(dialog, 'Quota di Ame', '10')
+    expect(dialog).toHaveTextContent('Da assegnare: €50.00')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salva' }))
+    expect(within(dialog).getByText('Le quote sommano a €10.00, non a €60.00.')).toBeInTheDocument()
+  })
+
   it('speaks Italian under Locale it', async () => {
     renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />, { locale: 'it' })
     fireEvent.click(await screen.findByRole('button', { name: 'Nuova spesa condivisa' }))

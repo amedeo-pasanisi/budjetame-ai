@@ -301,21 +301,33 @@ def _give_wallet_to_waiting_drafts(
     session: Session, account_id: int, member_id: int, wallet_id: int
 ) -> None:
     """Fill in the Contact Wallet of the Account's Drafts that came from a
-    Shared Expense the Member paid and had none: the Account had not named
-    that Wallet yet, or a Restore replaced it (issues #141, #150)."""
-    paid_by_member = select(SharedExpense.id).where(
-        SharedExpense.payer_member_id == member_id
+    Shared Expense, touch the Member's Contact Wallet and had none: the
+    Account had not named that Wallet yet, or a Restore replaced it (issues
+    #141, #150). It is the Wallet of an Expense the Member paid and the
+    destination of a Transfer for the Member's Share in a bundle the
+    Account paid (issue #142)."""
+    waiting = (
+        DraftTransaction.account_id == account_id,
+        DraftTransaction.origin == DraftOrigin.SHARED_EXPENSE.value,
+        DraftTransaction.contact_member_id == member_id,
     )
     session.execute(
         update(DraftTransaction)
         .where(
-            DraftTransaction.account_id == account_id,
-            DraftTransaction.origin == DraftOrigin.SHARED_EXPENSE.value,
+            *waiting,
             DraftTransaction.type == TransactionType.EXPENSE.value,
             DraftTransaction.wallet_id.is_(None),
-            DraftTransaction.shared_expense_id.in_(paid_by_member),
         )
         .values(wallet_id=wallet_id)
+    )
+    session.execute(
+        update(DraftTransaction)
+        .where(
+            *waiting,
+            DraftTransaction.type == TransactionType.TRANSFER.value,
+            DraftTransaction.destination_wallet_id.is_(None),
+        )
+        .values(destination_wallet_id=wallet_id)
     )
     # A mirrored Draft waits for the same answer (issue #146).
     mirror_service.give_wallet_to_waiting_drafts(

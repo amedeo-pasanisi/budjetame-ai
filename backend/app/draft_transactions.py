@@ -21,7 +21,13 @@ from app.models import (
     DraftTransaction,
     TransactionType,
 )
-from app.schemas import DraftTransactionOut, DraftTransactionWrite, TransactionCreate, TransactionOut
+from app.schemas import (
+    DraftBundleApprove,
+    DraftTransactionOut,
+    DraftTransactionWrite,
+    TransactionCreate,
+    TransactionOut,
+)
 from app.services import draft_transactions as draft_service
 from app.services import mirrors as mirror_service
 from app.services import scoping, transactions as transaction_service
@@ -66,6 +72,8 @@ def _draft_out(
         group_id=provenance.group_id if provenance is not None else None,
         group_name=provenance.group_name if provenance is not None else None,
         entered_by=entered_by,
+        contact_member_id=draft.contact_member_id,
+        contact_name=provenance.contact_name if provenance is not None else None,
         id=draft.id,
         type=TransactionType(draft.type) if draft.type is not None else None,
         amount=draft.amount,
@@ -146,6 +154,54 @@ def discard_draft_transaction(
     except draft_service.DraftRuleError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
     return Response(status_code=204)
+
+
+@router.post("/approve-bundle", response_model=list[TransactionOut], status_code=201)
+def approve_draft_bundle(
+    payload: DraftBundleApprove,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
+) -> list[TransactionOut]:
+    """Approve a bundle whole (issue #142, ADR-0039): every Draft one
+    Shared Expense means for the Account becomes a Transaction through the
+    ledger's create rules, and the Drafts are removed, in one database
+    transaction. The paying Wallet and the Category are sent once and
+    applied to every line that takes them. If any line is refused — no
+    paying Wallet, a frozen Wallet, a Member not yet given a Contact
+    Wallet — 422 with the message as `detail`, nothing is written and the
+    bundle stays for completion. A bundle of another Account, a missing
+    one and one already Approved answer 403, as does a foreign Wallet or
+    Category. Answers the Transactions, in the bundle's order."""
+    try:
+        transactions = draft_service.approve_bundle(
+            session,
+            account.id,
+            payload.bundle_key,
+            wallet_id=payload.wallet_id,
+            category_id=payload.category_id,
+        )
+    except scoping.NotOwned:
+        raise HTTPException(
+            status_code=403, detail="Bundle, Wallet or Category not found"
+        ) from None
+    except (
+        transaction_service.TransactionRuleError,
+        draft_service.DraftRuleError,
+    ) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    # The Account's side of the Shared Expense is now Approved: the Group's
+    # page shows that to everyone else in it (issue #148).
+    signal.shared_expense(transactions[0].shared_expense_id)
+    return [
+        _transaction_out(
+            session,
+            account,
+            transaction,
+            warning=_write_warning(session, account, transaction),
+        )
+        for transaction in transactions
+    ]
 
 
 @router.post("/{draft_id}/approve", response_model=TransactionOut, status_code=201)

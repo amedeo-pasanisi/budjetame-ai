@@ -32,13 +32,13 @@ from app.models import (
     GroupMember,
     RecurringCost,
     RecurringIncome,
-    SharedExpense,
     Transaction,
     TransactionType,
     Wallet,
+    WalletType,
 )
 from app.services import mirrors as mirror_service
-from app.services.scoping import owned_or_raise
+from app.services.scoping import NotOwned, owned_or_raise
 from app.services.transactions import TransactionRuleError, create_transaction
 
 # The fields a Draft carries, in the wire's order; the Assistant tools and
@@ -259,14 +259,116 @@ def _draft_as_create(draft: DraftTransaction) -> dict[str, Any]:
     }
 
 
-def _payer_name(session: Session, draft: DraftTransaction) -> str:
-    """The name of the Member who paid the Shared Expense behind a Draft."""
-    name = session.scalar(
-        select(GroupMember.name)
-        .join(SharedExpense, SharedExpense.payer_member_id == GroupMember.id)
-        .where(SharedExpense.id == draft.shared_expense_id)
+_PAYING_WALLET_MISSING = "Choose the Wallet you paid with"
+_PAYING_WALLET_IS_A_CONTACT = (
+    "The paying Wallet must be one of your own, not a Contact Wallet"
+)
+
+
+def _needs_paying_wallet(draft: DraftTransaction) -> bool:
+    """Whether the line is one of a payer's bundle (issue #142): their own
+    Expense, or a Transfer to another Member's Contact Wallet — both leave
+    a Wallet of the payer's own, chosen once for the bundle at Approve."""
+    return (
+        draft.type == TransactionType.TRANSFER.value
+        or draft.contact_member_id is None
     )
-    return name if name is not None else "the Member who paid"
+
+
+def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
+    """The Contact Wallet a line of a bundle touches, or
+    `TransactionRuleError` while the Account has not said which of its
+    Contact Wallets that Member is."""
+    wallet_id = (
+        draft.destination_wallet_id
+        if draft.type == TransactionType.TRANSFER.value
+        else draft.wallet_id
+    )
+    if wallet_id is None:
+        name = session.scalar(
+            select(GroupMember.name).where(GroupMember.id == draft.contact_member_id)
+        )
+        raise TransactionRuleError(
+            "Open the Group and say which of your Contact Wallets "
+            f"{name if name is not None else 'that Member'} is, then Approve"
+        )
+    return wallet_id
+
+
+def approve_bundle(
+    session: Session,
+    account_id: int,
+    bundle_key: str,
+    *,
+    wallet_id: int | None = None,
+    category_id: int | None = None,
+) -> list[Transaction]:
+    """Approve every Draft of one bundle — what one Shared Expense means
+    for the Account — whole, in one database transaction (issue #142,
+    ADR-0039). `wallet_id` is the paying Wallet, chosen once: the Wallet of
+    the payer's own Expense and the source of every Transfer; it must be
+    one of the Account's own, not a Contact Wallet. `category_id`, chosen
+    once too, goes on every Expense line (a Transfer carries none); left
+    out, each line keeps the Category set on its Draft. Every line goes
+    through the ledger's own `create_transaction`; if any is refused —
+    paying Wallet not chosen, a frozen Wallet, a Member whose Contact
+    Wallet the Account has not named — `TransactionRuleError`, nothing is
+    written and every Draft stays. A bundle that is not the Account's, or
+    already Approved, is `NotOwned`."""
+    drafts = list(
+        session.scalars(
+            select(DraftTransaction)
+            .where(
+                DraftTransaction.account_id == account_id,
+                DraftTransaction.bundle_key == bundle_key,
+            )
+            .order_by(DraftTransaction.id.asc())
+        )
+    )
+    if not drafts:
+        raise NotOwned()
+    try:
+        paying: Wallet | None = None
+        if any(_needs_paying_wallet(draft) for draft in drafts):
+            if wallet_id is None:
+                raise TransactionRuleError(_PAYING_WALLET_MISSING)
+            paying = owned_or_raise(session, Wallet, account_id, wallet_id)
+            if paying.type == WalletType.CONTACT.value:
+                raise TransactionRuleError(_PAYING_WALLET_IS_A_CONTACT)
+        transactions = []
+        for draft in drafts:
+            fields = _draft_as_create(draft)
+            if draft.type == TransactionType.TRANSFER.value:
+                assert paying is not None
+                fields["source_wallet_id"] = paying.id
+                fields["destination_wallet_id"] = _contact_wallet_or_raise(
+                    session, draft
+                )
+            else:
+                if draft.contact_member_id is not None:
+                    fields["wallet_id"] = _contact_wallet_or_raise(session, draft)
+                else:
+                    assert paying is not None
+                    fields["wallet_id"] = paying.id
+                if category_id is not None:
+                    fields["category_id"] = category_id
+            transactions.append(
+                create_transaction(
+                    session,
+                    account_id,
+                    commit=False,
+                    shared_expense_id=draft.shared_expense_id,
+                    **fields,
+                )
+            )
+            session.delete(draft)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    for transaction in transactions:
+        session.refresh(transaction)
+    return transactions
 
 
 def approve_draft(
@@ -293,9 +395,16 @@ def approve_draft(
     same rules; the form may complete it but not change its type, amount,
     date or Wallet (`DraftRuleError`), and the Transaction remembers the
     Shared Expense. While the Account has not said which Contact Wallet
-    the paying Member is, the Draft has no Wallet and cannot be Approved."""
+    the paying Member is, the Draft has no Wallet and cannot be Approved.
+    A line of a payer's bundle is never Approved alone (issue #142): the
+    bundle is Approved whole, through `approve_bundle`."""
     mirrored = mirror_service.is_mirror(draft)
     if _is_foreign(draft):
+        if draft.shared_expense_id is not None and _needs_paying_wallet(draft):
+            raise DraftRuleError(
+                "A bundle is Approved whole: choose the Wallet you paid with "
+                "and Approve it in one go"
+            )
         if override is not None:
             _check_fixed_fields(session, draft, override)
         if mirrored:
@@ -307,11 +416,8 @@ def approve_draft(
                     "Open the Group and say which of your Contact Wallets "
                     f"{who} is, then Approve"
                 )
-        elif draft.type == TransactionType.EXPENSE.value and draft.wallet_id is None:
-            raise TransactionRuleError(
-                "Open the Group and say which of your Contact Wallets "
-                f"{_payer_name(session, draft)} is, then Approve"
-            )
+        elif draft.shared_expense_id is not None:
+            _contact_wallet_or_raise(session, draft)
     fields = dict(override) if override is not None else _draft_as_create(draft)
     fields["shared_expense_id"] = draft.shared_expense_id
     try:

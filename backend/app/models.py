@@ -516,6 +516,14 @@ class DraftTransaction(Base):
     mirror_transaction_id: Mapped[int | None] = mapped_column(
         ForeignKey("transactions.id", ondelete="CASCADE"), index=True
     )
+    # The Member whose Contact Wallet a line of a bundle touches (issue
+    # #142): the Wallet of an Expense someone else paid, the destination of
+    # a payer's Transfer. None is the payer's own Expense. It outlives the
+    # Wallet reference, which a Restore or an unanswered "same person?"
+    # leaves empty, so the Wallet can be filled in when the Account names it.
+    contact_member_id: Mapped[int | None] = mapped_column(
+        ForeignKey("group_members.id", ondelete="CASCADE"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

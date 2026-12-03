@@ -519,6 +519,28 @@ async def test_approving_a_draft_from_a_shared_expense_signals_its_group(
     assert notifier.take() == [{ame.id, cleo.id}]
 
 
+async def test_approving_a_bundle_signals_its_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """A bundle Approved whole (issue #142) turns that side Approved: the
+    others in the Group are told, the Account that Approved is not."""
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    ame_wallet = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    expense = await _share_dinner(client, ame, group, ame_wallet)
+    assert expense.status_code == 201, expense.text
+    drafts = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    notifier.take()
+
+    approved = await client.post(
+        "/draft-transactions/approve-bundle",
+        json={"bundle_key": drafts[0]["bundle_key"]},
+        headers=bea.auth,
+    )
+    assert approved.status_code == 201, approved.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+
+
 async def test_deleting_an_account_signals_the_groups_it_was_in(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
@@ -723,6 +745,7 @@ SIGNALLING = {
     # Transaction, and for one's own Draft Approved onto a Member's Contact
     # Wallet (issue #146).
     ("POST", "/draft-transactions/{draft_id}/approve"),
+    ("POST", "/draft-transactions/approve-bundle"),
     ("DELETE", "/auth/me"),
     # Only when the Transaction is mirrored to another Account (issue #146):
     # recorded on a claimed Member's Contact Wallet, deleted while its

@@ -3,13 +3,16 @@ import { useIntl } from 'react-intl'
 import {
   formatLedgerDate,
   type Category,
+  type DraftBundleChoices,
   type DraftTransaction,
   type Wallet,
 } from './api'
+import { DraftBundleCard } from './DraftBundleCard'
 import {
   draftIsForeign,
   draftIsMirror,
   draftIsTransfer,
+  draftItems,
   draftSignedAmount,
 } from './draftTransactions'
 import { descriptionText } from './transactions'
@@ -25,10 +28,12 @@ import { descriptionText } from './transactions'
  * taps — the screen owns the calls and the form. Rendered only when there
  * is at least one Draft; no tab badge (ADR-0036).
  *
- * A Draft that came from a Shared Expense (issue #141, ADR-0039) says so:
- * the Group, the Member who entered it, and that it has no Discard — it is
- * Approved or it stays, and whoever disagrees talks to that Member. Its
- * Edit opens the form to set what is the Account's own, the Category.
+ * A Draft that came from another person (ADR-0039) says so: the Group,
+ * the Member who entered it, and that it has no Discard — it is Approved
+ * or it stays, and whoever disagrees talks to that Member. The Drafts one
+ * Shared Expense means for the Account are one bundle and one card
+ * (issue #142, `DraftBundleCard`), Approved whole; any other foreign Draft
+ * is a row whose Edit opens the form to set what is the Account's own.
  *
  * A Draft that mirrors a Transaction another person recorded with the
  * Account (issue #146) names that person instead of a Group and says that
@@ -39,6 +44,7 @@ export function DraftTransactionsBlock({
   categories,
   error,
   onApprove,
+  onApproveBundle,
   onEdit,
   onDiscard,
 }: {
@@ -49,11 +55,15 @@ export function DraftTransactionsBlock({
    * when none. */
   error: string | null
   onApprove: (draft: DraftTransaction) => void
+  /** Approve a bundle whole, with the paying Wallet and the Category
+   * chosen once on its card; rejects when the server refuses it. */
+  onApproveBundle: (bundleKey: string, choices: DraftBundleChoices) => Promise<void>
   onEdit: (draft: DraftTransaction) => void
   onDiscard: (draft: DraftTransaction) => void
 }) {
   const { formatMessage } = useIntl()
   if (drafts.length === 0) return null
+  const items = draftItems(drafts)
 
   const missing = (id: string) => (
     <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
@@ -91,13 +101,26 @@ export function DraftTransactionsBlock({
     >
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-indigo-900">
-          {formatMessage({ id: 'drafts.title' })} ({drafts.length})
+          {formatMessage({ id: 'drafts.title' })} ({items.length})
         </h3>
         <p className="truncate text-xs text-indigo-700">{formatMessage({ id: 'drafts.hint' })}</p>
       </div>
       {error !== null && <p className="mt-2 text-sm text-red-600">{error}</p>}
       <ul className="mt-2 space-y-2">
-        {drafts.map((draft) => {
+        {items.map((item) => {
+          if (item.bundleKey !== null) {
+            return (
+              <DraftBundleCard
+                key={item.bundleKey}
+                bundleKey={item.bundleKey}
+                drafts={item.drafts}
+                wallets={wallets}
+                categories={categories}
+                onApprove={onApproveBundle}
+              />
+            )
+          }
+          const draft = item.drafts[0]
           const amount = draftSignedAmount(draft)
           const foreign = draftIsForeign(draft)
           const enteredBy = draft.entered_by ?? null

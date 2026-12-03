@@ -1,5 +1,5 @@
-"""Shared Expense rules (issue #141, ADR-0039). Called by the HTTP layer;
-never from tests.
+"""Shared Expense rules (issues #141, #142, ADR-0039). Called by the HTTP
+layer; never from tests.
 
 A Shared Expense is shared data: who paid, how much, and each Member's
 Share. It never writes into a ledger by itself. Writing one brings the side
@@ -11,8 +11,11 @@ of every Account in the Group in line, in one database transaction:
   Expense on the payer's Contact Wallet;
 - `_sync_side` turns that into rows for one Account: Transactions at once
   when it is that Account's own hand (the author who paid picks the Wallet
-  and Category in the form), a Draft Transaction otherwise — nothing
-  another Account does ever creates a Transaction (ADR-0039).
+  and Category in the form), Draft Transactions otherwise — nothing
+  another Account does ever creates a Transaction (ADR-0039). Entered on
+  behalf of another Member, that goes for the author too: nobody's ledger
+  is written on Save, and the paying Account gets its bundle as Drafts
+  it Approves whole (`draft_transactions.approve_bundle`, issue #142).
 
 Money is split in integer cents and stored in the ledger's own
 representation; Shares always sum to the amount.
@@ -73,12 +76,14 @@ class SharedExpenseView:
 @dataclass(frozen=True)
 class DraftProvenance:
     """What a Draft that came from a Shared Expense says about where it
-    came from: the Group, and the Member who entered it — a name, never an
-    Account (ADR-0037)."""
+    came from: the Group, the Member who entered it — a name, never an
+    Account (ADR-0037) — and the name of the Member whose Contact Wallet
+    the line touches, None for the payer's own Expense (issue #142)."""
 
     group_id: int
     group_name: str
     entered_by: str | None
+    contact_name: str | None = None
 
 
 def bundle_key(shared_expense_id: int) -> str:
@@ -236,9 +241,11 @@ def _sync_side(
         else DraftPurpose.REMOVAL
     )
     for line in want:
-        # A Contact Wallet the Account has not named yet (an unresolved
-        # Member) is left missing: `group_service` fills it in when the
-        # Account answers. Another Account's write never creates a Wallet.
+        # The payer's own Wallet is theirs to choose, once for the whole
+        # bundle, at Approve (issue #142): it stays empty here. A Contact
+        # Wallet the Account has not named yet (an unresolved Member) is
+        # left missing too: `group_service` fills it in when the Account
+        # answers. Another Account's write never creates a Wallet.
         contact_wallet_id = (
             contacts.get(line.contact_member_id)
             if line.contact_member_id is not None
@@ -254,6 +261,7 @@ def _sync_side(
                 wallet_id=None if is_transfer else contact_wallet_id,
                 destination_wallet_id=contact_wallet_id if is_transfer else None,
                 description=shared_expense.description,
+                contact_member_id=line.contact_member_id,
                 origin=DraftOrigin.SHARED_EXPENSE.value,
                 shared_expense_id=shared_expense.id,
                 bundle_key=bundle_key(shared_expense.id),
@@ -271,18 +279,22 @@ def create_shared_expense(
     amount: Decimal,
     description: str,
     payer_member_id: int,
-    member_ids: list[int],
+    member_ids: list[int] | None = None,
+    typed_shares: dict[int, Decimal] | None = None,
     wallet_id: int | None = None,
     category_id: int | None = None,
 ) -> SharedExpense:
-    """Enter a Shared Expense the author paid, split equally among
-    `member_ids` (issue #141) — the author in or out. In one database
-    transaction: the Shared Expense and its Shares, the author's own
-    Transactions on `wallet_id` with `category_id`, and a Draft Transaction
-    for every other Account it was for. A Member of another Group is
-    `NotInGroup`; a foreign Wallet or Category `scoping.NotOwned`; a rule of
-    the ledger the author's Transactions break `TransactionRuleError`. On
-    any of them nothing is written."""
+    """Enter a Shared Expense any Member paid (issues #141, #142), split
+    equally among `member_ids` or as `typed_shares` (Member id to Share),
+    which must sum exactly to the amount — the payer in or out either way.
+    In one database transaction: the Shared Expense, its Shares, and every
+    claiming Account's side. When the author paid, their own Transactions
+    are written on `wallet_id` with `category_id`; entered on someone's
+    behalf, nothing is written to any ledger and the author too gets a
+    Draft (`wallet_id` and `category_id` are then not used). A Member of
+    another Group is `NotInGroup`; a foreign Wallet or Category
+    `scoping.NotOwned`; a rule of the ledger the author's Transactions
+    break `TransactionRuleError`. On any of them nothing is written."""
     try:
         group_service.lock_group(session, group)
         members = {
@@ -293,20 +305,21 @@ def create_shared_expense(
                 .order_by(GroupMember.position)
             )
         }
-        for member_id in (payer_member_id, *member_ids):
+        chosen = set(typed_shares if typed_shares is not None else member_ids or ())
+        for member_id in (payer_member_id, *chosen):
             if member_id not in members:
                 raise group_service.NotInGroup()
         author = next(m for m in members.values() if m.account_id == account_id)
-        if payer_member_id != author.id:
-            raise SharedExpenseRuleError(
-                "A Shared Expense is entered by the Member who paid it"
-            )
-        chosen = set(member_ids)
         if not chosen:
             raise SharedExpenseRuleError("Choose at least one Member it was for")
         in_order = [member_id for member_id in members if member_id in chosen]
-        shares = split_equally(amount, in_order)
-        if any(share == 0 for share in shares.values()):
+        if typed_shares is not None:
+            if sum(typed_shares.values()) != amount:
+                raise SharedExpenseRuleError("The Shares must sum to the amount")
+            shares = {member_id: typed_shares[member_id] for member_id in in_order}
+        else:
+            shares = split_equally(amount, in_order)
+        if any(share <= 0 for share in shares.values()):
             raise SharedExpenseRuleError(
                 "The amount is too small to give every Member a Share"
             )
@@ -382,10 +395,10 @@ def draft_provenance(
     """For each Draft that came from a Shared Expense (by Draft id): the
     Group it belongs to and the name of the Member who entered it — whom to
     talk to, since such a Draft has no Discard (ADR-0039)."""
-    by_expense: dict[int, list[int]] = {}
+    by_expense: dict[int, list[DraftTransaction]] = {}
     for draft in drafts:
         if draft.shared_expense_id is not None:
-            by_expense.setdefault(draft.shared_expense_id, []).append(draft.id)
+            by_expense.setdefault(draft.shared_expense_id, []).append(draft)
     if not by_expense:
         return {}
     rows = session.execute(
@@ -394,10 +407,31 @@ def draft_provenance(
         .outerjoin(GroupMember, GroupMember.id == SharedExpense.entered_by_member_id)
         .where(SharedExpense.id.in_(by_expense))
     ).all()
+    contact_ids = {
+        draft.contact_member_id
+        for draft in drafts
+        if draft.contact_member_id is not None
+    }
+    contact_names = dict(
+        session.execute(
+            select(GroupMember.id, GroupMember.name).where(
+                GroupMember.id.in_(contact_ids)
+            )
+        )
+        .tuples()
+        .all()
+    )
     provenance: dict[int, DraftProvenance] = {}
     for shared_expense_id, group_id, group_name, entered_by in rows:
-        for draft_id in by_expense[shared_expense_id]:
-            provenance[draft_id] = DraftProvenance(
-                group_id=group_id, group_name=group_name, entered_by=entered_by
+        for draft in by_expense[shared_expense_id]:
+            provenance[draft.id] = DraftProvenance(
+                group_id=group_id,
+                group_name=group_name,
+                entered_by=entered_by,
+                contact_name=(
+                    contact_names.get(draft.contact_member_id)
+                    if draft.contact_member_id is not None
+                    else None
+                ),
             )
     return provenance

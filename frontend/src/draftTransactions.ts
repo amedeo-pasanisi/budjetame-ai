@@ -36,6 +36,34 @@ export function draftOwnTransferLeg(draft: DraftTransaction): 'source' | 'destin
   return null
 }
 
+/** One entry of the Drafts block: a Draft on its own (`bundleKey` null),
+ * or the bundle of Drafts one Shared Expense means for the Account. */
+export type DraftItem = { bundleKey: string | null; drafts: DraftTransaction[] }
+
+/** The Drafts as the block shows them (issue #142, ADR-0039): the Drafts
+ * of one Shared Expense gathered into one bundle, placed where its first
+ * line stands, the lines in the order given; every other Draft alone. */
+export function draftItems(drafts: DraftTransaction[]): DraftItem[] {
+  const items: DraftItem[] = []
+  const bundles = new Map<string, DraftItem>()
+  for (const draft of drafts) {
+    const key = draft.origin === 'shared_expense' ? (draft.bundle_key ?? null) : null
+    if (key === null) {
+      items.push({ bundleKey: null, drafts: [draft] })
+      continue
+    }
+    const bundle = bundles.get(key)
+    if (bundle !== undefined) {
+      bundle.drafts.push(draft)
+      continue
+    }
+    const created = { bundleKey: key, drafts: [draft] }
+    bundles.set(key, created)
+    items.push(created)
+  }
+  return items
+}
+
 /** True when the Draft's Wallet side is a Transfer's two legs rather than
  * one Wallet: the type says so, or — type unknown — a leg was caught. */
 export function draftIsTransfer(draft: DraftTransaction): boolean {
