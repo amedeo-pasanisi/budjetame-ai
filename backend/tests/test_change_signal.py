@@ -573,6 +573,11 @@ SIGNALLING = {
     # Only for a Draft that came from a Shared Expense.
     ("POST", "/draft-transactions/{draft_id}/approve"),
     ("POST", "/draft-transactions/approve-bundle"),
+    # A Draft Shared Expense entering its Group (issue #149). Only the
+    # Assistant writes one, so who is signalled — and that nobody is before
+    # Approve — is asserted with the scripted model and a recording
+    # notifier in test_draft_shared_expenses.py.
+    ("POST", "/draft-shared-expenses/{draft_id}/approve"),
     ("DELETE", "/auth/me"),
 }
 
@@ -592,6 +597,9 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("DELETE", "/categories/{category_id}"),
     ("PATCH", "/categories/{category_id}"),
     ("POST", "/categories/{category_id}/merge"),
+    # A Draft Shared Expense is its author's own until Approve (issue #149).
+    ("DELETE", "/draft-shared-expenses/{draft_id}"),
+    ("PATCH", "/draft-shared-expenses/{draft_id}"),
     ("POST", "/draft-transactions"),
     ("DELETE", "/draft-transactions/{draft_id}"),
     ("PATCH", "/draft-transactions/{draft_id}"),
