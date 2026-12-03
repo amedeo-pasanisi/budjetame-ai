@@ -155,6 +155,45 @@ def claims_member(session: Session, account_id: int, group: Group) -> bool:
     )
 
 
+def others_in_group(session: Session, group_id: int, account_id: int) -> list[int]:
+    """The other Accounts that claim a Member of the Group: who sees what
+    `account_id` writes in it, and so who the live signal tells (issue
+    #148). Never leaves the server — no response carries an Account id."""
+    return list(
+        session.scalars(
+            select(GroupMember.account_id).where(
+                GroupMember.group_id == group_id,
+                GroupMember.account_id.is_not(None),
+                GroupMember.account_id != account_id,
+            )
+        )
+    )
+
+
+def group_id_of_shared_expense(session: Session, shared_expense_id: int) -> int | None:
+    """The Group a Shared Expense belongs to, for the live signal (issue
+    #148): a write on one Account's side of it is seen on the Group's page."""
+    return session.scalar(
+        select(SharedExpense.group_id).where(SharedExpense.id == shared_expense_id)
+    )
+
+
+def accounts_sharing_a_group(session: Session, account_id: int) -> set[int]:
+    """Every other Account that claims a Member in any Group `account_id`
+    is in: who sees it when the Account's claims all change at once — it is
+    deleted (issue #148)."""
+    mine = select(GroupMember.group_id).where(GroupMember.account_id == account_id)
+    return set(
+        session.scalars(
+            select(GroupMember.account_id).where(
+                GroupMember.group_id.in_(mine),
+                GroupMember.account_id.is_not(None),
+                GroupMember.account_id != account_id,
+            )
+        )
+    )
+
+
 def create_group(
     session: Session, account_id: int, *, name: str, member_name: str
 ) -> Group:

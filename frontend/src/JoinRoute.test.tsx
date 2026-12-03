@@ -51,6 +51,7 @@ vi.mock('./api', async () => {
     fetchAccountLanguage: vi.fn(async () => 'en'),
     updateAccountLanguage: vi.fn(async () => undefined),
     // The shell.
+    openChangeStream: vi.fn(() => () => {}),
     fetchAssistantSettings: vi.fn(async () => ({
       configured: false,
       provider: null,
