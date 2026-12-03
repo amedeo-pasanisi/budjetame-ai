@@ -19,6 +19,7 @@ from app.changes import router as changes_router
 from app.categories import router as categories_router
 from app.config import settings
 from app.dashboard import router as dashboard_router
+from app.draft_shared_expenses import router as draft_shared_expenses_router
 from app.draft_transactions import router as draft_transactions_router
 from app.db import check_connection, create_db_engine
 from app.google_auth import GoogleIdTokenVerifier, GoogleVerifier
@@ -119,6 +120,7 @@ def create_app(
     app.include_router(backup_router)
     app.include_router(assistant_settings_router)
     app.include_router(draft_transactions_router)
+    app.include_router(draft_shared_expenses_router)
     app.include_router(assistant_models_router)
     app.include_router(assistant_router)
     app.include_router(changes_router)
