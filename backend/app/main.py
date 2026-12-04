@@ -14,6 +14,8 @@ import app.assistant_anthropic
 import app.assistant_openai_compatible
 from app.assistant_settings import router as assistant_settings_router
 from app.auth import router as auth_router
+from app.change_notifier import ChangeNotifier, InProcessChangeNotifier
+from app.changes import router as changes_router
 from app.categories import router as categories_router
 from app.config import settings
 from app.contact_links import invitations_router as contact_invitations_router
@@ -48,6 +50,7 @@ def create_app(
     assistant_model_factory: AssistantModelFactory | None = None,
     assistant_bounds: AssistantBounds | None = None,
     assistant_clock: Clock | None = None,
+    change_notifier: ChangeNotifier | None = None,
 ) -> FastAPI:
     """Build the application. `database_url` and the seed credentials override
     settings for tests; `google_client_id`/`google_verifier` override the
@@ -59,7 +62,9 @@ def create_app(
     #128: a scripted fake in tests, the per-provider adapter lookup
     otherwise), and `assistant_bounds`/`assistant_clock` the Assistant's
     per-Account bounds and the clock its turn budget is measured on (issue
-    #129: the settings and the system clock otherwise)."""
+    #129: the settings and the system clock otherwise), and
+    `change_notifier` the live signal's seam (issue #159, ADR-0040: a
+    recording fake in tests, the in-process notifier otherwise)."""
     app = FastAPI(title="Budjetame API", version="0.1.0")
     # A broken rule that names itself is answered with its code (issue #152).
     app.add_exception_handler(RuleViolation, rule_violation_handler)
@@ -96,6 +101,8 @@ def create_app(
         clock=assistant_clock or SystemClock(),
     )
 
+    app.state.change_notifier = change_notifier or InProcessChangeNotifier()
+
     seed_account(
         app.state.sessionmaker,
         seed_email or settings.seed_account_email,
@@ -117,6 +124,7 @@ def create_app(
     app.include_router(draft_transactions_router)
     app.include_router(assistant_models_router)
     app.include_router(assistant_router)
+    app.include_router(changes_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:
