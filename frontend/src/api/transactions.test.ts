@@ -7,7 +7,9 @@ import {
   createTransaction,
   fetchTransactions,
   PAGE_LIMIT,
+  undoTransaction,
   updateTransaction,
+  type Transaction,
 } from './transactions'
 
 vi.mock('./transport', () => ({
@@ -177,5 +179,23 @@ describe('updateTransaction', () => {
         json: expect.objectContaining({ place_name: null, place_id: null }),
       }),
     )
+  })
+})
+
+describe('undoTransaction', () => {
+  const undoBody = async (kept: object) => {
+    requestMock.mockResolvedValue(jsonResponse(transaction))
+    await undoTransaction('token', { ...transaction, ...kept } as Transaction)
+    return requestMock.mock.calls[0][1].json
+  }
+
+  it('sends back the mark of a Transfer the Shared Expense form wrote (issue #153)', async () => {
+    expect(await undoBody({ type: 'transfer', is_share: true })).toMatchObject({
+      is_share: true,
+    })
+  })
+
+  it('restores a Transaction that never carried the mark as one typed by hand', async () => {
+    expect(await undoBody({})).toMatchObject({ is_share: false })
   })
 })

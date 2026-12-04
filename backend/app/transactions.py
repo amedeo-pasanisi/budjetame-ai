@@ -112,6 +112,7 @@ def _transaction_out(
         longitude=fmt_coord(transaction.longitude),
         place_name=transaction.place_name,
         place_id=transaction.place_id,
+        is_share=transaction.is_share,
         warning=warning,
         created_at=transaction.created_at,
     )
@@ -572,6 +573,7 @@ def undo_transaction(
             longitude=payload.longitude,
             place_name=payload.place_name,
             place_id=payload.place_id,
+            is_share=payload.is_share,
         )
     except scoping.NotOwned:
         raise HTTPException(

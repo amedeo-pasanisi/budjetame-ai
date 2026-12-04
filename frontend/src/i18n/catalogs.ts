@@ -203,6 +203,29 @@ export const enMessages = {
   'txForm.recurringIncome': 'Recurring Income',
   'txForm.paysOccurrence': 'Pays the occurrence of {date}.',
   'txForm.negativeCashWarning': 'This will make your Cash wallet negative.',
+  'txForm.type.sharedExpense': 'Shared expense',
+
+  // -- Shared Expense form (ADR-0040) --
+  'sharedExpenseForm.wallet': 'Paid with',
+  'sharedExpenseForm.wallet.choose': 'Choose a wallet…',
+  'sharedExpenseForm.people': 'For',
+  'sharedExpenseForm.people.hint': 'Split equally among the people you tick. Untick yourself for something you paid entirely for others.',
+  'sharedExpenseForm.me': 'Me',
+  'sharedExpenseForm.noContacts': 'You have no active Contact wallet yet: create one in the Wallets tab.',
+  'sharedExpenseForm.category': 'Category of your share',
+  'sharedExpenseForm.hint': 'Save writes an expense for your share and a transfer to each contact for theirs.',
+  'sharedExpenseForm.hint.withoutMe': 'Save writes a transfer to each contact for their share.',
+  'sharedExpenseForm.validation.contacts': 'Tick at least one contact.',
+  'sharedExpenseForm.validation.tooSmall': 'The amount is too small to give everyone a cent.',
+  'sharedExpenseForm.error.save': 'Could not save the shared expense.',
+
+  // -- Rule errors — a refused write, said by the code the server names it with --
+  'rule.paying_wallet.missing': 'Choose the wallet you paid with.',
+  'rule.paying_wallet.contact': 'The wallet you paid with must be one of your own, not a Contact wallet.',
+  'rule.shared_expense.no_contacts': 'Choose at least one Contact wallet it was also for.',
+  'rule.shared_expense.not_a_contact': 'A shared expense is split with Contact wallets only.',
+  'rule.shared_expense.amount_too_small': 'The amount is too small to give everyone a cent.',
+  'rule.wallet.frozen': 'One of the wallets involved is frozen: frozen wallets are read-only.',
 
   // -- Wallets screen --
   'wallets.title': 'Wallets',
@@ -840,6 +863,29 @@ export const itMessages: Record<string, string> = {
   'txForm.recurringIncome': 'Entrata ricorrente',
   'txForm.paysOccurrence': 'Paga l\'occorrenza del {date}.',
   'txForm.negativeCashWarning': 'Questo renderà negativo il tuo portafoglio Contanti.',
+  'txForm.type.sharedExpense': 'Spesa condivisa',
+
+  // -- Shared Expense form (ADR-0040) --
+  'sharedExpenseForm.wallet': 'Pagata con',
+  'sharedExpenseForm.wallet.choose': 'Scegli un portafoglio…',
+  'sharedExpenseForm.people': 'Per',
+  'sharedExpenseForm.people.hint': 'Divisa in parti uguali tra le persone che selezioni. Togli la spunta da te per qualcosa che hai pagato interamente per altri.',
+  'sharedExpenseForm.me': 'Io',
+  'sharedExpenseForm.noContacts': 'Non hai ancora un portafoglio Contatto attivo: creane uno nella scheda Portafogli.',
+  'sharedExpenseForm.category': 'Categoria della tua quota',
+  'sharedExpenseForm.hint': 'Al salvataggio vengono create una spesa per la tua quota e un trasferimento a ogni contatto per la sua.',
+  'sharedExpenseForm.hint.withoutMe': 'Al salvataggio viene creato un trasferimento a ogni contatto per la sua quota.',
+  'sharedExpenseForm.validation.contacts': 'Seleziona almeno un contatto.',
+  'sharedExpenseForm.validation.tooSmall': 'L\'importo è troppo piccolo per dare un centesimo a ciascuno.',
+  'sharedExpenseForm.error.save': 'Impossibile salvare la spesa condivisa.',
+
+  // -- Rule errors --
+  'rule.paying_wallet.missing': 'Scegli il portafoglio con cui hai pagato.',
+  'rule.paying_wallet.contact': 'Il portafoglio con cui hai pagato deve essere uno dei tuoi, non un portafoglio Contatto.',
+  'rule.shared_expense.no_contacts': 'Scegli almeno un portafoglio Contatto per cui era anche la spesa.',
+  'rule.shared_expense.not_a_contact': 'Una spesa condivisa si divide solo con portafogli Contatto.',
+  'rule.shared_expense.amount_too_small': 'L\'importo è troppo piccolo per dare un centesimo a ciascuno.',
+  'rule.wallet.frozen': 'Uno dei portafogli coinvolti è congelato: i portafogli congelati sono in sola lettura.',
 
   // -- Wallets screen --
   'wallets.title': 'Portafogli',

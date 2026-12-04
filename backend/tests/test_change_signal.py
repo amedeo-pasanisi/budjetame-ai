@@ -357,6 +357,9 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/recurring-incomes/{definition_id}/freeze"),
     ("PUT", "/recurring-incomes/{definition_id}/occurrences/{occurrence_date}"),
     ("POST", "/recurring-incomes/{definition_id}/unfreeze"),
+    # Writes the caller's own ledger only until its Transfers are mirrored
+    # (issue #157), which moves it up.
+    ("POST", "/shared-expenses"),
     ("POST", "/transactions"),
     ("POST", "/transactions/undo"),
     ("DELETE", "/transactions/{transaction_id}"),

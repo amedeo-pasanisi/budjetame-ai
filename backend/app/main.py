@@ -31,6 +31,7 @@ from app.recurring import costs_router as recurring_costs_router
 from app.recurring import incomes_router as recurring_incomes_router
 from app.rule_errors import RuleViolation, rule_violation_handler
 from app.seed import seed_account
+from app.shared_expenses import router as shared_expenses_router
 from app.transactions import router as transactions_router
 from app.wallets import router as wallets_router
 
@@ -115,6 +116,7 @@ def create_app(
     app.include_router(contact_invitations_router)
     app.include_router(categories_router)
     app.include_router(transactions_router)
+    app.include_router(shared_expenses_router)
     app.include_router(dashboard_router)
     app.include_router(imports_router)
     app.include_router(recurring_costs_router)

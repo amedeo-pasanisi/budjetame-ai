@@ -749,7 +749,9 @@ class TransactionOut(BaseModel):
     `recurring_income_id` is the optional Recurring Income link (issue #61);
     `occurrence_date` is the Occurrence (its own date) the link paid at link
     time — stored, never recomputed. All three are null when the Transaction
-    carries no link."""
+    carries no link. `is_share` is true on a Transfer the Shared Expense
+    form wrote (issue #153, ADR-0040): no screen shows it — a client only
+    keeps it to send it back on Undo."""
 
     id: int
     type: TransactionType
@@ -767,6 +769,7 @@ class TransactionOut(BaseModel):
     longitude: str | None
     place_name: str | None
     place_id: str | None
+    is_share: bool = False
     warning: bool
     created_at: datetime
 
@@ -774,6 +777,51 @@ class TransactionOut(BaseModel):
     @classmethod
     def _amount_in_euros(cls, value: Decimal) -> Decimal:
         return value.quantize(Decimal("0.01"))
+
+
+class SharedExpenseCreate(BaseModel):
+    """Save the Shared Expense form when the user paid, split equally
+    (issue #153, ADR-0040): the day (Europe/Rome), the euro amount, a
+    Description, the Wallet the user paid with, the Category of the user's
+    own Share, the Contact Wallets it was also for — in the order the form
+    lists them, which is the order the leftover cents follow, the user
+    first — and whether the user is included. `wallet_id` is optional here
+    so that a missing one is refused by its rule, with a code, like the
+    other rules of the form."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    date: str
+    amount: Decimal = Field(gt=0, le=_MAX_AMOUNT, decimal_places=2)
+    description: str | None = Field(default=None, max_length=500)
+    wallet_id: int | None = None
+    category_id: int | None = None
+    contact_wallet_ids: list[int] = Field(max_length=100)
+    include_me: bool = True
+
+    @field_validator("date")
+    @classmethod
+    def _date_is_a_rome_day(cls, value: str) -> str:
+        return _valid_rome_day(value)
+
+    @field_validator("contact_wallet_ids")
+    @classmethod
+    def _each_contact_once(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("A Contact Wallet can be ticked only once")
+        return value
+
+
+class SharedExpenseOut(BaseModel):
+    """What Save wrote (issue #153): the ordinary Transactions, the user's
+    own Expense first when there is one, then one Transfer per Contact
+    Wallet in the form's order. `warning` is the Cash negative-Balance
+    indicator of the write, the same the Transaction endpoint gives: true
+    when it left the paying Cash Wallet negative; each Transaction carries
+    it too."""
+
+    transactions: list[TransactionOut]
+    warning: bool
 
 
 class TransactionPage(BaseModel):
@@ -963,7 +1011,10 @@ class TransactionUndoRequest(BaseModel):
     `occurrence_date` is the original Occurrence pin, restored exactly so
     the undo of a linked Transaction pays the same Occurrence the original
     paid — and fails with a specific message when that Occurrence was
-    already paid by another Transaction in the window.
+    already paid by another Transaction in the window. `is_share` is the
+    mark of a Transfer the Shared Expense form wrote (issue #153), sent
+    back as it was received; a client that knows nothing of it restores a
+    Transfer typed by hand.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -988,6 +1039,7 @@ class TransactionUndoRequest(BaseModel):
     place_id: str | None = Field(
         default=None, min_length=1, max_length=_MAX_PLACE_LENGTH
     )
+    is_share: bool = False
 
     @field_validator("date")
     @classmethod

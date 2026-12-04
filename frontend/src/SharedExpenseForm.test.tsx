@@ -1,0 +1,386 @@
+/** Shared Expense in the Transaction form (issue #153, ADR-0040): the
+ * fourth choice of the Type picker, in both Locales; the equal split
+ * previewed to the cent; Save sending the form's content once; the Field
+ * Errors; and a refused Save said from the catalog. The API barrel is
+ * mocked; the form is reached the way the user reaches it, through the
+ * Transaction form. */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+
+import { renderWithIntl } from './test/renderWithIntl'
+
+import { TransactionForm } from './TransactionForm'
+import type { Category, SharedExpenseResult, Transaction, Wallet } from './api'
+
+vi.mock('./api', () => ({
+  ApiError: class ApiError extends Error {},
+  TOKEN_KEY: 'budjetame.token',
+  apiErrorMessage: () => 'Could not save the transaction.',
+  formatEuros: (value: string) => `€${value}`,
+  createTransaction: vi.fn(),
+  updateTransaction: vi.fn(),
+  deleteTransaction: vi.fn(),
+  saveSharedExpense: vi.fn(),
+}))
+
+vi.mock('./MapPicker', () => ({ MapPicker: () => <div data-testid="map-picker" /> }))
+
+import { createTransaction, saveSharedExpense } from './api'
+
+const saveSharedExpenseMock = vi.mocked(saveSharedExpense)
+const createTransactionMock = vi.mocked(createTransaction)
+
+const aWallet = (id: number, name: string, type: Wallet['type'], extra: Partial<Wallet> = {}) => ({
+  id,
+  name,
+  type,
+  balance: '0.00',
+  frozen: false,
+  created_at: '2026-01-01T00:00:00Z',
+  ...extra,
+})
+
+const checking = aWallet(5, 'Checking', 'checking', { balance: '200.00' })
+const cash = aWallet(1, 'Cash', 'cash', { balance: '50.00' })
+const chicca = aWallet(3, 'Chicca', 'contact')
+const marco = aWallet(4, 'Marco', 'contact')
+const frozenBank = aWallet(6, 'Old bank', 'checking', { frozen: true })
+const frozenContact = aWallet(7, 'Old friend', 'contact', { frozen: true })
+
+const food: Category = {
+  id: 11,
+  name: 'Food',
+  type: 'expense',
+  color: '#ef4444',
+  icon: null,
+} as Category
+const salary = { ...food, id: 12, name: 'Salary', type: 'income' } as Category
+
+const written: SharedExpenseResult = { transactions: [], warning: false }
+
+const editing: Transaction = {
+  id: 7,
+  type: 'expense',
+  amount: '4.50',
+  date: '2026-08-01',
+  wallet_id: 5,
+  source_wallet_id: null,
+  destination_wallet_id: null,
+  category_id: null,
+  recurring_cost_id: null,
+  recurring_income_id: null,
+  occurrence_date: null,
+  description: null,
+  latitude: null,
+  longitude: null,
+  place_name: null,
+  place_id: null,
+  warning: false,
+  created_at: '2026-08-01T10:00:00Z',
+}
+
+beforeEach(() => {
+  saveSharedExpenseMock.mockReset()
+  saveSharedExpenseMock.mockResolvedValue(written)
+  createTransactionMock.mockReset()
+})
+
+function renderForm({
+  wallets = [checking, cash, chicca, marco],
+  locale = 'en',
+  onSharedExpenseSaved = vi.fn() as ((result: SharedExpenseResult) => void) | undefined,
+  ...props
+}: {
+  wallets?: Wallet[]
+  locale?: string
+  onSharedExpenseSaved?: (result: SharedExpenseResult) => void
+  editing?: Transaction | null
+  initialValues?: { amount: string } | null
+} = {}) {
+  renderWithIntl(
+    <TransactionForm
+      wallets={wallets}
+      categories={[food, salary]}
+      recurringCosts={[]}
+      recurringIncomes={[]}
+      editing={null}
+      onSaved={() => {}}
+      onSharedExpenseSaved={onSharedExpenseSaved}
+      onDeleted={() => {}}
+      onCancel={() => {}}
+      onAddCategory={() => {}}
+      categoryToSelect={null}
+      onAddWallet={() => {}}
+      walletToSelect={null}
+      onAddRecurringCost={() => {}}
+      recurringCostToSelect={null}
+      onAddRecurringIncome={() => {}}
+      recurringIncomeToSelect={null}
+      {...props}
+    />,
+    { locale },
+  )
+  return { onSharedExpenseSaved }
+}
+
+const pickSharedExpense = () =>
+  fireEvent.click(screen.getByRole('button', { name: 'Shared expense' }))
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+/** A person's checkbox in the "For" list: its name starts with the
+ * person's and goes on with their Share once there is one. */
+const box = (name: string) => screen.getByRole('checkbox', { name: new RegExp(`^${name}\\b`) })
+const tick = (name: string) => fireEvent.click(box(name))
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+/** The row of one person in the "For" list, where their Share shows. */
+const person = (name: string) => box(name).closest('label') as HTMLElement
+
+describe('Shared Expense in the Type picker', () => {
+  it('is offered beside Expense, Income and Transfer for a new Transaction', () => {
+    renderForm()
+
+    expect(
+      ['Expense', 'Income', 'Transfer', 'Shared expense'].map(
+        (name) => screen.getByRole('button', { name }).textContent,
+      ),
+    ).toEqual(['Expense', 'Income', 'Transfer', 'Shared expense'])
+  })
+
+  it('is offered in Italian as "Spesa condivisa", with the form in Italian', () => {
+    renderForm({ locale: 'it' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+
+    expect(screen.getByLabelText('Pagata con')).toBeInTheDocument()
+    expect(screen.getByLabelText('Categoria della tua quota')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Io' })).toBeChecked()
+  })
+
+  it('is not offered while editing a Transaction or completing a Draft', () => {
+    renderForm({ editing })
+    expect(screen.queryByRole('button', { name: 'Shared expense' })).not.toBeInTheDocument()
+  })
+
+  it('is not offered for a Draft Transaction opened pre-filled', () => {
+    renderForm({ initialValues: { amount: '10.00' } })
+    expect(screen.queryByRole('button', { name: 'Shared expense' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the amount, date and description typed before it was picked', () => {
+    renderForm()
+    type('Amount (€)', '60')
+    type('Date', '2026-12-01')
+    type('Description', 'Dinner')
+
+    pickSharedExpense()
+
+    expect(screen.getByLabelText('Amount (€)')).toHaveValue('60')
+    expect(screen.getByLabelText('Date')).toHaveValue('2026-12-01')
+    expect(screen.getByLabelText('Description')).toHaveValue('Dinner')
+
+    // …and going back to another type loses nothing either.
+    type('Amount (€)', '61')
+    fireEvent.click(screen.getByRole('button', { name: 'Expense' }))
+    expect(screen.getByLabelText('Amount (€)')).toHaveValue('61')
+    expect(screen.queryByLabelText('Paid with')).not.toBeInTheDocument()
+  })
+})
+
+describe('the Shared Expense form', () => {
+  it('offers only active Wallets: my own to pay with, Contact Wallets to split with', () => {
+    renderForm({ wallets: [checking, cash, chicca, marco, frozenBank, frozenContact] })
+    pickSharedExpense()
+
+    const paying = screen.getByLabelText('Paid with')
+    expect(within(paying).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Checking (€200.00)',
+      'Cash (€50.00)',
+    ])
+    expect(screen.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(
+      ['Me', 'Chicca', 'Marco'],
+    )
+  })
+
+  it('shows the equal split to the cent, the leftover cents in the listed order', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '100')
+    // Ticked in the other order: the list's order decides, not the taps'.
+    tick('Marco')
+    tick('Chicca')
+
+    expect(person('Me')).toHaveTextContent('€33.34')
+    expect(person('Chicca')).toHaveTextContent('€33.33')
+    expect(person('Marco')).toHaveTextContent('€33.33')
+
+    tick('Me')
+
+    expect(person('Me')).not.toHaveTextContent('€')
+    expect(person('Chicca')).toHaveTextContent('€50.00')
+    expect(person('Marco')).toHaveTextContent('€50.00')
+  })
+
+  it('saves the form once and hands back what was written', async () => {
+    const { onSharedExpenseSaved } = renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60,5')
+    type('Date', '2026-12-01')
+    type('Description', ' Dinner ')
+    type('Paid with', '1')
+    type('Category of your share', '11')
+    tick('Chicca')
+    tick('Marco')
+
+    save()
+
+    await waitFor(() => expect(onSharedExpenseSaved).toHaveBeenCalledWith(written))
+    expect(saveSharedExpenseMock).toHaveBeenCalledTimes(1)
+    expect(saveSharedExpenseMock).toHaveBeenCalledWith('', {
+      date: '2026-12-01',
+      amount: '60.50',
+      description: 'Dinner',
+      walletId: 1,
+      categoryId: 11,
+      contactWalletIds: [3, 4],
+      includeMe: true,
+    })
+    expect(createTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('asks for no Category and sends none when I am not included', async () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    type('Category of your share', '11')
+    tick('Chicca')
+
+    tick('Me')
+
+    expect(screen.queryByLabelText('Category of your share')).not.toBeInTheDocument()
+    save()
+    await waitFor(() => expect(saveSharedExpenseMock).toHaveBeenCalled())
+    expect(saveSharedExpenseMock.mock.calls[0][1]).toMatchObject({
+      categoryId: null,
+      contactWalletIds: [3],
+      includeMe: false,
+    })
+  })
+
+  it('offers only Expense Categories for my Share', () => {
+    renderForm()
+    pickSharedExpense()
+
+    expect(
+      within(screen.getByLabelText('Category of your share'))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Uncategorized', 'Food'])
+  })
+
+  it('gives the warning the Transaction form gives when the Cash Wallet would go negative', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Paid with', '1')
+    tick('Chicca')
+
+    type('Amount (€)', '50')
+    expect(screen.getByText(/Cash: €50.00 →/)).toHaveTextContent('€0.00')
+    expect(screen.queryByText(/This will make your Cash wallet negative/)).not.toBeInTheDocument()
+
+    // The whole amount leaves the paying Wallet, not only my Share.
+    type('Amount (€)', '60')
+    expect(screen.getByText(/This will make your Cash wallet negative/)).toBeInTheDocument()
+
+    type('Paid with', '5')
+    expect(screen.queryByText(/This will make your Cash wallet negative/)).not.toBeInTheDocument()
+  })
+})
+
+describe('the Shared Expense form refuses a Save with Field Errors', () => {
+  it('when no Contact Wallet is ticked and the amount is empty', () => {
+    renderForm()
+    pickSharedExpense()
+
+    save()
+
+    expect(screen.getByText('Tick at least one contact.')).toBeInTheDocument()
+    expect(screen.getByText('Enter an amount')).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('when the amount is too small to give everyone a cent', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '0.02')
+    tick('Chicca')
+    tick('Marco')
+
+    save()
+
+    expect(
+      screen.getByText('The amount is too small to give everyone a cent.'),
+    ).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('when there is no Wallet of my own to pay with', () => {
+    renderForm({ wallets: [chicca, frozenBank] })
+    pickSharedExpense()
+    type('Amount (€)', '10')
+    tick('Chicca')
+
+    save()
+
+    expect(screen.getByText('Choose a wallet.')).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('says there is nobody to split with when I have no Contact Wallet', () => {
+    renderForm({ wallets: [checking] })
+    pickSharedExpense()
+
+    expect(
+      screen.getByText('You have no active Contact wallet yet: create one in the Wallets tab.'),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('a Save the server refuses', () => {
+  const refusal = (code?: string) =>
+    Object.assign(new Error('The English detail'), { status: 422, code, params: {} })
+
+  const fillAndSave = () => {
+    type('Amount (€)', '60')
+    tick('Chicca')
+    fireEvent.click(screen.getByRole('button', { name: /^(Save|Salva)$/ }))
+  }
+
+  it('is said from the catalog by the rule code, in the Account Locale', async () => {
+    saveSharedExpenseMock.mockRejectedValue(refusal('wallet.frozen'))
+    const { onSharedExpenseSaved } = renderForm({ locale: 'it' })
+    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.change(screen.getByLabelText('Importo (€)'), { target: { value: '60' } })
+    tick('Chicca')
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+
+    expect(
+      await screen.findByText(
+        'Uno dei portafogli coinvolti è congelato: i portafogli congelati sono in sola lettura.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('The English detail')).not.toBeInTheDocument()
+    expect(onSharedExpenseSaved).not.toHaveBeenCalled()
+  })
+
+  it('without a known code is a generic message, never the server English', async () => {
+    saveSharedExpenseMock.mockRejectedValue(refusal())
+    renderForm()
+    pickSharedExpense()
+    fillAndSave()
+
+    expect(await screen.findByText('Could not save the shared expense.')).toBeInTheDocument()
+    expect(screen.queryByText('The English detail')).not.toBeInTheDocument()
+    // The form stays, ready for another attempt.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+})
