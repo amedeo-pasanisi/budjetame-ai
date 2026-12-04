@@ -6,6 +6,7 @@ import {
   formatEuros,
   saveSharedExpense,
   type Category,
+  type SharedExpenseInput,
   type SharedExpenseResult,
   type Wallet,
 } from './api'
@@ -41,22 +42,43 @@ type SharedExpenseFormProps = {
   onCancel: () => void
 }
 
-/** The Shared Expense form when the user paid, split equally (issue #153,
- * ADR-0040): the fourth choice of the Transaction form's Type picker. The
- * day, the euro amount, a Description, the Wallet the user paid with, the
- * Contact Wallets it was also for and whether the user is included, with
- * the Category of the user's own Share.
+/** "Paid by": the user, or the id of one of the user's Contact Wallets. */
+const ME = 'me'
+/** The key of the user's own typed Share. */
+const MY_SHARE = 'me'
+
+/** Text as integer cents, or null when it is no amount above zero. */
+function toCents(text: string): number | null {
+  const parsed = parseAmount(text)
+  return parsed === null ? null : eurosToCents(parsed)
+}
+
+/** The Shared Expense form (issues #153, #154, ADR-0040): the fourth
+ * choice of the Transaction form's Type picker. The day, a Description and
+ * who paid.
  *
- * Nothing new is stored: Save writes ordinary Transactions — an Expense
- * for the user's Share, a Transfer to each ticked Contact Wallet — which
- * are then corrected or deleted like any other.
+ * When the user paid: the euro amount, the Wallet the user paid with, the
+ * people it was for — split equally among the ones ticked, the user among
+ * them or not, or each Share typed by hand ("By amount", where an empty
+ * Share is someone it was not for) — and the Category of the user's own
+ * Share. Save writes an Expense for the user's Share and a Transfer to
+ * each Contact Wallet for theirs.
  *
- * The Shares shown beside the people are the server's rule computed here:
- * floored to the cent, leftover cents one each in the order listed, the
- * user first. Field Errors appear on Save only (ADR-0029); a server
- * refusal is said in the banner from the catalog, by the rule's code. The
- * paying Wallet's projected Balance and its Cash warning are the
- * Transaction form's own. */
+ * When a Contact Wallet paid: only the user's own Share and its Category,
+ * because what other people owe the one who paid is not the user's to
+ * record (CONTEXT.md). Save writes one Expense of it on that Contact
+ * Wallet. Everything typed for the other case stays, hidden, and comes
+ * back when "Paid by" is the user again.
+ *
+ * Nothing new is stored: what Save writes is then corrected or deleted
+ * like any other Transaction.
+ *
+ * The equal Shares shown beside the people are the server's rule computed
+ * here: floored to the cent, leftover cents one each in the order listed,
+ * the user first. Typed Shares must sum exactly to the amount. Field
+ * Errors appear on Save only (ADR-0029); a server refusal is said in the
+ * banner from the catalog, by the rule's code. The paying Wallet's
+ * projected Balance and its Cash warning are the Transaction form's own. */
 export function SharedExpenseForm({
   typeSelector,
   wallets,
@@ -73,8 +95,7 @@ export function SharedExpenseForm({
 }: SharedExpenseFormProps) {
   const intl = useIntl()
   const { formatMessage } = intl
-  // Frozen Wallets are read-only (ADR-0002): neither side of the split
-  // can be one.
+  // Frozen Wallets are read-only (ADR-0002): no side of it can be one.
   const ownWallets = wallets.filter(
     (wallet) => NON_CONTACT_WALLET_TYPES.includes(wallet.type) && !wallet.frozen,
   )
@@ -83,41 +104,68 @@ export function SharedExpenseForm({
   )
   const expenseCategories = categories.filter((category) => category.type === 'expense')
 
+  const [payerId, setPayerId] = useState(ME)
   const [walletId, setWalletId] = useState(() => {
     const start = ownWallets.find((wallet) => wallet.id === defaultWalletId) ?? ownWallets[0]
     return start === undefined ? '' : String(start.id)
   })
   const [includeMe, setIncludeMe] = useState(true)
   const [tickedIds, setTickedIds] = useState<Set<number>>(() => new Set())
+  // "By amount": the Shares as typed, by person (MY_SHARE or a Wallet id).
+  const [typed, setTyped] = useState(false)
+  const [typedShares, setTypedShares] = useState<Record<string, string>>({})
+  // When a Contact Wallet paid: the user's own Share, apart from the
+  // amount so that switching back finds the amount as it was typed.
+  const [myShareText, setMyShareText] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  const parsed = parseAmount(amount)
-  const cents = parsed === null ? null : eurosToCents(parsed)
+  const payer = contactWallets.find((wallet) => String(wallet.id) === payerId)
+  const iPaid = payer === undefined
+
+  const cents = toCents(amount)
+  const typedOf = (key: string) => (typedShares[key] ?? '').trim()
   // The Contact Wallets it was for, in the order the form lists them
-  // whatever the order they were ticked in: the leftover cents follow it.
-  const ticked = contactWallets.filter((wallet) => tickedIds.has(wallet.id))
-  const people = ticked.length + (includeMe ? 1 : 0)
+  // whatever the order they were ticked or typed in: the leftover cents
+  // and the typed Shares follow it.
+  const forContacts = contactWallets.filter((wallet) =>
+    typed ? typedOf(String(wallet.id)) !== '' : tickedIds.has(wallet.id),
+  )
+  const forMe = typed ? typedOf(MY_SHARE) !== '' : includeMe
+  const people = forContacts.length + (forMe ? 1 : 0)
+
+  // Equal split.
   const shares =
-    cents === null || people === 0 || cents < people ? null : splitEqually(cents, people)
-  const myShare = includeMe ? shares?.[0] : undefined
-  const shareOf = (walletId: number): number | undefined => {
-    const index = ticked.findIndex((wallet) => wallet.id === walletId)
-    return index === -1 ? undefined : shares?.[index + (includeMe ? 1 : 0)]
+    typed || cents === null || people === 0 || cents < people
+      ? null
+      : splitEqually(cents, people)
+  const myShare = forMe ? shares?.[0] : undefined
+  const shareOf = (id: number): number | undefined => {
+    const index = forContacts.findIndex((wallet) => wallet.id === id)
+    return index === -1 ? undefined : shares?.[index + (forMe ? 1 : 0)]
   }
+
+  // Typed Shares, the user's first when there is one.
+  const typedKeys = [
+    ...(forMe ? [MY_SHARE] : []),
+    ...forContacts.map((wallet) => String(wallet.id)),
+  ]
+  const typedCents = typedKeys.map((key) => toCents(typedOf(key)))
+  const typedInvalid = typedCents.some((share) => share === null)
+  const typedSum = typedCents.reduce<number>((sum, share) => sum + (share ?? 0), 0)
 
   // The whole amount leaves the paying Wallet, whoever it was for: the
   // projection and the Cash warning are an Expense's of that amount.
   const payingWallet = ownWallets.find((wallet) => String(wallet.id) === walletId)
   const projection =
-    payingWallet === undefined || parsed === null
+    !iPaid || payingWallet === undefined || cents === null
       ? null
       : projectBalance({
           currentBalance: payingWallet.balance,
           type: 'expense',
-          newAmount: parsed,
+          newAmount: cents / 100,
           editedAmount: null,
         })
 
@@ -130,56 +178,115 @@ export function SharedExpenseForm({
     })
   }
 
-  const validate = (): FieldErrors => {
-    const found: FieldErrors = {}
-    const trimmed = amount.trim()
-    if (trimmed === '') {
-      found.amount = formatMessage({ id: 'txForm.validation.amountEmpty' })
-    } else if (cents === null) {
-      found.amount = formatMessage({
+  const amountError = (text: string): string | undefined => {
+    const trimmed = text.trim()
+    if (trimmed === '') return formatMessage({ id: 'txForm.validation.amountEmpty' })
+    if (toCents(trimmed) === null) {
+      return formatMessage({
         id: /^-?\d+([.,]\d+)?$/.test(trimmed)
           ? 'txForm.validation.amountNotPositive'
           : 'txForm.validation.amountInvalid',
       })
-    } else if (ticked.length > 0 && cents < people) {
-      found.amount = formatMessage({ id: 'sharedExpenseForm.validation.tooSmall' })
     }
+    return undefined
+  }
+
+  const peopleError = (): string | undefined => {
+    if (forContacts.length === 0) {
+      return formatMessage({
+        id: typed
+          ? 'sharedExpenseForm.validation.sharesEmpty'
+          : 'sharedExpenseForm.validation.contacts',
+      })
+    }
+    if (typed && typedInvalid) {
+      return formatMessage({ id: 'sharedExpenseForm.validation.shareInvalid' })
+    }
+    if (typed && cents !== null && typedSum !== cents) {
+      return formatMessage(
+        { id: 'sharedExpenseForm.validation.sharesSum' },
+        {
+          sum: formatEuros(centsToAmount(typedSum)),
+          amount: formatEuros(centsToAmount(cents)),
+        },
+      )
+    }
+    return undefined
+  }
+
+  const validate = (): FieldErrors => {
+    const found: FieldErrors = {}
     if (date.trim() === '') {
       found.date = formatMessage({ id: 'txForm.validation.dateEmpty' })
+    }
+    if (!iPaid) {
+      const mine = amountError(myShareText)
+      if (mine !== undefined) found.amount = mine
+      return found
+    }
+    const total = amountError(amount)
+    if (total !== undefined) {
+      found.amount = total
+    } else if (!typed && forContacts.length > 0 && cents !== null && cents < people) {
+      found.amount = formatMessage({ id: 'sharedExpenseForm.validation.tooSmall' })
     }
     if (payingWallet === undefined) {
       found.wallet = formatMessage({ id: 'txForm.validation.walletRequired' })
     }
-    if (ticked.length === 0) {
-      found.people = formatMessage({ id: 'sharedExpenseForm.validation.contacts' })
-    }
+    const who = peopleError()
+    if (who !== undefined) found.people = who
     return found
+  }
+
+  /** What Save sends, once the form is valid. */
+  const input = (): SharedExpenseInput | null => {
+    const common = { date, description: description.trim() }
+    // The Category is of the user's own Share: with no Share of theirs
+    // there is no Expense to carry it.
+    const category = categoryId !== '' ? Number(categoryId) : null
+    if (payer !== undefined) {
+      const mine = toCents(myShareText)
+      if (mine === null) return null
+      return {
+        ...common,
+        amount: centsToAmount(mine),
+        walletId: null,
+        categoryId: category,
+        contactWalletIds: [],
+        includeMe: true,
+        paidByWalletId: payer.id,
+      }
+    }
+    if (cents === null || payingWallet === undefined) return null
+    return {
+      ...common,
+      amount: centsToAmount(cents),
+      walletId: payingWallet.id,
+      categoryId: forMe ? category : null,
+      contactWalletIds: forContacts.map((wallet) => wallet.id),
+      includeMe: forMe,
+      ...(typed
+        ? {
+            myShare: forMe ? centsToAmount(typedCents[0] ?? 0) : null,
+            contactShares: typedCents
+              .slice(forMe ? 1 : 0)
+              .map((share) => centsToAmount(share ?? 0)),
+          }
+        : {}),
+    }
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const fieldErrors = validate()
     setErrors(fieldErrors)
-    if (Object.keys(fieldErrors).length > 0 || cents === null || payingWallet === undefined) {
-      return
-    }
+    const payload = input()
+    if (Object.keys(fieldErrors).length > 0 || payload === null) return
     setSubmitting(true)
     setError(null)
     try {
       const token = localStorage.getItem(TOKEN_KEY) ?? ''
-      onSaved(
-        await saveSharedExpense(token, {
-          date,
-          amount: centsToAmount(cents),
-          description: description.trim(),
-          walletId: payingWallet.id,
-          // The Category is of the user's own Share: with no Share of
-          // theirs there is no Expense to carry it.
-          categoryId: includeMe && categoryId !== '' ? Number(categoryId) : null,
-          contactWalletIds: ticked.map((wallet) => wallet.id),
-          includeMe,
-        }),
-      )
+      onSaved(await saveSharedExpense(token, payload))
     } catch (err) {
       // A broken rule is said from the catalog, never in the server's
       // English (issue #152).
@@ -193,10 +300,26 @@ export function SharedExpenseForm({
     'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none'
   const labelClass = 'block text-sm font-medium text-slate-700'
   const personClass = 'flex items-center gap-2 rounded-lg px-1 py-1 text-sm text-slate-900'
+  const shareClass =
+    'w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none'
   const share = (value: number | undefined) =>
     value !== undefined && (
       <span className="shrink-0 text-slate-500">{formatEuros(centsToAmount(value))}</span>
     )
+  const typedShare = (key: string, label: string) => (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      value={typedShares[key] ?? ''}
+      onChange={(event) =>
+        setTypedShares((current) => ({ ...current, [key]: event.target.value }))
+      }
+      placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
+      className={shareClass}
+    />
+  )
+  const meLabel = formatMessage({ id: 'sharedExpenseForm.me' })
 
   return (
     <form
@@ -211,22 +334,41 @@ export function SharedExpenseForm({
       {typeSelector}
 
       <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="shared-amount" className={labelClass}>
-            {formatMessage({ id: 'txForm.amount' })}
-          </label>
-          <input
-            id="shared-amount"
-            type="text"
-            inputMode="decimal"
-            value={amount}
-            onChange={(event) => onAmountChange(event.target.value)}
-            placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
-            {...fieldErrorProps('amount', errors)}
-            className={controlClass}
-          />
-          <FieldError field="amount" errors={errors} />
-        </div>
+        {iPaid ? (
+          <div>
+            <label htmlFor="shared-amount" className={labelClass}>
+              {formatMessage({ id: 'txForm.amount' })}
+            </label>
+            <input
+              id="shared-amount"
+              type="text"
+              inputMode="decimal"
+              value={amount}
+              onChange={(event) => onAmountChange(event.target.value)}
+              placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
+              {...fieldErrorProps('amount', errors)}
+              className={controlClass}
+            />
+            <FieldError field="amount" errors={errors} />
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="shared-my-share" className={labelClass}>
+              {formatMessage({ id: 'sharedExpenseForm.myShare' })}
+            </label>
+            <input
+              id="shared-my-share"
+              type="text"
+              inputMode="decimal"
+              value={myShareText}
+              onChange={(event) => setMyShareText(event.target.value)}
+              placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
+              {...fieldErrorProps('amount', errors)}
+              className={controlClass}
+            />
+            <FieldError field="amount" errors={errors} />
+          </div>
+        )}
         <div>
           <label htmlFor="shared-date" className={labelClass}>
             {formatMessage({ id: 'txForm.date' })}
@@ -259,79 +401,155 @@ export function SharedExpenseForm({
       </div>
 
       <div>
-        <label htmlFor="shared-wallet" className={labelClass}>
-          {formatMessage({ id: 'sharedExpenseForm.wallet' })}
+        <label htmlFor="shared-payer" className={labelClass}>
+          {formatMessage({ id: 'sharedExpenseForm.payer' })}
         </label>
         <select
-          id="shared-wallet"
-          value={walletId}
-          onChange={(event) => setWalletId(event.target.value)}
-          {...fieldErrorProps('wallet', errors)}
+          id="shared-payer"
+          value={payerId}
+          onChange={(event) => setPayerId(event.target.value)}
           className={controlClass}
         >
-          {payingWallet === undefined && (
-            <option value="">{formatMessage({ id: 'sharedExpenseForm.wallet.choose' })}</option>
-          )}
-          {ownWallets.map((wallet) => (
+          <option value={ME}>{meLabel}</option>
+          {contactWallets.map((wallet) => (
             <option key={wallet.id} value={wallet.id}>
-              {`${wallet.name} (${formatEuros(wallet.balance)})`}
+              {wallet.name}
             </option>
           ))}
         </select>
-        <FieldError field="wallet" errors={errors} />
       </div>
 
-      {payingWallet !== undefined && projection !== null && (
-        <WalletBalancePreview
-          wallet={payingWallet}
-          before={projection.before}
-          after={projection.after}
-          willWarn={payingWallet.type === 'cash' && projection.after < 0}
-        />
+      {iPaid && (
+        <>
+          <div>
+            <label htmlFor="shared-wallet" className={labelClass}>
+              {formatMessage({ id: 'sharedExpenseForm.wallet' })}
+            </label>
+            <select
+              id="shared-wallet"
+              value={walletId}
+              onChange={(event) => setWalletId(event.target.value)}
+              {...fieldErrorProps('wallet', errors)}
+              className={controlClass}
+            >
+              {payingWallet === undefined && (
+                <option value="">
+                  {formatMessage({ id: 'sharedExpenseForm.wallet.choose' })}
+                </option>
+              )}
+              {ownWallets.map((wallet) => (
+                <option key={wallet.id} value={wallet.id}>
+                  {`${wallet.name} (${formatEuros(wallet.balance)})`}
+                </option>
+              ))}
+            </select>
+            <FieldError field="wallet" errors={errors} />
+          </div>
+
+          {payingWallet !== undefined && projection !== null && (
+            <WalletBalancePreview
+              wallet={payingWallet}
+              before={projection.before}
+              after={projection.after}
+              willWarn={payingWallet.type === 'cash' && projection.after < 0}
+            />
+          )}
+
+          <fieldset>
+            <legend className={labelClass}>
+              {formatMessage({ id: 'sharedExpenseForm.split' })}
+            </legend>
+            <div className="mt-1 flex gap-4 text-sm text-slate-900">
+              {([false, true] as const).map((byAmount) => (
+                <label key={String(byAmount)} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="shared-split"
+                    checked={typed === byAmount}
+                    onChange={() => setTyped(byAmount)}
+                  />
+                  {formatMessage({
+                    id: byAmount
+                      ? 'sharedExpenseForm.split.typed'
+                      : 'sharedExpenseForm.split.equal',
+                  })}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset {...fieldErrorProps('people', errors)}>
+            <legend className={labelClass}>
+              {formatMessage({ id: 'sharedExpenseForm.people' })}
+            </legend>
+            <p className="mt-1 text-xs text-slate-500">
+              {formatMessage({
+                id: typed ? 'sharedExpenseForm.people.hint.typed' : 'sharedExpenseForm.people.hint',
+              })}
+            </p>
+            {typed ? (
+              <ul className="mt-2 space-y-1">
+                <li className={personClass}>
+                  <span className="min-w-0 flex-1 truncate">{meLabel}</span>
+                  {typedShare(MY_SHARE, formatMessage({ id: 'sharedExpenseForm.share.me' }))}
+                </li>
+                {contactWallets.map((wallet) => (
+                  <li key={wallet.id} className={personClass}>
+                    <span className="min-w-0 flex-1 truncate">{wallet.name}</span>
+                    {typedShare(
+                      String(wallet.id),
+                      formatMessage({ id: 'sharedExpenseForm.share' }, { name: wallet.name }),
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="mt-2 space-y-1">
+                <li>
+                  <label className={personClass}>
+                    <input
+                      type="checkbox"
+                      checked={includeMe}
+                      onChange={() => setIncludeMe((current) => !current)}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{meLabel}</span>
+                    {share(myShare)}
+                  </label>
+                </li>
+                {contactWallets.map((wallet) => (
+                  <li key={wallet.id}>
+                    <label className={personClass}>
+                      <input
+                        type="checkbox"
+                        checked={tickedIds.has(wallet.id)}
+                        onChange={() => toggle(wallet.id)}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{wallet.name}</span>
+                      {share(shareOf(wallet.id))}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {typed && cents !== null && !typedInvalid && (
+              <p className="mt-1 text-xs text-slate-500">
+                {formatMessage(
+                  { id: 'sharedExpenseForm.shares.left' },
+                  { amount: formatEuros(centsToAmount(cents - typedSum)) },
+                )}
+              </p>
+            )}
+            {contactWallets.length === 0 && (
+              <p className="mt-1 text-xs text-slate-500">
+                {formatMessage({ id: 'sharedExpenseForm.noContacts' })}
+              </p>
+            )}
+            <FieldError field="people" errors={errors} />
+          </fieldset>
+        </>
       )}
 
-      <fieldset {...fieldErrorProps('people', errors)}>
-        <legend className={labelClass}>{formatMessage({ id: 'sharedExpenseForm.people' })}</legend>
-        <p className="mt-1 text-xs text-slate-500">
-          {formatMessage({ id: 'sharedExpenseForm.people.hint' })}
-        </p>
-        <ul className="mt-2 space-y-1">
-          <li>
-            <label className={personClass}>
-              <input
-                type="checkbox"
-                checked={includeMe}
-                onChange={() => setIncludeMe((current) => !current)}
-              />
-              <span className="min-w-0 flex-1 truncate">
-                {formatMessage({ id: 'sharedExpenseForm.me' })}
-              </span>
-              {share(myShare)}
-            </label>
-          </li>
-          {contactWallets.map((wallet) => (
-            <li key={wallet.id}>
-              <label className={personClass}>
-                <input
-                  type="checkbox"
-                  checked={tickedIds.has(wallet.id)}
-                  onChange={() => toggle(wallet.id)}
-                />
-                <span className="min-w-0 flex-1 truncate">{wallet.name}</span>
-                {share(shareOf(wallet.id))}
-              </label>
-            </li>
-          ))}
-        </ul>
-        {contactWallets.length === 0 && (
-          <p className="mt-1 text-xs text-slate-500">
-            {formatMessage({ id: 'sharedExpenseForm.noContacts' })}
-          </p>
-        )}
-        <FieldError field="people" errors={errors} />
-      </fieldset>
-
-      {includeMe && (
+      {(!iPaid || forMe) && (
         <div>
           <label htmlFor="shared-category" className={labelClass}>
             {formatMessage({ id: 'sharedExpenseForm.category' })}
@@ -353,9 +571,11 @@ export function SharedExpenseForm({
       )}
 
       <p className="text-xs text-slate-500">
-        {formatMessage({
-          id: includeMe ? 'sharedExpenseForm.hint' : 'sharedExpenseForm.hint.withoutMe',
-        })}
+        {payer !== undefined
+          ? formatMessage({ id: 'sharedExpenseForm.hint.contactPaid' }, { name: payer.name })
+          : formatMessage({
+              id: forMe ? 'sharedExpenseForm.hint' : 'sharedExpenseForm.hint.withoutMe',
+            })}
       </p>
 
       {error !== null && <p className="text-sm text-red-600">{error}</p>}

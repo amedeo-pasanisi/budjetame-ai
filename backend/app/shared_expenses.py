@@ -25,9 +25,10 @@ def save_shared_expense(
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
 ) -> SharedExpenseOut:
-    """Write the Transactions of a Shared Expense the user paid, in one
-    database transaction, and answer with them and the warning the
-    Transaction endpoint gives (a Cash Wallet left negative). A foreign or
+    """Write the Transactions of a Shared Expense — the user paid, or a
+    Contact Wallet did (issue #154) — in one database transaction, and
+    answer with them and the warning the Transaction endpoint gives (a
+    Cash Wallet left negative). A foreign or
     missing Wallet or Category answers 403 (ADR-0003); a broken rule 422,
     with its code where the form's rules name themselves."""
     try:
@@ -41,6 +42,9 @@ def save_shared_expense(
             category_id=payload.category_id,
             contact_wallet_ids=payload.contact_wallet_ids,
             include_me=payload.include_me,
+            my_share=payload.my_share,
+            contact_shares=payload.contact_shares,
+            paid_by_wallet_id=payload.paid_by_wallet_id,
         )
     except scoping.NotOwned:
         raise HTTPException(
@@ -48,7 +52,8 @@ def save_shared_expense(
         ) from None
     except (shared_expense_service.SharedExpenseRuleError, TransactionRuleError) as error:
         raise rule_violation(error) from None
-    # Every line left the one paying Wallet, so the write has one warning.
+    # Every line left the one paying Wallet, so the write has one warning;
+    # a Contact Wallet that paid is no Cash Wallet and never warns.
     warning = _write_warning(session, account, written[0])
     return SharedExpenseOut(
         transactions=[
