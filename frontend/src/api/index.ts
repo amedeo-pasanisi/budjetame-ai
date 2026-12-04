@@ -3,6 +3,7 @@
  */
 
 export { ApiError, TOKEN_KEY, apiErrorMessage } from './transport'
+export { openChangeStream } from './changeStream'
 export { setLocale, getLocale, formatEuros, formatSignedEuros, formatMonth, formatShortMonth, formatLedgerDate } from './format'
 
 export {

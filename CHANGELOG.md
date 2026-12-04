@@ -9,6 +9,19 @@ here and on GitHub Releases.
 
 ### Added
 
+- **What another Account does shows up in the open app at once** (#159,
+  ADR-0040): when the person on the other side of a Contact link opens
+  your invitation or cuts the link, your open app re-reads its data
+  without a reload — the Wallet turns "Linked with …", or stops being
+  so. The signed-in web app holds one stream, `GET /changes`
+  (Server-Sent Events, bearer-authenticated), whose only event is a bare
+  `changed`: it never says what changed, the app re-reads its own data
+  as after a write of its own (ADR-0022), and a closed app learns
+  nothing until it is opened. The stream reconnects on its own and
+  re-reads once when it is back. Nothing is shown for it and there is no
+  new string. Deleting a linked Wallet or an Account and a Restore do
+  not signal yet (#160).
+
 - **Contact links: tie a Contact Wallet to the one a friend keeps for
   you** (#155, ADR-0040): a Contact Wallet's modal has a Contact link
   section. "Create invitation link" asks for the name you go by — the
