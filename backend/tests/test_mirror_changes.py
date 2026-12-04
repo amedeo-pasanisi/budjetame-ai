@@ -312,9 +312,11 @@ async def test_editing_my_half_of_a_pair_proposes_a_replacement_and_leaves_the_t
     assert (await _balances(client, pair.marco))["Ame"] == Decimal("-20.00")
 
 
-async def test_a_description_alone_is_not_proposed_to_an_approved_half(
+async def test_the_description_of_a_hand_typed_transfer_is_not_proposed_to_an_approved_half(
     client: AsyncClient,
 ) -> None:
+    """A Transfer typed by hand travels with its date and amount only, so
+    its Description is each Account's own."""
     pair = await _approved(client, "replace-description")
 
     edited = await _edit(client, pair.ame, pair.mine["id"], description="Rent share")
@@ -322,6 +324,55 @@ async def test_a_description_alone_is_not_proposed_to_an_approved_half(
     assert edited.status_code == 200, edited.text
     assert edited.json()["mirror_state"] == "approved"
     assert await _drafts(client, pair.marco) == []
+
+
+async def test_a_description_edit_of_what_they_paid_for_me_is_proposed_and_approving_sets_it(
+    client: AsyncClient,
+) -> None:
+    """Story 49: an edit after Approve reaches the other person as a
+    proposed replacement — the Description too, where the pair carries one
+    (an Expense on the Contact Wallet)."""
+    ame, marco, on_marco, to_ame = await _pair(client, "chg-describe-paid")
+    marcos_bank = await _bank(client, marco, "Marco Bank")
+    mine = await _expense(client, ame, on_marco, description="Coffee")
+    (draft,) = await _drafts(client, marco)
+    twin = await _approve(
+        client,
+        marco,
+        draft["id"],
+        {
+            "type": "transfer",
+            "amount": draft["amount"],
+            "date": draft["date"],
+            "source_wallet_id": marcos_bank,
+            "destination_wallet_id": to_ame,
+            "description": "Coffee",
+        },
+    )
+    assert twin.status_code == 201, twin.text
+
+    edited = await _edit(client, ame, mine["id"], description="Two coffees")
+
+    assert edited.json()["mirror_state"] == "change_pending"
+    (proposed,) = await _drafts(client, marco)
+    assert (proposed["purpose"], proposed["amount"], proposed["description"]) == (
+        "replacement",
+        mine["amount"],
+        "Two coffees",
+    )
+    approved = await _approve_change(client, marco, proposed["id"])
+    assert approved.status_code == 200, approved.text
+    (changed,) = approved.json()
+    assert (changed["id"], changed["description"]) == (twin.json()["id"], "Two coffees")
+    assert (changed["amount"], changed["date"]) == (mine["amount"], mine["date"])
+
+    # The way back too: Marco's Description edit reaches Ame's Expense.
+    await _edit(client, marco, twin.json()["id"], description="Coffee and croissant")
+    (back,) = await _drafts(client, ame)
+    assert (back["purpose"], back["description"]) == ("replacement", "Coffee and croissant")
+    # Editing it back as it was withdraws the proposal.
+    await _edit(client, marco, twin.json()["id"], description="Two coffees")
+    assert await _drafts(client, ame) == []
 
 
 async def test_a_replacement_is_approve_only_and_approved_as_a_change(
@@ -801,7 +852,7 @@ async def test_an_edit_signals_the_other_side_only_when_something_reaches_it(
     await _edit(client, ame.auth, mine["id"], amount="30.00")
     assert notifier.take() == [{marco.id}]
 
-    # The Description alone does not travel to an Approved half.
+    # The Description of a hand-typed Transfer does not travel.
     await _edit(client, ame.auth, mine["id"], description="Pizza")
     assert notifier.take() == []
 
@@ -897,6 +948,46 @@ async def test_correcting_my_share_proposes_their_expense_with_their_category_ke
     (changed,) = approved.json()
     assert (changed["id"], changed["type"], changed["amount"]) == (twin["id"], "expense", "25.00")
     assert (changed["category_id"], changed["description"]) == (category["id"], "Dinner at Gino's")
+
+
+async def test_a_description_edit_of_my_share_is_proposed_with_their_category_kept(
+    client: AsyncClient,
+) -> None:
+    ame, marco, share, twin, category = await _share_pair(client, "share-describe")
+
+    edited = await _edit(client, ame, share["id"], description="Dinner and wine at Gino's")
+
+    assert edited.json()["mirror_state"] == "change_pending"
+    (draft,) = await _drafts(client, marco)
+    assert (draft["purpose"], draft["amount"], draft["description"]) == (
+        "replacement",
+        twin["amount"],
+        "Dinner and wine at Gino's",
+    )
+    approved = await _approve_change(client, marco, draft["id"])
+    assert approved.status_code == 200, approved.text
+    (changed,) = approved.json()
+    assert (changed["id"], changed["description"], changed["category_id"]) == (
+        twin["id"],
+        "Dinner and wine at Gino's",
+        category["id"],
+    )
+
+
+async def test_an_amount_edit_alone_keeps_the_description_the_receiver_gave(
+    client: AsyncClient,
+) -> None:
+    """What travels is what was edited: Marco renamed his Share (proposed
+    to Ame, still waiting), and Ame correcting the amount proposes the
+    amount, not her Description over his."""
+    ame, marco, share, twin, _category = await _share_pair(client, "share-own-words")
+    renamed = await _edit(client, marco, twin["id"], description="Gino's")
+    assert renamed.status_code == 200, renamed.text
+
+    await _edit(client, ame, share["id"], amount="25.00")
+
+    (draft,) = await _drafts(client, marco)
+    assert (draft["amount"], draft["description"]) == ("25.00", "Gino's")
 
 
 async def test_correcting_their_share_expense_proposes_my_share_transfer_back(

@@ -32,12 +32,13 @@ here and on GitHub Releases.
   (#158, ADR-0039). While the other person's mirror is still a Draft, an
   edit of the amount, the date or — when it travelled — the Description
   updates that Draft in place, and a deletion removes it. Once they
-  Approved, nothing of theirs changes: an edit of the amount or date pins
-  a correction for them ("Ame corrected this transaction…" / "Ame ha
+  Approved, nothing of theirs changes: an edit of the amount or date —
+  or of the Description of a Share or of what a contact paid for you —
+  pins a correction for them ("Ame corrected this transaction…" / "Ame ha
   corretto questa transazione…") and a deletion a removal, both without
   Edit or Discard; Approve changes their Transaction in place — keeping
-  their Category, Geographic Location, Recurring link and Description —
-  or removes it. Either half can start a correction, a further edit
+  their Category, Geographic Location and Recurring link, and their
+  Description unless the correction carries a new one — or removes it. Either half can start a correction, a further edit
   updates the pending one, and editing back withdraws it. Your
   Transaction reads "Your change: pending on their side" ("La tua
   modifica: in attesa dall'altra parte") until they Approve. Undo of a

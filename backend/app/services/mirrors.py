@@ -430,19 +430,32 @@ def _day(transaction: Transaction) -> DateObj:
     return DateObj.fromisoformat(to_rome_day(transaction.date))
 
 
+def _carries_description(
+    session: Session, transaction: Transaction, other: Transaction
+) -> bool:
+    """Whether a pair's Description travels between its halves: it does
+    when the half that started the pair is mirrored with one — an Expense
+    on the Contact Wallet, a Share — and not for a Transfer typed by hand,
+    which travels with its date and amount only (issue #152, story 49)."""
+    origin = transaction if transaction.mirror_role == MirrorRole.ORIGIN.value else other
+    shape = _shape(session, origin)
+    return shape is not None and shape.with_description
+
+
 def _change_draft(
     target: Transaction,
     purpose: DraftPurpose,
     *,
     amount: Any,
     day: DateObj,
+    description: str | None,
     follows: Transaction | None,
     link_id: int,
 ) -> DraftTransaction:
     """A Draft proposing a change to `target`, in its own Account: the
-    Transaction as that Account has it — its Wallets, Category and
-    Description never left its ledger — with the amount and date the other
-    half now has, or, for a removal, its own."""
+    Transaction as that Account has it — its Wallets and Category never
+    left its ledger — with the amount, date and Description proposed, or,
+    for a removal, its own."""
     assert target.mirror_key is not None
     return DraftTransaction(
         account_id=target.account_id,
@@ -455,7 +468,7 @@ def _change_draft(
         category_id=target.category_id,
         recurring_cost_id=target.recurring_cost_id,
         recurring_income_id=target.recurring_income_id,
-        description=target.description,
+        description=description,
         origin=DraftOrigin.MIRROR.value,
         purpose=purpose.value,
         bundle_key=bundle_keys.of_mirror(target.mirror_key),
@@ -505,19 +518,32 @@ def follow_edit(
     Description did. A mirror still pending is updated in place. In a pair
     the other Account is proposed a replacement of its half — one Draft,
     updated by a further edit and withdrawn when the two halves agree
-    again; its half is never touched, and a Description alone is not
-    proposed (the half keeps its own). Answers whether anything on the
-    other side changed. The caller commits."""
+    again; its half is never touched. The Description is proposed only
+    when it was edited and the pair carries one (an Expense on the Contact
+    Wallet, a Share: story 49); otherwise the replacement keeps the
+    receiver's own. Answers whether anything on the other side changed.
+    The caller commits."""
     if transaction.mirror_key is None or transaction.mirror_link_id is None:
         return False
     key = transaction.mirror_key
     other = _other_half(session, transaction)
     if other is None:
         return _follow_pending(session, transaction, moved=moved, described=described)
-    if not moved or other.mirror_link_id is None:
+    if other.mirror_link_id is None:
+        return False
+    proposes_description = described and _carries_description(session, transaction, other)
+    if not moved and not proposes_description:
         return False
     theirs = _changes_waiting(session, other.account_id, key, DraftPurpose.REPLACEMENT)
-    if other.amount == transaction.amount and _day(other) == _day(transaction):
+    if proposes_description:
+        description = transaction.description
+    else:
+        description = theirs[0].description if theirs else other.description
+    if (
+        other.amount == transaction.amount
+        and _day(other) == _day(transaction)
+        and other.description == description
+    ):
         # The two halves agree: nothing is left to propose either way.
         stale = theirs + _changes_waiting(
             session, transaction.account_id, key, DraftPurpose.REPLACEMENT
@@ -529,6 +555,7 @@ def follow_edit(
         for draft in theirs:
             draft.amount = transaction.amount
             draft.date = _day(transaction)
+            draft.description = description
         return True
     session.add(
         _change_draft(
@@ -536,6 +563,7 @@ def follow_edit(
             DraftPurpose.REPLACEMENT,
             amount=transaction.amount,
             day=_day(transaction),
+            description=description,
             follows=transaction,
             link_id=transaction.mirror_link_id,
         )
@@ -567,6 +595,7 @@ def follow_delete(session: Session, transaction: Transaction) -> None:
             DraftPurpose.REMOVAL,
             amount=other.amount,
             day=_day(other),
+            description=other.description,
             follows=None,
             link_id=transaction.mirror_link_id,
         )
@@ -687,12 +716,13 @@ def apply_change(
 ) -> Transaction | None:
     """Apply a replacement or a removal proposed for the Account's half of
     a pair (issue #158), as part of the Approve that removes the Draft. A
-    replacement gives the half the proposed amount and date and keeps
+    replacement gives the half the proposed amount and date — and the
+    Description, where the pair carries one (story 49) — and keeps
     everything else the Account has on it — Category, Geographic Location,
-    Recurring link, Description: it is the same Transaction; a removal
-    deletes it. Both under the ledger's own rules (a frozen Wallet
-    refuses). Answers the Transaction that changed, or None. The caller
-    deletes the Draft and commits."""
+    Recurring link: it is the same Transaction; a removal deletes it. Both
+    under the ledger's own rules (a frozen Wallet refuses). Answers the
+    Transaction that changed, or None. The caller deletes the Draft and
+    commits."""
     key = _key_of(draft)
     target = _own_half(session, draft)
     changed: Transaction | None = None
@@ -700,17 +730,14 @@ def apply_change(
         delete_transaction(session, target, commit=False)
     elif target is not None:
         assert draft.amount is not None and draft.date is not None
-        update_transaction(
-            session,
-            account_id,
-            target,
-            changes={"amount": draft.amount, "date": draft.date.isoformat()},
-            commit=False,
-        )
+        other = _other_half(session, target)
+        changes: dict[str, Any] = {"amount": draft.amount, "date": draft.date.isoformat()}
+        if other is not None and _carries_description(session, target, other):
+            changes["description"] = draft.description
+        update_transaction(session, account_id, target, changes=changes, commit=False)
         changed = target
         # The halves agree now: what this Account had proposed the other
         # way round is settled too.
-        other = _other_half(session, target)
         if other is not None:
             for stale in _changes_waiting(
                 session, other.account_id, key, DraftPurpose.REPLACEMENT
