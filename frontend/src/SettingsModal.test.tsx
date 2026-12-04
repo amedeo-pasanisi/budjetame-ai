@@ -434,6 +434,20 @@ describe('SettingsModal (issue #84)', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 
+  it('says before a Restore that it cuts every Contact link (issue #160)', () => {
+    renderModal()
+
+    const input = document.querySelector('input[type="file"]')
+    if (!input) throw new Error('File input not found')
+    fireEvent.change(input, { target: { files: [new File(['fake-content'], 'backup.xlsx')] } })
+
+    expect(
+      screen.getByText(
+        'A backup carries no Contact link: every link of yours is cut, and linking again takes a new invitation.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('calls restoreBackup on confirm and shows success', async () => {
     const { restoreBackup } = await import('./api')
     ;(restoreBackup as ReturnType<typeof vi.fn>).mockResolvedValue({ status: 'ok' })

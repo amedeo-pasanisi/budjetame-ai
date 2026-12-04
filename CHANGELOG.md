@@ -9,6 +9,16 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Every end of a Contact link leaves nothing dangling** (#160,
+  ADR-0040): deleting a linked Contact Wallet, deleting your Account and
+  a Restore each cut the link like "Cut link" does — the pending mirrored
+  Drafts between the two of you disappear on both sides, Approved
+  Transactions and the other person's Contact Wallet stay, and their open
+  app re-reads at once. A linked Frozen Contact Wallet is deleted like any
+  other (it has no Transaction to lose); its Undo brings it back
+  unlinked. A Backup carries no link, so after a Restore your Contact
+  Wallets come back unlinked. After any end, a new invitation links the
+  two Contact Wallets again and mirroring starts from that moment.
 - **Shared Expense: Shares typed one by one, and a Contact Wallet that
   paid** (#154, ADR-0040). "By amount" ("Per importo") lets you type each
   person's Share, leaving empty whoever it was not for; Save is refused
@@ -32,8 +42,8 @@ here and on GitHub Releases.
   as after a write of its own (ADR-0022), and a closed app learns
   nothing until it is opened. The stream reconnects on its own and
   re-reads once when it is back. Nothing is shown for it and there is no
-  new string. Deleting a linked Wallet or an Account and a Restore do
-  not signal yet (#160).
+  new string. Deleting a linked Wallet or an Account and a Restore
+  signal too (#160).
 - **Shared Expense is a fourth choice in the Transaction form** (#153,
   ADR-0040): beside Expense, Income and Transfer, "Shared expense" ("Spesa
   condivisa") enters something paid for several people in one go — the

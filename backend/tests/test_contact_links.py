@@ -452,8 +452,8 @@ async def test_no_response_exposes_the_other_accounts_email_or_id(
 async def test_deleting_a_linked_frozen_wallet_leaves_no_link_behind(
     client: AsyncClient,
 ) -> None:
-    """Until deletion gets its own rule (issue #160), the link simply goes
-    with the Wallet: the other side reads its own as not linked."""
+    """The delete cuts the link rather than being refused (issue #160): the
+    other side reads its own as not linked."""
     ame = await _register(client, "delete-ame")
     marco = await _register(client, "delete-marco")
     mine, theirs = await link(client, ame, marco)
