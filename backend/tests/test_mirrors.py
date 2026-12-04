@@ -14,7 +14,8 @@ from functools import partial
 
 from httpx import AsyncClient
 
-from account_helpers import Auth, create_wallet, link, register
+from account_helpers import Auth, create_wallet, link, register, register_person
+from conftest import RecordingNotifier
 
 _register = partial(register, prefix="mirror")
 
@@ -561,3 +562,90 @@ async def test_a_pending_mirror_goes_with_the_transaction_it_mirrors(
 
     assert deleted.status_code == 200, deleted.text
     assert await _drafts(client, marco) == []
+
+
+# -- The live signal (issue #159) ----------------------------------------------
+# Each write that creates or removes the other Account's Draft, or turns a
+# side Approved, tells exactly that Account; the acting one never.
+
+
+async def _signal_pair(client: AsyncClient, topic: str):
+    ame = await register_person(client, f"{topic}-ame", prefix="mirror")
+    marco = await register_person(client, f"{topic}-marco", prefix="mirror")
+    to_marco, from_ame = await link(client, ame, marco)
+    bank = await _bank(client, ame.auth)
+    return ame, marco, to_marco["id"], from_ame["id"], bank
+
+
+async def test_recording_on_the_linked_contact_wallet_signals_the_other_account(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    ame, marco, to_marco, _from_ame, bank = await _signal_pair(client, "signal-create")
+    stranger = (await create_wallet(client, ame, "Stranger"))["id"]
+    notifier.take()
+
+    await _transfer(client, ame.auth, bank, to_marco)
+    assert notifier.take() == [{marco.id}]
+
+    # Nothing crosses, nobody is told.
+    await _transfer(client, ame.auth, bank, stranger)
+    assert notifier.take() == []
+
+
+async def test_deleting_a_transaction_whose_mirror_is_pending_signals_the_other_account(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    ame, marco, to_marco, _from_ame, bank = await _signal_pair(client, "signal-delete")
+    mine = await _transfer(client, ame.auth, bank, to_marco)
+    own = await _expense(client, ame.auth, bank)
+    notifier.take()
+
+    deleted = await client.delete(f"/transactions/{mine['id']}", headers=ame.auth)
+    assert deleted.status_code == 200, deleted.text
+    assert notifier.take() == [{marco.id}]
+
+    await client.delete(f"/transactions/{own['id']}", headers=ame.auth)
+    assert notifier.take() == []
+
+
+async def test_approving_a_mirror_signals_who_recorded_it_and_my_assistants_draft_who_receives_it(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    ame, marco, to_marco, from_ame, bank = await _signal_pair(client, "signal-approve")
+    marcos_bank = await _bank(client, marco.auth, "Marco Bank")
+    await _transfer(client, ame.auth, bank, to_marco)
+    (draft,) = await _drafts(client, marco.auth)
+    await client.patch(
+        f"/draft-transactions/{draft['id']}",
+        json={"destination_wallet_id": marcos_bank},
+        headers=marco.auth,
+    )
+    notifier.take()
+
+    # Ame's side turns Approved.
+    assert (await _approve(client, marco.auth, draft["id"])).status_code == 201
+    assert notifier.take() == [{ame.id}]
+
+    # Marco Approves what his own Assistant wrote on his linked Contact
+    # Wallet: Ame receives the mirror.
+    dictated = await client.post(
+        "/draft-transactions",
+        json={"type": "expense", "amount": "6.00", "date": "2026-12-02", "wallet_id": from_ame},
+        headers=marco.auth,
+    )
+    notifier.take()
+    assert (await _approve(client, marco.auth, dictated.json()["id"])).status_code == 201
+    assert notifier.take() == [{ame.id}]
+
+    # A Draft of his own Assistant on a Wallet of his own reaches nobody.
+    own = await client.post(
+        "/draft-transactions",
+        json={"type": "expense", "amount": "1.00", "date": "2026-12-02", "wallet_id": marcos_bank},
+        headers=marco.auth,
+    )
+    notifier.take()
+    assert (await _approve(client, marco.auth, own.json()["id"])).status_code == 201
+    assert notifier.take() == []

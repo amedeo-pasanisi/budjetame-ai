@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import (
     Account,
@@ -138,6 +139,7 @@ def approve_draft_transaction(
     payload: TransactionCreate | None = None,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> TransactionOut:
     """Approve (ADR-0036, #125): one request creates the Transaction through
     the ledger's create rules and removes the Draft, in one database
@@ -172,6 +174,11 @@ def approve_draft_transaction(
         draft_service.DraftRuleError,
     ) as error:
         raise rule_violation(error) from None
+    # The other side of the pair is told (issue #159): the Account that
+    # recorded a mirrored Transaction sees its side turn Approved, and the
+    # one an own-Assistant Draft on a linked Contact Wallet was proposed to
+    # receives its Draft. Any other Draft concerns nobody else.
+    signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
         account,
