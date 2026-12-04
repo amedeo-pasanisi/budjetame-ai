@@ -12,6 +12,7 @@ import itertools
 import json
 from collections.abc import AsyncIterator
 from datetime import datetime
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,13 @@ from app.assistant_seam import (
 )
 from app.main import create_app
 from conftest import SEED_EMAIL, SEED_PASSWORD
+
+from group_helpers import (
+    Person,
+    member as _member,
+    read_group as _read_group,
+    register_person,
+)
 
 Auth = dict[str, str]
 
@@ -82,24 +90,7 @@ async def app(database_url: str) -> AsyncIterator[Scripted]:
     application.state.engine.dispose()
 
 
-class Person:
-    def __init__(self, auth: Auth, account_id: int) -> None:
-        self.auth = auth
-        self.id = account_id
-
-
-async def _register(client: AsyncClient, name: str) -> Person:
-    response = await client.post(
-        "/auth/register",
-        json={
-            "email": f"dse-{name}-{next(_UNIQUE)}@example.com",
-            "password": "hunter2-hunter2",
-        },
-    )
-    assert response.status_code == 200, response.text
-    auth = {"Authorization": f"Bearer {response.json()['access_token']}"}
-    me = await client.get("/auth/me", headers=auth)
-    return Person(auth, me.json()["id"])
+_register = partial(register_person, prefix="dse")
 
 
 async def _with_assistant(client: AsyncClient, name: str) -> Person:
@@ -131,16 +122,6 @@ async def _category(client: AsyncClient, who: Person, type: str = "expense") -> 
     )
     assert response.status_code == 201, response.text
     return response.json()["id"]
-
-
-def _member(group: dict, name: str) -> dict:
-    return next(member for member in group["members"] if member["name"] == name)
-
-
-async def _read_group(client: AsyncClient, who: Person, group_id: int) -> dict:
-    response = await client.get(f"/groups/{group_id}", headers=who.auth)
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 async def _sardinia(

@@ -10,62 +10,26 @@ client. Emails are prefixed `mirror-` and unique per test: the database is
 shared for the whole session.
 """
 
+from functools import partial
 from decimal import Decimal
 
 from httpx import AsyncClient
+
+from group_helpers import (
+    add_member as _add_member,
+    create_group as _create_group,
+    join as _join,
+    member as _member,
+    read_group as _read_group,
+    register,
+)
 
 Auth = dict[str, str]
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-async def _register(client: AsyncClient, name: str) -> Auth:
-    """A fresh Account, as its Authorization header."""
-    response = await client.post(
-        "/auth/register",
-        json={"email": f"mirror-{name}@example.com", "password": "hunter2-hunter2"},
-    )
-    assert response.status_code == 200
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
-
-
-async def _create_group(
-    client: AsyncClient, auth: Auth, me: str = "Ame", name: str = "Sardinia"
-) -> dict:
-    response = await client.post(
-        "/groups", json={"name": name, "member_name": me}, headers=auth
-    )
-    assert response.status_code == 201
-    return response.json()
-
-
-async def _add_member(client: AsyncClient, auth: Auth, group_id: int, name: str) -> dict:
-    response = await client.post(
-        f"/groups/{group_id}/members", json={"name": name}, headers=auth
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def _read_group(client: AsyncClient, auth: Auth, group_id: int) -> dict:
-    response = await client.get(f"/groups/{group_id}", headers=auth)
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def _member(group: dict, name: str) -> dict:
-    return next(member for member in group["members"] if member["name"] == name)
-
-
-async def _join(client: AsyncClient, auth: Auth, group: dict, name: str) -> dict:
-    """Join by claiming the unclaimed Member `name`."""
-    response = await client.post(
-        f"/invitations/{group['invitation_token']}/join",
-        json={"member_id": _member(group, name)["id"]},
-        headers=auth,
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
+_register = partial(register, prefix="mirror")
 
 
 async def _wallet(

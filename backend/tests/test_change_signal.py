@@ -15,6 +15,7 @@ database is shared for the whole session.
 import asyncio
 import itertools
 from collections.abc import AsyncIterator, Iterable
+from functools import partial
 from typing import Any
 
 import pytest
@@ -24,6 +25,15 @@ from httpx import ASGITransport, AsyncClient
 from app.main import create_app
 
 from conftest import SEED_EMAIL, SEED_PASSWORD
+
+from group_helpers import (
+    Person,
+    add_member as _add_member,
+    create_group as _create_group,
+    join as _join,
+    member as _member,
+    register_person,
+)
 
 Auth = dict[str, str]
 
@@ -79,58 +89,7 @@ async def recorded(
     app.state.engine.dispose()
 
 
-class Person:
-    """A registered Account: its Authorization header and its id — the id
-    only to compare with what the recording notifier was told."""
-
-    def __init__(self, auth: Auth, account_id: int) -> None:
-        self.auth = auth
-        self.id = account_id
-
-
-async def _register(client: AsyncClient, name: str) -> Person:
-    response = await client.post(
-        "/auth/register",
-        json={
-            "email": f"signal-{name}-{next(_UNIQUE)}@example.com",
-            "password": "hunter2-hunter2",
-        },
-    )
-    assert response.status_code == 200, response.text
-    auth = {"Authorization": f"Bearer {response.json()['access_token']}"}
-    me = await client.get("/auth/me", headers=auth)
-    return Person(auth, me.json()["id"])
-
-
-async def _create_group(client: AsyncClient, who: Person, me: str = "Ame") -> dict:
-    response = await client.post(
-        "/groups", json={"name": "Sardinia", "member_name": me}, headers=who.auth
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def _add_member(client: AsyncClient, who: Person, group_id: int, name: str) -> dict:
-    response = await client.post(
-        f"/groups/{group_id}/members", json={"name": name}, headers=who.auth
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def _member(group: dict, name: str) -> dict:
-    return next(member for member in group["members"] if member["name"] == name)
-
-
-async def _join(client: AsyncClient, who: Person, group: dict, name: str) -> dict:
-    """Join by claiming the unclaimed Member `name`."""
-    response = await client.post(
-        f"/invitations/{group['invitation_token']}/join",
-        json={"member_id": _member(group, name)["id"]},
-        headers=who.auth,
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
+_register = partial(register_person, prefix="signal")
 
 
 async def _wallet(client: AsyncClient, who: Person, name: str) -> int:

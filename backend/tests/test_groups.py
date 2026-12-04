@@ -7,27 +7,17 @@ prefixed `groups-` and unique per test: the database is shared for the
 whole session.
 """
 
+from functools import partial
+
 from httpx import AsyncClient
 
-
-async def _register(client: AsyncClient, name: str) -> dict[str, str]:
-    """A fresh Account, as its Authorization header."""
-    response = await client.post(
-        "/auth/register",
-        json={"email": f"groups-{name}@example.com", "password": "hunter2-hunter2"},
-    )
-    assert response.status_code == 200
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+from group_helpers import (
+    create_group as _create_group,
+    register,
+)
 
 
-async def _create_group(
-    client: AsyncClient, auth: dict[str, str], name: str = "Sardinia", me: str = "Ame"
-) -> dict:
-    response = await client.post(
-        "/groups", json={"name": name, "member_name": me}, headers=auth
-    )
-    assert response.status_code == 201
-    return response.json()
+_register = partial(register, prefix="groups")
 
 
 async def _contact_wallet(client: AsyncClient, auth: dict[str, str], name: str) -> int:
