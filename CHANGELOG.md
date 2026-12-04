@@ -9,6 +9,21 @@ here and on GitHub Releases.
 
 ### Added
 
+- **A Share reaches a linked person as an Expense with its Description**
+  (#157, ADR-0040). When you save a Shared Expense you paid, each ticked
+  Contact Wallet that carries a Contact link proposes that person a Draft
+  Expense of their Share on their Contact Wallet for you, with the date
+  and the Description; the Category is theirs to choose, and nothing
+  says who else it was for or what the total was. Its form keeps the
+  type, amount, date and Wallet and leaves the Category open ("Choose
+  your category for this share, then save." / "Scegli la tua categoria
+  per questa quota, poi salva."). After their Approve, their Contact
+  Wallet's Balance is the negative of yours. A Contact Wallet with no
+  link gets nothing, and Save still succeeds; a Transfer typed by hand
+  still arrives as a Transfer with its date and amount only. When a
+  Contact Wallet paid, its Expense is mirrored like one typed by hand —
+  a Transfer to their Contact Wallet for you, with the Description.
+  `POST /shared-expenses` now signals the linked people it reached.
 - **Shared Expense: Shares typed one by one, and a Contact Wallet that
   paid** (#154, ADR-0040). "By amount" ("Per importo") lets you type each
   person's Share, leaving empty whoever it was not for; Save is refused

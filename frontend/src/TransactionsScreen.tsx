@@ -753,8 +753,9 @@ export function TransactionsScreen({
         if (error instanceof ApiError && error.status === 422) {
           // A mirrored Draft (issue #156) is said from the catalog: the
           // rule by its code, or what is left to do — pick the Wallet of
-          // one's own. A Draft of one's own Assistant keeps the ledger's
-          // message, as the Transaction form shows its own.
+          // one's own, or for a Share (issue #157), which has none to
+          // pick, the Category. A Draft of one's own Assistant keeps the
+          // ledger's message, as the Transaction form shows its own.
           setForm({
             kind: 'approve',
             draft,
@@ -762,7 +763,12 @@ export function TransactionsScreen({
               ? ruleErrorMessage(
                   intl,
                   error,
-                  formatMessage({ id: 'drafts.mirror.pickWallet' }),
+                  formatMessage({
+                    id:
+                      draftOwnTransferLeg(draft) === null
+                        ? 'drafts.mirror.pickCategory'
+                        : 'drafts.mirror.pickWallet',
+                  }),
                 )
               : error.message,
           })
@@ -1292,6 +1298,7 @@ export function TransactionsScreen({
           initialValues={form.kind === 'approve' ? form.draft : null}
           initialError={form.kind === 'approve' ? form.message : null}
           mirrorOwnLeg={form.kind === 'approve' ? draftOwnTransferLeg(form.draft) : null}
+          fixedByMirror={form.kind === 'approve' && draftIsMirror(form.draft)}
           save={
             form.kind === 'approve'
               ? (input) => approveDraftTransaction(token, form.draft.id, input)
