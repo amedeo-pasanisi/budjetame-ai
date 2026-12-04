@@ -102,9 +102,14 @@ class MirrorRole(str, enum.Enum):
     TWIN = "twin"
 
 
+# The purposes of a mirrored Draft that change a Transaction the Account
+# already has rather than add one (issue #158).
+DRAFT_CHANGE_PURPOSES = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
 # What the other side of a mirrored Transaction looks like to the Account
-# that recorded it: the one fact of another ledger it may see (CONTEXT.md).
-MirrorState = Literal["pending", "approved"]
+# that holds it: the one fact of another ledger it may see (CONTEXT.md).
+# `change_pending` — on either half — while a change it made waits for the
+# other Account's Approve (issue #158).
+MirrorState = Literal["pending", "approved", "change_pending"]
 # The two Wallet fields of a mirrored Draft: one is the receiver's Contact
 # Wallet for the other person, the other its own Wallet to pick.
 MirrorWalletField = Literal["source_wallet_id", "destination_wallet_id"]

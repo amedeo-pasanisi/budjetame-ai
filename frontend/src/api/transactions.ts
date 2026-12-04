@@ -35,9 +35,12 @@ export type Transaction = {
   // recorded on a linked Contact Wallet, with `mirror_state` saying
   // whether the other person's side is still a Draft or was Approved —
   // null once the Contact link is gone; `twin` on the Approved mirror of
-  // a Transaction of theirs.
+  // a Transaction of theirs. `change_pending`, on either half, while my
+  // correction of it waits for their Approve (issue #158). `mirror_key`
+  // is the pair's key: no screen shows it, Undo sends it back.
   mirror_role?: 'origin' | 'twin' | null
-  mirror_state?: 'pending' | 'approved' | null
+  mirror_state?: 'pending' | 'approved' | 'change_pending' | null
+  mirror_key?: string | null
   // True on a Transfer the Shared Expense form wrote (issue #153,
   // ADR-0040). No screen shows it: it is kept only to be sent back by
   // Undo, so the Transfer comes back as it was.
@@ -350,6 +353,8 @@ export async function undoTransaction(
       place_id: transaction.place_id,
       // A Share the Shared Expense form wrote comes back one (issue #153).
       is_share: transaction.is_share ?? false,
+      // A mirrored one gets its pair, or its pending mirror, back (issue #158).
+      mirror_key: transaction.mirror_key ?? null,
     },
     errorMessage: 'Could not undo transaction',
     readDetail: true,

@@ -20,6 +20,14 @@ export function draftIsMirror(draft: DraftTransaction): boolean {
   return draft.origin === 'mirror'
 }
 
+/** True when the Draft proposes a change to a Transaction the Account
+ * already has — the other person corrected or deleted their half of a
+ * mirrored pair (issue #158): it is Approved as it stands, with nothing to
+ * complete and no Discard. */
+export function draftIsChange(draft: DraftTransaction): boolean {
+  return draftIsMirror(draft) && (draft.purpose === 'replacement' || draft.purpose === 'removal')
+}
+
 /** The Transfer leg of a mirrored Draft that is the Account's own Wallet,
  * for the form; null for every other Draft. */
 export function draftOwnTransferLeg(draft: DraftTransaction): 'source' | 'destination' | null {

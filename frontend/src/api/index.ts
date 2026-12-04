@@ -131,6 +131,7 @@ export {
   type DraftTransaction,
   type DraftTransactionInput,
   type DraftTransactionType,
+  approveDraftChange,
   approveDraftTransaction,
   createDraftTransaction,
   discardDraftTransaction,

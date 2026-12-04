@@ -121,6 +121,7 @@ def _transaction_out(
             else None
         ),
         mirror_state=mirror_service.state_of(session, transaction),
+        mirror_key=transaction.mirror_key,
         is_share=transaction.is_share,
         warning=warning,
         created_at=transaction.created_at,
@@ -509,10 +510,15 @@ def update_transaction(
     payload: TransactionUpdate,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> TransactionOut:
+    """Edit a Transaction. On a mirrored one (issue #158) the edit is
+    carried to the other side: a mirror still pending follows it in place,
+    an Approved other half is proposed a replacement — never changed. The
+    Account whose side changed is told (issue #159)."""
     transaction = _owned_transaction_or_403(session, account, transaction_id)
     try:
-        transaction = transaction_service.update_transaction(
+        transaction, told = mirror_service.edit_by_hand(
             session,
             account.id,
             transaction,
@@ -525,6 +531,7 @@ def update_transaction(
         )
     except transaction_service.TransactionRuleError as error:
         raise HTTPException(status_code=422, detail=str(error))
+    signal.accounts(told)
     return _transaction_out(
         session,
         account,
@@ -545,12 +552,13 @@ def delete_transaction(
     Wallet negative; reads never carry it.
 
     A mirror of it still pending in another Account's Drafts goes with it
-    (issue #156, ON DELETE CASCADE); the other side of its pair, read
-    before the delete, is told (issue #159)."""
+    (issue #156, ON DELETE CASCADE); an Approved other half is proposed a
+    removal, never removed (issue #158). The other side, read before the
+    delete, is told (issue #159)."""
     transaction = _owned_transaction_or_403(session, account, transaction_id)
     mirrored_to = mirror_service.other_side(session, transaction)
     try:
-        transaction_service.delete_transaction(session, transaction)
+        mirror_service.delete_by_hand(session, transaction)
     except transaction_service.TransactionRuleError as error:
         raise HTTPException(status_code=422, detail=str(error))
     signal.accounts(mirrored_to)
@@ -562,8 +570,13 @@ def undo_transaction(
     payload: TransactionUndoRequest,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> TransactionOut:
     """Re-insert a deleted Transaction with its original id (ADR-0031).
+    With the `mirror_key` it had (issue #158), its pair comes back — the
+    removal proposed to the other Account is withdrawn — or, when the other
+    side was still a Draft or has Approved the removal, the mirror is
+    proposed again; that Account is told (issue #159).
 
     The client keeps the full Transaction row after deleting (the DELETE
     response already returns TransactionDeleteOut — the client holds the
@@ -576,9 +589,10 @@ def undo_transaction(
     Foreign or missing referenced entities answer 403 (ADR-0003).
     """
     try:
-        transaction = transaction_service.undo_transaction(
+        transaction = mirror_service.undo_by_hand(
             session,
             account.id,
+            mirror_key=payload.mirror_key,
             transaction_id=payload.id,
             type=payload.type,
             amount=payload.amount,
@@ -604,6 +618,7 @@ def undo_transaction(
         )
     except transaction_service.TransactionRuleError as error:
         raise HTTPException(status_code=422, detail=str(error))
+    signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
         account,

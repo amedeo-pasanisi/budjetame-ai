@@ -321,6 +321,11 @@ SIGNALLING: set[tuple[str, str]] = {
     ("POST", "/transactions"),
     ("DELETE", "/transactions/{transaction_id}"),
     ("POST", "/draft-transactions/{draft_id}/approve"),
+    # Edits, deletions and Undo (issue #158): cases at the bottom of
+    # test_mirror_changes.py.
+    ("PATCH", "/transactions/{transaction_id}"),
+    ("POST", "/transactions/undo"),
+    ("POST", "/draft-transactions/{draft_id}/approve-change"),
 }
 
 # Routes whose write touches the caller's own data only. A route that
@@ -363,9 +368,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     # Writes the caller's own ledger only until its Transfers are mirrored
     # (issue #157), which moves it up.
     ("POST", "/shared-expenses"),
-    # #158 moves these two once an edit or an Undo reaches the other side.
-    ("POST", "/transactions/undo"),
-    ("PATCH", "/transactions/{transaction_id}"),
     ("POST", "/wallets"),
     ("POST", "/wallets/undo"),
     ("PATCH", "/wallets/{wallet_id}"),
