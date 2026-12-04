@@ -344,11 +344,13 @@ async def test_the_written_transactions_are_edited_deleted_and_undone_like_any_o
     assert await wallet_balance(client, ame, paying) == "500.00"
 
     # Undo sends back the row the client kept: the Transfer comes back
-    # still remembering the form wrote it.
+    # still remembering the form wrote it. The read-only fields stay out,
+    # as the web client's `undoTransaction` leaves them out (the mirror's
+    # side state, issue #156, is the server's to say).
     kept = {
         key: value
         for key, value in edited.json().items()
-        if key not in ("warning", "created_at")
+        if key not in ("warning", "created_at", "mirror_role", "mirror_state")
     }
     undone = await client.post("/transactions/undo", json=kept, headers=ame)
     assert undone.status_code == 201, undone.text
