@@ -9,7 +9,7 @@ With Groups (ADR-0037), something another person does can concern my ledger: Mar
 - The exception is one's own hand: an Account entering a Shared Expense it paid itself picks the Wallet and Category in that form, and its own Transactions are created on Save.
 - The Assistant stays inside the same wall from the other side: a dictated split is a Draft Shared Expense only its author sees, entering the Group at Approve.
 
-**Status**: accepted. Extends ADR-0036.
+**Status**: accepted. Extends ADR-0036. Amended by ADR-0040: there is no Group or stored Shared Expense; mirroring over a Contact link is the only way another Account proposes.
 
 ## Considered Options
 

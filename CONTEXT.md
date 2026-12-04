@@ -13,7 +13,7 @@ Any money-holder in the system. Four types: Checking, Credit Card, Cash, Contact
 _Avoid_: account, bank account
 
 **Contact Wallet**:
-A Wallet that represents a person or organization whose debts with the user are tracked (e.g. "Marco"). A positive balance means they owe you; a negative one means you owe them. Money moves in and out via Transfers, and an Expense on it records consumption the contact paid for. The same Contact Wallet stands for that person as a Member of any Group, so its Balance is everything owed between the two, inside Groups and outside them.
+A Wallet that represents a person or organization whose debts with the user are tracked (e.g. "Marco"). A positive balance means they owe you; a negative one means you owe them. Money moves in and out via Transfers, and an Expense on it records consumption the contact paid for. It may carry a Contact link to the Contact Wallet that person's own Account holds for the user.
 _Avoid_: third-party account, friends account, IOU
 
 **Transaction**:
@@ -168,36 +168,28 @@ _Avoid_: dump, statement
 What a Wallet, Category, or Recurring definition row's whole-surface tap does: it opens the Transactions tab with the ledger already filtered to exactly that Wallet, that Category, or — for a Recurring Cost or Recurring Income — that definition's linked Transactions — the previous filters, search, and open Filters panel are all reset by the jump, and a Frozen Wallet's history lands read-only. Editing the row is the card's separate trailing Edit button, never the tap itself. A Category row under the dashboard's category pie, on the Expenses or the Incomes side, jumps too, and that jump also carries the month the pie is showing, as the ledger's date range from the month's first day to its last, so the ledger lists the Transactions behind the row's figure. The pie's Uncategorized row jumps as well, to that month's Uncategorized Expenses or Uncategorized Incomes, whichever side was showing. The month is copied once: afterwards the pie's month and the ledger's dates change independently. A jump from the Categories screen carries no dates.
 _Avoid_: transactions filtering on card tap, row-tap filter, filter shortcut
 
-### Groups
-
-**Group**:
-A shared space where people record what they paid for each other: its Members, its Shared Expenses, and nothing else. It is the one exception to Account isolation — a Group's contents are visible to every Account that has claimed one of its Members, and to no one else. Wallets, Transactions, Categories and the Budget stay private to each Account. An Account joins through the Group's invitation link.
-_Avoid_: tricount, trip, circle, shared ledger, shared wallet
-
-**Member**:
-A named person in a Group. A Member starts as a name only and may later be claimed by an Account, which then sees the Group and can add, edit and delete anything in it; a Member nobody claims still pays and owes like any other. One Account claims at most one Member per Group. For each Account in the Group, every other Member is one of that Account's Contact Wallets — picked or created when the Account joins or when the Member is added — and there is no other kind of Contact Wallet: a Member's is an ordinary one that outlives the Group.
-_Avoid_: participant, friend, user, contact (alone)
+### Shared Expenses
 
 **Shared Expense**:
-One record in a Group of something a Member paid for several: a date, an amount, a Description, the paying Member, and one Share per Member it was for. It is not a Transaction and not an Expense: it touches no Wallet, Balance or Budget by itself, and reaches an Account's ledger only as Draft Transactions that Account may Approve. Any Member with an Account can enter one on behalf of any paying Member.
-_Avoid_: expense (alone), group expense, split, bill
+A choice in the Transaction form, beside Expense, Income and Transfer, for something paid for several people: a date, an amount, a Description, who paid, and — when the user paid — the Contact Wallets it was also for, each with a Share. It is a way of entering, not a thing that is stored: Save writes ordinary Transactions — the user's own Share as an Expense plus one Transfer to each ticked Contact Wallet for theirs, or, when a Contact Wallet paid, one Expense on that Contact Wallet for the user's Share — and afterwards nothing ties them together; each is corrected or deleted like any other Transaction.
+_Avoid_: expense (alone), group expense, split, bill, shared transaction
 
 **Share**:
-The euro amount of a Shared Expense that one Member consumed. The Shares of a Shared Expense always sum exactly to its amount; they are either equal or typed one by one. What a Member owes for a Shared Expense, they owe to the Member who paid it — debts are never rearranged between other Members.
+The euro amount of a Shared Expense that one person consumed. The Shares of a Shared Expense always sum exactly to its amount; they are either equal or typed one by one. What someone owes for a Share, they owe to whoever paid.
 _Avoid_: quota, portion, split, part
 
-**Group Tally**:
-For two Members of a Group, the net of what each paid for the other's Shares in that Group — shown on the Group's page for every pair. It says what the Group generated between them, not what is still owed: repayments belong to no Group and never enter it, so it does not return to zero when a debt is paid. What is actually outstanding between an Account and a Member is the Balance of that Member's Contact Wallet, shown beside it.
-_Avoid_: balance, group balance, debt, settlement, who owes whom
+**Contact link**:
+The tie between two Contact Wallets of two different Accounts, each standing for the other person. It is made through an invitation link created from a Contact Wallet, on which the inviter types the name they go by; the Account that opens it picks or creates the Contact Wallet that stands for the inviter. A Contact Wallet carries at most one. While it holds, what either Account records on its Contact Wallet is mirrored to the other. Either side can cut it, and each keeps its Wallets and Transactions.
+_Avoid_: group, member, friend, connection, sync
 
-**Draft Shared Expense**:
-A Shared Expense the Assistant wrote from a Dictation or a typed sentence, not yet in its Group: only the Account that dictated it sees it, pinned with its Draft Transactions. Approve enters it into the Group as if typed in the form — creating that Account's own Transactions when it is the payer, and opening the form when the paying Wallet or anything else is missing; Discard removes it and no one else ever knew. Unless told otherwise it is split equally among all the Group's Members.
-_Avoid_: draft split, pending expense, proposed expense
+**Mirroring**:
+What a Contact link does: a Transaction one Account records on its linked Contact Wallet is proposed to the other Account as a Draft Transaction on the Contact Wallet it holds in return, so the two Balances stay in step. Nothing enters the other ledger before that Account's Approve.
+_Avoid_: sync, sharing, copy
 
 ### Assistant
 
 **Assistant**:
-The conversational agent, reachable from every tab, that turns what the user says or types — in the Account's Locale — into Draft Transactions, or into a Draft Shared Expense when it names a Group. It writes a Draft Transaction at once with what it understood, answers in writing with a one-line summary of each, asks at most one question and only when a spoken name matches more than one existing Wallet, Category or Recurring definition, and corrects or discards the Draft Transactions of the open conversation on request ("no, it was 5 euro", "scrap that"). It never creates a Transaction, a Wallet or a Category, and it never speaks aloud.
+The conversational agent, reachable from every tab, that turns what the user says or types — in the Account's Locale — into Draft Transactions; something paid for several people becomes the Draft Transactions a Shared Expense would write. It writes a Draft Transaction at once with what it understood, answers in writing with a one-line summary of each, asks at most one question and only when a spoken name matches more than one existing Wallet, Category or Recurring definition, and corrects or discards the Draft Transactions of the open conversation on request ("no, it was 5 euro", "scrap that"). It never creates a Transaction, a Wallet or a Category, and it never speaks aloud.
 _Avoid_: vocal assistant, voice assistant, chatbot, bot, agent
 
 **Dictation**:
@@ -209,7 +201,7 @@ The Assistant opened on its own from outside the app — the Quick Settings tile
 _Avoid_: overlay, widget, voice shortcut, "Ok Google" action
 
 **Draft Transaction**:
-A stored, unapproved record of a money movement produced by the Assistant or by a Group's Shared Expense: the same fields a Transaction carries, any of which may still be missing, scoped to the Account like everything else. It is not a Transaction: it counts toward no Balance, Net Worth or Budget, appears in no dashboard figure, Export, Backup or Restore, and takes no part in the Duplicate check. It sits pinned above the ledger on the Transactions tab until it is Approved or Discarded — or, when it came from another Account, until it is Approved or withdrawn by whoever caused it, since that kind can never be Discarded. Not to be confused with an Import Draft, which is the unconfirmed state of an import.
+A stored, unapproved record of a money movement produced by the Assistant or by mirroring: the same fields a Transaction carries, any of which may still be missing, scoped to the Account like everything else. It is not a Transaction: it counts toward no Balance, Net Worth or Budget, appears in no dashboard figure, Export, Backup or Restore, and takes no part in the Duplicate check. It sits pinned above the ledger on the Transactions tab until it is Approved or Discarded — or, when it came from another Account, until it is Approved or withdrawn by whoever caused it, since that kind can never be Discarded. Not to be confused with an Import Draft, which is the unconfirmed state of an import.
 _Avoid_: draft, pending transaction, voice note, unconfirmed transaction, suggestion
 
 **Approve**:
@@ -217,7 +209,7 @@ The one tap that turns a Draft Transaction into a Transaction through the same r
 _Avoid_: confirm, save, accept, promote
 
 **Discard**:
-The removal of a Draft Transaction or a Draft Shared Expense without creating anything. Nothing it referred to changes. Only what the Account's own Assistant wrote can be Discarded: a Draft Transaction that came from another Account — from a Shared Expense or as a mirror — has no Discard.
+The removal of a Draft Transaction without creating anything. Nothing it referred to changes. Only what the Account's own Assistant wrote can be Discarded: a mirrored Draft Transaction has no Discard.
 _Avoid_: delete, reject, cancel
 
 **Assistant Settings**:
@@ -291,28 +283,25 @@ _Avoid_: language setting, regional format, i18n setting
 - An Export never carries the link either: an exported row has no Recurring link and no Place — coordinates only — and Opening Balance Transactions are not exported.
 - All data is scoped to its owning Account; foreign data gets a 403.
 - A Draft Transaction counts toward nothing: no Balance, Net Worth, Budget or dashboard figure, and no Export, Backup or Restore carries it. Approve creates the Transaction through the same rules as the form — a rejected Draft opens pre-filled in the form instead — and removes the Draft in the same step; a Draft is never approved twice. Discard has no Undo. Drafts never expire.
-- The Assistant never creates, edits or deletes a Transaction, a Wallet or a Category; it is given only the Account's Wallet, Category, Recurring, Group and Member names and writes only Draft Transactions and Draft Shared Expenses, so nothing it writes reaches another Account before an Approve. It corrects or discards only the Draft Transactions and Draft Shared Expenses of the open conversation, which no client or server stores.
+- The Assistant never creates, edits or deletes a Transaction, a Wallet or a Category; it is given only the Account's Wallet, Category and Recurring names and writes only Draft Transactions, so nothing it writes reaches another Account before an Approve. It corrects or discards only the Draft Transactions of the open conversation, which no client or server stores.
 - An Assistant Key is stored encrypted, per Account, and is never returned by the API, written to a file or logged. The provider is always one of the fixed list; the app never calls a user-entered endpoint.
 - The model list of a provider comes from the provider itself (Anthropic's from the fixed table), kept to what can call tools where the provider says so; the stored Assistant Key is sent only to the provider it was entered for, and a key not yet saved may be sent along once, in a request header, to list before Save. Asking for the Assistant without Assistant Settings, or for a listing without the key it needs, is a 409.
 - The Assistant is bounded per Account on the server (ADR-0035): 30 turns per hour (the next is a 429 naming the wait), 8 tool steps per turn (then the model is asked for its answer with no further tools) and 30 seconds per turn (then the reply says the Assistant gave up). A provider that rejects the Assistant Key gets one reply pointing at Assistant Settings and no retry; a busy provider (429/503, or Anthropic's 529) is retried once after the delay it announced when that fits the turn, otherwise the reply names the seconds to wait; a model that never calls a tool gets the reply that it cannot drive the Assistant and writes no Draft. These replies are in the Locale and are ordinary assistant lines of a 200 turn.
-- An equal split gives every Member the same Share, floored to the cent; the leftover cents go one each to the Members it was for, in the Group's Member order, so the Shares always sum to the amount.
-- A Group is EUR only, like everything else: a Shared Expense paid in another currency is entered as the euro amount that left the payer's Wallet.
-- A Shared Expense never writes a Transaction: it reaches an Account's ledger only as Draft Transactions, which that Account Approves.
-- A Draft Transaction that came from another Account can only be Approved or left pending — never Discarded. Whoever disagrees with it talks to the person who entered it, and that person corrects or deletes what they entered: a pending Draft then changes or disappears by itself, and an Approved one is followed by a Draft proposing the correction or the removal, which again can only be Approved.
-- A Group has no balance and no settled state: what two people owe each other is the Balance of the Contact Wallet each holds for the other, across every Group and outside them. A repayment is an ordinary Transfer in the payer's own ledger, entered in no Group.
-- Every Transaction an Account records by hand on a Contact Wallet that stands for a Member claimed by another Account — a Transfer or an Expense — is proposed to that Account as a Draft Transaction mirroring it, for as long as the two share at least one Group. Only its date and amount travel, never its Description, Category or Geographic Location; a later edit or deletion is proposed the same way. A Transaction that came from a Shared Expense is never mirrored: the other Account already has its own bundle for it.
-- A mirrored Draft Transaction, once Approved, is the other half of the Transaction it mirrors: it is never mirrored back, and an edit or deletion by either Account is proposed to the other. Mirroring starts when the two Accounts first share a Group: Transactions recorded on the Contact Wallet before that stay private and are never proposed.
-- An Account sees of another's ledger one thing only: whether that Account's side of a Shared Expense, or of a mirrored Transaction, is pending or Approved. A Group shows a Member by the name given in the Group and whether an Account has claimed it, never the Account's email.
-- Groups are a section of the Wallets screen, each opening into its own page; they are not a tab.
-- What another Account does shows up in an open app at once, without a reload: a Draft Transaction that arrives, changes or goes, and any change to a Group the Account is in — a Shared Expense, a Member, a claim, a side turning Approved. The app is only told that something changed, never what; it then reads its own data as usual. A closed app learns nothing until it is opened.
-- The Draft Transactions one Shared Expense gives an Account are one bundle: the payer's is an Expense for their own Share plus a Transfer to each other Member's Contact Wallet for theirs, a non-paying Member's is one Expense on the payer's Contact Wallet, and a Member it was not for gets none. A bundle is Approved whole, never in part, with the paying Wallet and the Category chosen once.
-- A Shared Expense carries a date, an amount and a Description into its Draft Transactions, and nothing else: Category, Geographic Location and Recurring link are each Account's own to set.
-- An Account entering a Shared Expense it paid itself picks the Wallet and Category in the same form, and its own Transactions are created on Save; everyone else's side arrives as Draft Transactions. Entered on behalf of another Member, it reaches every Account as Draft Transactions, the one who typed it included.
-- An Account that claims a Member receives the Draft Transactions of every Shared Expense that already names that Member.
-- A Member with a Share or a payment in any Shared Expense is never removed, only renamed. An Account leaves a Group by releasing its claim — the Member stays as a name, the Account keeps its Wallets and Transactions — and deleting an Account releases its claims the same way. No one deletes a Group: it ends when no Account claims any of its Members.
-- A Backup carries no Group. A Restore keeps the Account's claims and re-attaches each Member to the restored Contact Wallet of the same name, asking when none matches; restored Transactions no longer remember the Shared Expense they came from.
-- Joining a Group gives the Account a Contact Wallet for every other Member, named after them; a Member whose name matches an existing Contact Wallet is never reused or renamed silently — the Account says whether it is the same person. Adding a Member means picking one of one's Contact Wallets or typing a name, which creates the Contact Wallet at once. Leaving or ending a Group removes no Wallet.
-- Nothing another Account does changes a Transaction: editing a Shared Expense updates the Draft Transactions not yet Approved, and for an Approved one proposes a new Draft Transaction that replaces the original when Approved; deleting a Shared Expense only proposes the removal. The Account that makes the correction or the deletion is its own hand: its own Transactions for that Shared Expense change at once.
+- An equal split gives everyone the same Share, floored to the cent; the leftover cents go one each to the people it was for, in the order the form lists them, so the Shares always sum to the amount.
+- A Shared Expense paid in another currency is entered as the euro amount that left the payer's Wallet.
+- When a Contact Wallet paid, the Shared Expense form asks only for the user's own Share: what other people owe the one who paid is not the user's to record.
+- A mirrored Draft Transaction can only be Approved or left pending — never Discarded. Whoever disagrees with it talks to the person who entered it, and that person corrects or deletes what they entered: a pending Draft then changes or disappears by itself, and an Approved one is followed by a Draft proposing the correction or the removal, which again can only be Approved. Nothing another Account does ever changes a Transaction.
+- There is no balance of a Shared Expense or of a set of people: what two people owe each other is the Balance of the Contact Wallet each holds for the other. A repayment is an ordinary Transfer.
+- Every Transaction an Account records on a Contact Wallet that carries a Contact link — a Transfer or an Expense — is mirrored. A Transfer the Shared Expense form wrote arrives as an Expense of that Share on the receiver's Contact Wallet, with the date, the amount and the Description, and the Category left to choose. An Expense on the Contact Wallet — the contact paid — arrives as a Transfer to the receiver's Contact Wallet with the Description, and the Wallet that paid left to choose. A Transfer typed by hand arrives with its date and amount only, and the receiver picks their own Wallet. Category and Geographic Location never travel, and a receiver learns nothing about the other people a Shared Expense was for.
+- The ledger shows no difference between a Transfer the Shared Expense form wrote and one typed by hand; the app remembers which it was only to mirror it the right way.
+- A mirrored Draft Transaction, once Approved, is the other half of the Transaction it mirrors: it is never mirrored back, and an edit or deletion by either Account is proposed to the other. Mirroring starts when the Contact link is made: Transactions recorded on the Contact Wallet before that stay private, are never proposed, and the two Balances are never compared or aligned.
+- Nothing detects the same Shared Expense recorded by both people: whoever entered the second one deletes it.
+- An Account sees of another's ledger one thing only: whether that Account's side of a mirrored Transaction is pending or Approved. The other person is shown by the name typed on the invitation, never by the Account's email.
+- What another Account does shows up in an open app at once, without a reload: a Draft Transaction that arrives, changes or goes, a Contact link made or cut, a side turning Approved. The app is only told that something changed, never what; it then reads its own data as usual. A closed app learns nothing until it is opened.
+- The Draft Transactions the Assistant writes for one Shared Expense are one bundle, Approved whole, never in part, with the paying Wallet and the Category chosen once. Nothing is mirrored before that Approve.
+- The Account that opens an invitation picks one of its Contact Wallets or types a name, which creates one; an existing Contact Wallet is never matched by name silently.
+- Cutting a Contact link drops the pending mirrored Draft Transactions between the two Accounts, in both directions; Approved Transactions and both Contact Wallets stay. Deleting a linked Contact Wallet, or the Account, cuts its Contact links the same way.
+- A Backup carries no Contact link. A Restore cuts every Contact link of the Account; linking again takes a new invitation.
 
 ## Non-goals
 
@@ -320,7 +309,7 @@ _Avoid_: language setting, regional format, i18n setting
 - Auto-generated transactions: the app never creates them — Recurring Costs and Recurring Incomes are tracking-only
 - Multi-currency
 - Bank sync via GoCardless (deferred to a later milestone)
-- Simplified debts: what a Member owes is owed to the Member who paid, never rerouted through a third
+- Groups: there is no shared space several Accounts see — only Contact links, each between two
+- Recording what two other people owe each other, and simplified debts: a debt is always between the user and one Contact Wallet
 - Splits by percentage or by parts: a Share is equal or typed
-- A Group's own export file
 - Notifications of any kind — push, browser or email: what others did is seen in the open app, and nowhere else

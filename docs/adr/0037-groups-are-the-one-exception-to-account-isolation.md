@@ -11,7 +11,7 @@ Exactly this crosses from one Account to another, and nothing else:
 
 An Account's email is never shown to another. A Member is a name first and may never be claimed, so one can split with people who never register. Joining is by one revocable invitation link per Group.
 
-**Status**: accepted. Amends ADR-0020.
+**Status**: superseded by ADR-0040 (Contact links replace Groups).
 
 ## Considered Options
 

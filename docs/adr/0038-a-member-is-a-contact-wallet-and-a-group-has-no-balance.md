@@ -6,7 +6,7 @@ A Group therefore cannot know what is outstanding. Its page shows the **Group Ta
 
 To keep the two sides of a debt from drifting apart, every Transaction an Account records on a claimed Member's Contact Wallet is proposed to the other Account as a mirrored Draft Transaction (date and amount only), from the day the two first share a Group and for as long as they share one.
 
-**Status**: accepted.
+**Status**: superseded by ADR-0040 (Contact links replace Groups).
 
 ## Considered Options
 
