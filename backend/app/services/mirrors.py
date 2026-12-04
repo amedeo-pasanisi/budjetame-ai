@@ -37,7 +37,7 @@ how the pending ones are dropped when the two stop sharing a Group.
 
 from dataclasses import dataclass
 from datetime import date as DateObj
-from typing import Any, Literal
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import and_, or_, select
@@ -45,17 +45,21 @@ from sqlalchemy.orm import Session
 
 from app.dates import to_rome_day
 from app.models import (
+    DRAFT_CHANGE_PURPOSES,
     DraftOrigin,
     DraftPurpose,
     DraftTransaction,
     GroupMember,
     MemberLink,
     MirrorRole,
+    MirrorState,
+    MirrorWalletField,
     Transaction,
     TransactionType,
     Wallet,
     WalletType,
 )
+from app.services import bundle_keys
 from app.services import groups as group_service
 from app.services.transactions import (
     TransactionRuleError,
@@ -65,19 +69,6 @@ from app.services.transactions import (
     undo_transaction,
     update_transaction,
 )
-
-# What the other side of a mirrored Transaction looks like to the Account
-# that recorded it: the one fact of another ledger it may see (ADR-0037).
-# `change_pending`: a change this Account made to its half waits for the
-# other Account's Approve (issue #147).
-MirrorState = Literal["pending", "approved", "change_pending"]
-WalletField = Literal["source_wallet_id", "destination_wallet_id"]
-
-
-def bundle_key(mirror_key: str) -> str:
-    """The bundle key of the Draft that mirrors one Transaction."""
-    return f"mirror:{mirror_key}"
-
 
 def _contact_side(session: Session, transaction: Transaction) -> tuple[int, bool] | None:
     """The Contact Wallet a Transaction touches and whether its person
@@ -180,14 +171,14 @@ def drop_pending_between(
         session.delete(draft)
 
 
-def _contact_slot(they_received: bool) -> WalletField:
+def _contact_slot(they_received: bool) -> MirrorWalletField:
     """The field of a mirrored Draft that holds the receiver's Contact
     Wallet for the Account that recorded the Transaction. Paid by that
     Account, the money came from it; otherwise it went to it."""
     return "source_wallet_id" if they_received else "destination_wallet_id"
 
 
-def _other_slot(slot: WalletField) -> WalletField:
+def _other_slot(slot: MirrorWalletField) -> MirrorWalletField:
     return (
         "destination_wallet_id" if slot == "source_wallet_id" else "source_wallet_id"
     )
@@ -231,7 +222,7 @@ def propose(
         origin=DraftOrigin.MIRROR.value,
         mirror_transaction_id=transaction.id,
         mirror_account_id=transaction.account_id,
-        bundle_key=bundle_key(transaction.mirror_key),
+        bundle_key=bundle_keys.of_mirror(transaction.mirror_key),
         purpose=DraftPurpose.NEW.value,
     )
     # Another Account's write never creates a Wallet: while the receiver
@@ -262,20 +253,18 @@ def is_mirror(draft: DraftTransaction) -> bool:
     return draft.origin == DraftOrigin.MIRROR.value
 
 
-_CHANGES = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
-
-
 def is_change(draft: DraftTransaction) -> bool:
     """Whether a mirrored Draft proposes a change to a Transaction its
     Account already has — a replacement or a removal (issue #147) — rather
     than a new one."""
-    return is_mirror(draft) and draft.purpose in _CHANGES
+    return is_mirror(draft) and draft.purpose in DRAFT_CHANGE_PURPOSES
 
 
 def _key_of(draft: DraftTransaction) -> str:
     """The key of the pair a mirrored Draft is about."""
-    assert draft.bundle_key is not None
-    return draft.bundle_key.removeprefix("mirror:")
+    key = bundle_keys.mirror_key_of(draft.bundle_key)
+    assert key is not None  # every mirrored Draft carries its pair's key
+    return key
 
 
 def _own_half(session: Session, draft: DraftTransaction) -> Transaction | None:
@@ -316,7 +305,7 @@ def _mirrored(session: Session, draft: DraftTransaction) -> Transaction:
     return transaction
 
 
-def contact_slot(session: Session, draft: DraftTransaction) -> WalletField:
+def contact_slot(session: Session, draft: DraftTransaction) -> MirrorWalletField:
     """Which Wallet field of a mirrored Draft is the Contact Wallet of the
     person who recorded the Transaction; the other one is the receiver's
     own Wallet, theirs to pick."""
@@ -386,7 +375,7 @@ class MirrorView:
     removal, which is Approved as it stands."""
 
     recorded_by: str | None
-    own_wallet_field: WalletField | None
+    own_wallet_field: MirrorWalletField | None
 
 
 def views(session: Session, drafts: list[DraftTransaction]) -> dict[int, MirrorView]:
@@ -535,14 +524,6 @@ def counterparts(session: Session, account_id: int, *, inbox: bool) -> set[int]:
 # --- Edits and deletions (issue #147) -----------------------------------------
 
 
-def _share_a_group(session: Session, account_id: int, other_account_id: int) -> bool:
-    """Whether the two Accounts currently claim Members of one Group:
-    nothing is proposed between Accounts that no longer do (CONTEXT.md)."""
-    return other_account_id in group_service.accounts_sharing_a_group(
-        session, account_id
-    )
-
-
 def _changes_waiting(
     session: Session, account_id: int, key: str, purpose: DraftPurpose | None = None
 ) -> list[DraftTransaction]:
@@ -550,8 +531,10 @@ def _changes_waiting(
     stmt = select(DraftTransaction).where(
         DraftTransaction.account_id == account_id,
         DraftTransaction.origin == DraftOrigin.MIRROR.value,
-        DraftTransaction.bundle_key == bundle_key(key),
-        DraftTransaction.purpose.in_(_CHANGES if purpose is None else (purpose.value,)),
+        DraftTransaction.bundle_key == bundle_keys.of_mirror(key),
+        DraftTransaction.purpose.in_(
+            DRAFT_CHANGE_PURPOSES if purpose is None else (purpose.value,)
+        ),
     )
     return list(session.scalars(stmt.order_by(DraftTransaction.id)))
 
@@ -587,7 +570,7 @@ def _change_draft(
         origin=DraftOrigin.MIRROR.value,
         mirror_transaction_id=follows.id if follows is not None else None,
         mirror_account_id=proposed_by,
-        bundle_key=bundle_key(target.mirror_key),
+        bundle_key=bundle_keys.of_mirror(target.mirror_key),
         purpose=purpose.value,
     )
 
@@ -635,7 +618,10 @@ def follow_edit(session: Session, transaction: Transaction) -> None:
             draft.amount = transaction.amount
             draft.date = _day(transaction)
         return
-    if not _share_a_group(session, transaction.account_id, other.account_id):
+    # Nothing is proposed between Accounts that no longer share a Group.
+    if other.account_id not in group_service.accounts_sharing_a_group(
+        session, transaction.account_id
+    ):
         return
     session.add(
         _change_draft(
@@ -663,8 +649,8 @@ def follow_delete(session: Session, transaction: Transaction) -> None:
     for draft in _changes_waiting(session, transaction.account_id, key):
         session.delete(draft)
     other = _other_half(session, transaction)
-    if other is None or not _share_a_group(
-        session, transaction.account_id, other.account_id
+    if other is None or other.account_id not in (
+        group_service.accounts_sharing_a_group(session, transaction.account_id)
     ):
         return
     session.add(
@@ -834,12 +820,13 @@ def other_side_of_bundle(session: Session, account_id: int, key: str) -> set[int
     """The Account that sees its Transaction's shown state change when
     this one Approves a mirrored bundle (issue #148): the holder of the
     other half. To be read before the Approve."""
-    if not key.startswith("mirror:"):
+    mirror_key = bundle_keys.mirror_key_of(key)
+    if mirror_key is None:
         return set()
     return set(
         session.scalars(
             select(Transaction.account_id).where(
-                Transaction.mirror_key == key.removeprefix("mirror:"),
+                Transaction.mirror_key == mirror_key,
                 Transaction.account_id != account_id,
             )
         )

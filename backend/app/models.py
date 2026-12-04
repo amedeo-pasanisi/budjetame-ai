@@ -5,6 +5,7 @@ from datetime import date, datetime
 # annotation uses this alias so the class body doesn't shadow the import.
 OccurrenceDate = date
 from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import (
     Boolean,
@@ -100,6 +101,22 @@ class DraftPurpose(str, enum.Enum):
     NEW = "new"
     REPLACEMENT = "replacement"
     REMOVAL = "removal"
+
+
+# The purposes that change what the Account already has — its Transactions
+# for the same origin — rather than add to it: Approved only as a whole,
+# never Approved alone, and dropped when a Restore replaces what they would
+# change.
+DRAFT_CHANGE_PURPOSES = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
+
+# What the other side of a mirrored Transaction looks like to the Account
+# that sees it: the one fact of another ledger it may see (ADR-0037).
+# `change_pending`: a change this Account made to its half waits for the
+# other Account's Approve (issue #147).
+MirrorState = Literal["pending", "approved", "change_pending"]
+# The two Wallet fields of a mirrored Draft: one is the receiver's Contact
+# Wallet for the other person, the other its own Wallet to pick.
+MirrorWalletField = Literal["source_wallet_id", "destination_wallet_id"]
 
 
 class Account(Base):

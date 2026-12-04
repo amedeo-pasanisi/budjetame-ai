@@ -44,6 +44,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
+from app.services import bundle_keys
 from app.services import groups as group_service
 from app.services import scoping
 from app.services.rules import RuleError
@@ -122,11 +123,6 @@ class DraftProvenance:
     # The Member who last changed it (issue #143): the one behind a
     # replacement or a removal.
     changed_by: str | None = None
-
-
-def bundle_key(shared_expense_id: int) -> str:
-    """The key the Drafts of one Shared Expense share for one Account."""
-    return f"shared-expense:{shared_expense_id}"
 
 
 def split_equally(amount: Decimal, member_ids: list[int]) -> dict[int, Decimal]:
@@ -530,7 +526,7 @@ def _sync_side(
                     description=transaction.description,
                     origin=DraftOrigin.SHARED_EXPENSE.value,
                     shared_expense_id=shared_expense.id,
-                    bundle_key=bundle_key(shared_expense.id),
+                    bundle_key=bundle_keys.of_shared_expense(shared_expense.id),
                     purpose=purpose.value,
                 )
             )
@@ -562,7 +558,7 @@ def _sync_side(
                 contact_member_id=line.contact_member_id,
                 origin=DraftOrigin.SHARED_EXPENSE.value,
                 shared_expense_id=shared_expense.id,
-                bundle_key=bundle_key(shared_expense.id),
+                bundle_key=bundle_keys.of_shared_expense(shared_expense.id),
                 purpose=purpose.value,
             )
         )

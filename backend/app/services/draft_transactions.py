@@ -26,6 +26,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    DRAFT_CHANGE_PURPOSES,
     Category,
     DraftOrigin,
     DraftPurpose,
@@ -318,11 +319,6 @@ def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
     return wallet_id
 
 
-# The purposes whose Approve removes the Transactions the Account already
-# has for the Shared Expense (issue #143).
-_TAKES_BACK = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
-
-
 def forget_changes_after_restore(session: Session, account_id: int) -> None:
     """Drop the replacements and removals proposed to an Account whose
     Transactions a Restore has just replaced, whatever they came from — a
@@ -336,7 +332,7 @@ def forget_changes_after_restore(session: Session, account_id: int) -> None:
     session.execute(
         delete(DraftTransaction).where(
             DraftTransaction.account_id == account_id,
-            DraftTransaction.purpose.in_(_TAKES_BACK),
+            DraftTransaction.purpose.in_(DRAFT_CHANGE_PURPOSES),
         )
     )
 
@@ -405,7 +401,7 @@ def approve_bundle(
     shared_expense_id = drafts[0].shared_expense_id
     try:
         previous: list[Transaction] = []
-        if purpose in _TAKES_BACK and shared_expense_id is not None:
+        if purpose in DRAFT_CHANGE_PURPOSES and shared_expense_id is not None:
             previous = shared_expense_service.transactions_from(
                 session, account_id, shared_expense_id
             )
@@ -504,7 +500,7 @@ def approve_draft(
     bundle is Approved whole, through `approve_bundle`."""
     mirrored = mirror_service.is_mirror(draft)
     if _is_foreign(draft):
-        if draft.purpose in _TAKES_BACK:
+        if draft.purpose in DRAFT_CHANGE_PURPOSES:
             # Approved alone it would add to what it is meant to replace,
             # or create what it is meant to remove (issue #143; the same
             # for a mirrored pair, issue #147).

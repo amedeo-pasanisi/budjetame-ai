@@ -92,7 +92,6 @@ from app.models import (
     Category,
     DraftSharedExpense,
     DraftTransaction,
-    GroupMember,
     RecurringCost,
     RecurringIncome,
     Wallet,
