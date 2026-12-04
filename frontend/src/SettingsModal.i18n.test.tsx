@@ -103,6 +103,11 @@ describe('SettingsModal i18n (issue #117)', () => {
       screen.getByRole('button', { name: 'Ripristina da backup' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Annulla' })).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Un backup non contiene collegamenti contatto: ogni tuo collegamento viene interrotto, e per ricollegarvi serve un nuovo invito.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('renders the Assistant Settings block in English under locale en', async () => {

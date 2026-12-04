@@ -132,6 +132,9 @@ export function SettingsModal({ email, language, onChangeLanguage, onDeleteAccou
         <p className="mt-2 text-sm text-slate-700">
           {formatMessage({ id: 'settings.restore.confirmText' })}
         </p>
+        <p className="mt-2 text-sm text-slate-700">
+          {formatMessage({ id: 'settings.restore.linksText' })}
+        </p>
         <div className="mt-4 flex flex-col gap-3">
           <button
             type="button"
