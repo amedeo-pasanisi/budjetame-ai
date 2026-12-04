@@ -652,9 +652,17 @@ class SharedExpense(Base):
 
     Deleting is soft (`deleted_at`): an Account that already Approved keeps
     Transactions pointing here until it Approves their removal, so the row
-    must outlive the deletion."""
+    must outlive the deletion. A deleted one holds nobody in the Group: a
+    Member it named can be removed, and it then forgets who paid — the only
+    way `payer_member_id` is ever empty (issue #143)."""
 
     __tablename__ = "shared_expenses"
+    __table_args__ = (
+        CheckConstraint(
+            "payer_member_id IS NOT NULL OR deleted_at IS NOT NULL",
+            name="ck_shared_expenses_live_has_payer",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     group_id: Mapped[int] = mapped_column(
@@ -663,7 +671,7 @@ class SharedExpense(Base):
     date: Mapped[OccurrenceDate] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     description: Mapped[str] = mapped_column(Text)
-    payer_member_id: Mapped[int] = mapped_column(
+    payer_member_id: Mapped[int | None] = mapped_column(
         ForeignKey("group_members.id"), index=True
     )
     entered_by_member_id: Mapped[int | None] = mapped_column(

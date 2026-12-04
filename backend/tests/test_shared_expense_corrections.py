@@ -774,3 +774,59 @@ async def test_a_payer_approving_a_replacement_keeps_the_wallet_they_paid_with(
     ]
     assert (await _balances(client, marco))["Marco Bank"] == Decimal("210.00")
 
+# --- A deleted Shared Expense holds nobody in the Group --------------------------
+
+
+async def test_a_member_named_only_in_deleted_shared_expenses_can_be_removed(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group, dinner, _bank = await _ame_paid(client, "remove-deleted")
+    # Chiara, whom nobody claims, paid a taxi for Ame and Marco.
+    entered = await _enter(
+        client,
+        ame,
+        group,
+        amount="30.00",
+        payer="Chiara",
+        members=["Ame", "Marco"],
+        wallet_id=None,
+    )
+    assert entered.status_code == 201, entered.text
+    taxi = next(e for e in entered.json()["shared_expenses"] if e["id"] != dinner["id"])
+
+    async def _marco_approves_every_bundle() -> int:
+        drafts = await _drafts(client, marco)
+        keys = sorted({draft["bundle_key"] for draft in drafts})
+        for key in keys:
+            bundle = [draft for draft in drafts if draft["bundle_key"] == key]
+            response = await _approve_bundle(client, marco, bundle)
+            assert response.status_code == 201, response.text
+        return len(keys)
+
+    assert await _marco_approves_every_bundle() == 2
+    url = f"/groups/{group['id']}/members/{_member(group, 'Chiara')['id']}"
+    assert (await client.delete(url, headers=ame)).status_code == 422
+
+    assert (await _delete(client, ame, group, dinner)).status_code == 204
+    assert (await _delete(client, ame, group, taxi)).status_code == 204
+    removed = await client.delete(url, headers=ame)
+
+    assert removed.status_code == 204, removed.text
+    for auth in (ame, marco):
+        page = await _read_group(client, auth, group["id"])
+        assert [member["name"] for member in page["members"]] == ["Ame", "Marco"]
+        assert page["shared_expenses"] == []
+        assert [
+            (row["member_id"], row["other_member_id"], row["amount"])
+            for row in page["tally"]
+        ] == [(_member(group, "Ame")["id"], _member(group, "Marco")["id"], "0.00")]
+    # The removals Marco had not Approved yet are still his to Approve.
+    waiting = await _drafts(client, marco)
+    assert {draft["purpose"] for draft in waiting} == {"removal"}
+    assert await _marco_approves_every_bundle() == 2
+    assert await _drafts(client, marco) == []
+    marcos_group = await _read_group(client, marco, group["id"])
+    assert (
+        await _transactions_on(client, marco, _member(marcos_group, "Ame")["wallet_id"])
+        == []
+    )

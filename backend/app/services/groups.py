@@ -696,23 +696,25 @@ def remove_member(session: Session, group: Group, member: GroupMember) -> None:
     stay (ADR-0038: nothing removes them). A claimed Member is not removed:
     an Account leaves by releasing its claim, and a Group must keep a
     claimer to exist for anyone. Neither is a Member with a Share or a
-    payment in any Shared Expense, deleted ones included: the Group's
-    history never loses a person (issue #141). The remaining positions are
-    left as they are — the Member order is stable."""
+    payment in a Shared Expense: what the Group shows never loses a person
+    (issue #141). A deleted Shared Expense appears in the Group for nobody
+    and so holds nobody (issue #143): its row only stays for the Accounts
+    that still have its Transactions to remove, and forgets the Member. The
+    remaining positions are left as they are — the Member order is
+    stable."""
     if member.account_id is not None:
         raise GroupRuleError(
             "A Member claimed by an Account cannot be removed"
         )
     lock_group(session, group)
+    named = or_(SharedExpense.payer_member_id == member.id, Share.member_id == member.id)
     in_history = session.scalar(
         select(SharedExpense.id)
         .outerjoin(Share, Share.shared_expense_id == SharedExpense.id)
         .where(
             SharedExpense.group_id == group.id,
-            or_(
-                SharedExpense.payer_member_id == member.id,
-                Share.member_id == member.id,
-            ),
+            SharedExpense.deleted_at.is_(None),
+            named,
         )
         .limit(1)
     )
@@ -720,5 +722,21 @@ def remove_member(session: Session, group: Group, member: GroupMember) -> None:
         raise GroupRuleError(
             "A Member with a Share or a payment in a Shared Expense cannot be removed"
         )
+    deleted = select(SharedExpense.id).where(
+        SharedExpense.group_id == group.id, SharedExpense.deleted_at.is_not(None)
+    )
+    session.execute(
+        delete(Share).where(
+            Share.member_id == member.id, Share.shared_expense_id.in_(deleted)
+        )
+    )
+    session.execute(
+        update(SharedExpense)
+        .where(
+            SharedExpense.payer_member_id == member.id,
+            SharedExpense.deleted_at.is_not(None),
+        )
+        .values(payer_member_id=None)
+    )
     session.delete(member)
     session.commit()
