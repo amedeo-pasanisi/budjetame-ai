@@ -28,33 +28,54 @@ export type TransactionFormType = 'expense' | 'income' | 'transfer'
  * auto-selects it into the exact field — the only one that changes. */
 export type WalletTarget = 'wallet' | 'source' | 'destination'
 
+/** What the Type picker offers: the three Transaction types and, for a new
+ * Transaction, Shared Expense (issue #153, ADR-0040) — a way of entering
+ * that writes Transactions of the other types, not a fourth type. */
+export type TypeChoice = TransactionFormType | 'shared_expense'
+
+const TYPE_LABELS: Record<TypeChoice, string> = {
+  expense: 'txForm.type.expense',
+  income: 'txForm.type.income',
+  transfer: 'txForm.type.transfer',
+  shared_expense: 'txForm.type.sharedExpense',
+}
+
 export function TypeSelector({
   active,
   disabled,
   onSelect,
+  onSelectSharedExpense,
 }: {
-  active: TransactionFormType
+  active: TypeChoice
   disabled: boolean
   onSelect: (type: TransactionFormType) => void
+  /** Setting it makes Shared Expense a choice: only where a new
+   * Transaction is entered from nothing, never while editing one,
+   * completing a Draft or correcting an import row. */
+  onSelectSharedExpense?: () => void
 }) {
   const { formatMessage } = useIntl()
+  const offerSharedExpense = onSelectSharedExpense !== undefined
+  const choices: TypeChoice[] = offerSharedExpense
+    ? ['expense', 'income', 'transfer', 'shared_expense']
+    : ['expense', 'income', 'transfer']
   return (
-    <div className="flex gap-2">
-      {(['expense', 'income', 'transfer'] as const).map((type) => (
+    // Four choices do not fit one row on a phone: two rows of two there.
+    <div className={offerSharedExpense ? 'grid grid-cols-2 gap-2 sm:grid-cols-4' : 'flex gap-2'}>
+      {choices.map((choice) => (
         <button
-          key={type}
+          key={choice}
           type="button"
           disabled={disabled}
-          onClick={() => onSelect(type)}
+          aria-pressed={active === choice}
+          onClick={() =>
+            choice === 'shared_expense' ? onSelectSharedExpense?.() : onSelect(choice)
+          }
           className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium ${
-            active === type ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
+            active === choice ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
           } disabled:opacity-60`}
         >
-          {type === 'expense'
-            ? formatMessage({ id: 'txForm.type.expense' })
-            : type === 'income'
-              ? formatMessage({ id: 'txForm.type.income' })
-              : formatMessage({ id: 'txForm.type.transfer' })}
+          {formatMessage({ id: TYPE_LABELS[choice] })}
         </button>
       ))}
     </div>

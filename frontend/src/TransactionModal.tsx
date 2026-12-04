@@ -2,6 +2,7 @@ import {
   type Category,
   type RecurringCost,
   type RecurringIncome,
+  type SharedExpenseResult,
   type Transaction,
   type TransactionInput,
   type Wallet,
@@ -32,6 +33,10 @@ type TransactionModalProps = {
    * mirrored Draft that stays the Account's own to pick. */
   mirrorOwnLeg?: 'source' | 'destination' | null
   onSaved: (transaction: Transaction) => void
+  /** Passed through to the form (issue #153): what the Shared Expense
+   * form wrote. Setting it offers Shared Expense in the Type picker of a
+   * new Transaction. */
+  onSharedExpenseSaved?: (result: SharedExpenseResult) => void
   /** Called with the deleted Transaction after a successful single-tap delete
    * (ADR-0031). The screen pushes it into the undo buffer. */
   onDeleted: (deleted: Transaction) => void
@@ -79,6 +84,7 @@ export function TransactionModal({
   initialError = null,
   mirrorOwnLeg = null,
   onSaved,
+  onSharedExpenseSaved,
   onDeleted,
   onClose,
   onAddCategory,
@@ -107,6 +113,7 @@ export function TransactionModal({
         initialError={initialError}
         mirrorOwnLeg={mirrorOwnLeg}
         onSaved={onSaved}
+        onSharedExpenseSaved={onSharedExpenseSaved}
         onDeleted={onDeleted}
         onCancel={onClose}
         onAddCategory={onAddCategory}

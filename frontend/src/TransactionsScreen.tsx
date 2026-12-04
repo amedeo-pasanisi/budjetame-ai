@@ -715,16 +715,18 @@ export function TransactionsScreen({
     setRecurringIncomeToSelect(null)
   }
 
-  const handleSaved = (transaction: Transaction) => {
+  // What every save does, whatever it wrote — one Transaction or the
+  // several of a Shared Expense: `warning` is the write's Cash indicator.
+  const handleWritten = (warning: boolean) => {
     closeForm()
     // The dataVersion effect also reloads after this render (ADR-0022); the
     // banner must survive that background reload, so reload never clears it
     // — each write sets or clears it itself ("last write wins").
     reload()
-    setSavedWarning(
-      transaction.warning ? formatMessage({ id: 'transactions.warning.negativeCash' }) : null,
-    )
+    setSavedWarning(warning ? formatMessage({ id: 'transactions.warning.negativeCash' }) : null)
   }
+
+  const handleSaved = (transaction: Transaction) => handleWritten(transaction.warning)
 
   // A Draft became a Transaction (ADR-0036): its row goes at once — the
   // reload's refetch would drop it too, but not before the ledger's own
@@ -1299,6 +1301,12 @@ export function TransactionsScreen({
             form.kind === 'approve'
               ? (transaction) => handleApproved(form.draft, transaction)
               : handleSaved
+          }
+          // Shared Expense (issue #153, ADR-0040) is a way of entering a
+          // new Transaction: the ordinary Transactions it wrote are in the
+          // ledger after the same reload.
+          onSharedExpenseSaved={
+            form.kind === 'create' ? (result) => handleWritten(result.warning) : undefined
           }
           onDeleted={handleDeleted}
           onClose={closeForm}

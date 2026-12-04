@@ -11,10 +11,12 @@ import {
   type Category,
   type RecurringCost,
   type RecurringIncome,
+  type SharedExpenseResult,
   type Transaction,
   type TransactionInput,
   type Wallet,
 } from './api'
+import { SharedExpenseForm } from './SharedExpenseForm'
 import {
   CategoryField,
   RecurringCostField,
@@ -93,6 +95,11 @@ type TransactionFormProps = {
    * Wallet of one's own. The Description stays the Account's to set. */
   mirrorOwnLeg?: 'source' | 'destination' | null
   onSaved: (transaction: Transaction) => void
+  /** Called with what the Shared Expense form wrote (issue #153,
+   * ADR-0040). Shared Expense is offered in the Type picker only when
+   * this is set and the form enters a new Transaction from nothing —
+   * never while editing one or completing a Draft. */
+  onSharedExpenseSaved?: (result: SharedExpenseResult) => void
   /** Called with the full Transaction after a successful single-tap delete
    * (ADR-0031). The screen uses it to populate the undo buffer. */
   onDeleted: (deleted: Transaction) => void
@@ -224,6 +231,7 @@ export function TransactionForm({
   initialError = null,
   mirrorOwnLeg = null,
   onSaved,
+  onSharedExpenseSaved,
   onDeleted,
   onCancel,
   onAddCategory,
@@ -236,6 +244,16 @@ export function TransactionForm({
   recurringIncomeToSelect,
 }: TransactionFormProps) {
   const { formatMessage } = useIntl()
+  // Shared Expense (issue #153, ADR-0040) is the Type picker's fourth
+  // choice for a new Transaction entered from nothing. Picking it swaps
+  // this form's fields for the Shared Expense form's; the amount, date
+  // and Description typed so far are one draft across the four choices.
+  const offerSharedExpense =
+    onSharedExpenseSaved !== undefined &&
+    editing === null &&
+    initialValues === null &&
+    save === undefined
+  const [sharedExpense, setSharedExpense] = useState(false)
   // What the form starts from (issue #124): the Transaction being edited,
   // else the partial initial values, else nothing — a new Transaction with
   // the create defaults.
@@ -676,6 +694,37 @@ export function TransactionForm({
     }
   }
 
+  const typeSelector = (
+    <TypeSelector
+      active={sharedExpense ? 'shared_expense' : type}
+      disabled={isEditing || fixedByMirror}
+      onSelect={(picked) => {
+        setSharedExpense(false)
+        setType(picked)
+      }}
+      onSelectSharedExpense={offerSharedExpense ? () => setSharedExpense(true) : undefined}
+    />
+  )
+
+  if (sharedExpense && onSharedExpenseSaved !== undefined) {
+    return (
+      <SharedExpenseForm
+        typeSelector={typeSelector}
+        wallets={wallets}
+        categories={categories}
+        amount={amount}
+        onAmountChange={setAmount}
+        date={date}
+        onDateChange={setDate}
+        description={description}
+        onDescriptionChange={setDescription}
+        defaultWalletId={walletId}
+        onSaved={onSharedExpenseSaved}
+        onCancel={onCancel}
+      />
+    )
+  }
+
   return (
     // noValidate (ADR-0029): the browser's native bubbles never appear;
     // the Field Errors are the only validation voice.
@@ -688,7 +737,7 @@ export function TransactionForm({
         {formatMessage({ id: isEditing ? 'txForm.title.edit' : 'txForm.title.new' })}
       </h3>
 
-      <TypeSelector active={type} disabled={isEditing || fixedByMirror} onSelect={setType} />
+      {typeSelector}
 
       <div className="grid grid-cols-2 gap-3">
         <div>

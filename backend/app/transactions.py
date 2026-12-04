@@ -120,6 +120,7 @@ def _transaction_out(
             else None
         ),
         mirror_state=mirror_service.state_of(session, transaction),
+        is_share=transaction.is_share,
         warning=warning,
         created_at=transaction.created_at,
     )
@@ -584,6 +585,7 @@ def undo_transaction(
             longitude=payload.longitude,
             place_name=payload.place_name,
             place_id=payload.place_id,
+            is_share=payload.is_share,
         )
     except scoping.NotOwned:
         raise HTTPException(

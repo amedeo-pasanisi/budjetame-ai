@@ -69,3 +69,9 @@ describe('ruleErrorMessage', () => {
     expect(mine(enMessages).length).toBeGreaterThan(30)
   })
 })
+
+describe('the catalogs', () => {
+  it('have the same keys in English and Italian', () => {
+    expect(Object.keys(itMessages).sort()).toEqual(Object.keys(enMessages).sort())
+  })
+})

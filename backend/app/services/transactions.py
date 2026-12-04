@@ -118,6 +118,13 @@ def _locked_wallets(session: Session, *wallet_ids: int) -> dict[int, Wallet]:
     return {wallet_id: _locked_wallet(session, wallet_id) for wallet_id in sorted(wallet_ids)}
 
 
+def lock_wallets(session: Session, *wallet_ids: int) -> dict[int, Wallet]:
+    """`_locked_wallets` for a caller that writes several Transactions in
+    one database transaction (the Shared Expense form, issue #153): every
+    Wallet they touch is locked up front, in the one order."""
+    return _locked_wallets(session, *set(wallet_ids))
+
+
 def _transfer_legs(transaction: Transaction) -> tuple[int, int]:
     """The Source and Destination Wallet ids of a Transfer row (both are always
     set by `create_transaction`)."""
@@ -619,8 +626,13 @@ def undo_transaction(
     longitude: Decimal | None = None,
     place_name: str | None = None,
     place_id: str | None = None,
+    is_share: bool = False,
 ) -> Transaction:
     """Re-insert a deleted Transaction with its original id (ADR-0031).
+
+    `is_share` is the mark of a Transfer the Shared Expense form wrote
+    (issue #153): the client sends it back as it got it, so the Transfer
+    comes back still a Share for mirroring. Only a Transfer carries it.
 
     Steps:
     1. Validate ownership of referenced entities (Wallet, Category,
@@ -650,6 +662,8 @@ def undo_transaction(
     else:
         if wallet_id is None:
             raise TransactionRuleError("wallet_id is required for Expense and Income")
+        if is_share:
+            raise TransactionRuleError("Only a Transfer can be a Share")
         wallet = owned_or_raise(session, Wallet, account_id, wallet_id)
         _ensure_wallet_writable(wallet)
         wallet_ids = [wallet.id]
@@ -695,14 +709,14 @@ def undo_transaction(
                     category_id, recurring_cost_id, recurring_income_id,
                     occurrence_date, description,
                     latitude, longitude, place_name, place_id,
-                    created_at
+                    is_share, created_at
                 ) VALUES (
                     :id, :account_id, :type, :amount, :date,
                     :source_wallet_id, :destination_wallet_id,
                     :category_id, :recurring_cost_id, :recurring_income_id,
                     :occurrence_date, :description,
                     :latitude, :longitude, :place_name, :place_id,
-                    NOW()
+                    :is_share, NOW()
                 )"""
             ),
             {
@@ -713,6 +727,7 @@ def undo_transaction(
                 "date": rome_dt,
                 "source_wallet_id": source_wallet_id,
                 "destination_wallet_id": destination_wallet_id,
+                "is_share": is_share,
                 "category_id": category_id,
                 "recurring_cost_id": recurring_cost_id,
                 "recurring_income_id": recurring_income_id,
