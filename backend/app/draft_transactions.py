@@ -23,6 +23,7 @@ from app.models import (
 )
 from app.rule_errors import rule_violation
 from app.schemas import DraftTransactionOut, DraftTransactionWrite, TransactionCreate, TransactionOut
+from app.services import bundle_keys
 from app.services import draft_transactions as draft_service
 from app.services import mirrors as mirror_service
 from app.services import scoping, transactions as transaction_service
@@ -53,7 +54,8 @@ def _draft_out(session: Session, draft: DraftTransaction) -> DraftTransactionOut
         origin=DraftOrigin(draft.origin),
         purpose=DraftPurpose(draft.purpose),
         bundle_key=draft.bundle_key,
-        entered_by=mirror.recorded_by if mirror is not None else None,
+        bundle_kind=bundle_keys.kind_of(draft.bundle_key),
+        entered_by=mirror.entered_by if mirror is not None else None,
         own_wallet_field=mirror.own_wallet_field if mirror is not None else None,
         id=draft.id,
         type=TransactionType(draft.type) if draft.type is not None else None,

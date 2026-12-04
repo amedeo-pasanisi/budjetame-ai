@@ -5,9 +5,25 @@ the only place that writes or reads that string.
 """
 
 import secrets
+from typing import Literal
 
 _MIRROR = "mirror:"
 _SHARED_EXPENSE = "shared-expense:"
+
+# What a bundle is about, for clients (`DraftTransactionOut.bundle_kind`):
+# they group and label Drafts by it and never parse the key (issue #152).
+BundleKind = Literal["shared_expense", "mirror"]
+
+
+def kind_of(bundle_key: str | None) -> BundleKind | None:
+    """What the Drafts sharing this key are: the lines of a Shared Expense
+    the Assistant wrote, the Drafts about one mirrored pair, or nothing
+    together (no key)."""
+    if is_shared_expense(bundle_key):
+        return "shared_expense"
+    if mirror_key_of(bundle_key) is not None:
+        return "mirror"
+    return None
 
 
 def new_shared_expense() -> str:

@@ -224,7 +224,7 @@ def _draft_as_create(draft: DraftTransaction) -> dict[str, Any]:
     `TransactionRuleError` naming the first required field it lacks."""
     for field, message in _REQUIRED_MESSAGES.items():
         if getattr(draft, field) is None:
-            raise TransactionRuleError(message)
+            raise TransactionRuleError(message, code=f"draft.{field}_required")
     assert draft.date is not None  # checked just above
     return {
         field: draft.date.isoformat() if field == "date" else getattr(draft, field)

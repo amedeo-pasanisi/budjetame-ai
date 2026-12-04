@@ -17,12 +17,11 @@ from app.models import Account
 from app.rule_errors import rule_violation
 from app.schemas import DraftBundleApprove, SharedExpenseOut
 from app.services import draft_bundles as bundle_service
-from app.services import mirrors as mirror_service
 from app.services import scoping
 from app.services.draft_transactions import DraftRuleError
 from app.services.shared_expenses import SharedExpenseRuleError
 from app.services.transactions import TransactionRuleError
-from app.transactions import _transaction_out, _write_warning
+from app.shared_expenses import shared_expense_from, written_out
 
 router = APIRouter(prefix="/draft-transactions/bundles", tags=["draft-transactions"])
 
@@ -46,7 +45,9 @@ def approve_draft_bundle(
     leaves every Draft in place. The lines on linked Contact Wallets are
     mirrored only now, exactly as from the form, and those people told."""
     override = (
-        payload.shared_expense.model_dump() if payload.shared_expense is not None else None
+        shared_expense_from(payload.shared_expense)
+        if payload.shared_expense is not None
+        else None
     )
     try:
         written = bundle_service.approve_bundle(
@@ -61,19 +62,7 @@ def approve_draft_bundle(
         raise HTTPException(status_code=403, detail=_NOT_FOUND) from None
     except (DraftRuleError, SharedExpenseRuleError, TransactionRuleError) as error:
         raise rule_violation(error) from None
-    signal.accounts(
-        set().union(
-            *(mirror_service.other_side(session, transaction) for transaction in written)
-        )
-    )
-    warning = _write_warning(session, account, written[0])
-    return SharedExpenseOut(
-        transactions=[
-            _transaction_out(session, account, transaction, warning=warning)
-            for transaction in written
-        ],
-        warning=warning,
-    )
+    return written_out(session, account, signal, written)
 
 
 @router.delete("/{bundle_key}", status_code=204)

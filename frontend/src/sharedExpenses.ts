@@ -42,6 +42,32 @@ export type SharedExpenseStart = {
   typedShares: Record<string, string> | null
 }
 
+/** A line of a bundle the Assistant wrote: a Draft Transaction's fields. */
+type BundleLine = {
+  type: string | null
+  amount: string | null
+  date: string | null
+  description: string | null
+  wallet_id: number | null
+  source_wallet_id: number | null
+  destination_wallet_id: number | null
+  category_id: number | null
+}
+
+/** Who paid for a bundle the Assistant wrote (issue #161): the Contact
+ * Wallet among `contactWallets` its one Expense is on when there is no
+ * Transfer — a contact paid, and the line is the user's Share — or
+ * undefined when the user paid. The one reading of the lines that the
+ * card and the form share. */
+export function bundlePayer<W extends { id: number }>(
+  lines: BundleLine[],
+  contactWallets: W[],
+): W | undefined {
+  if (lines.some((line) => line.type === 'transfer')) return undefined
+  const mine = lines.find((line) => line.type !== 'transfer')
+  return mine === undefined ? undefined : contactWallets.find((wallet) => wallet.id === mine.wallet_id)
+}
+
 /** The lines of a bundle the Assistant wrote — the Draft Transactions the
  * form would write — read back as what the form shows (issue #161): who
  * paid, the paying Wallet, the people and their Shares, equal when they
@@ -49,16 +75,7 @@ export type SharedExpenseStart = {
  * to choose is left out, for the user to tick. `contactWallets` is the
  * form's list, whose order the equal split follows. */
 export function sharedExpenseStart(
-  lines: {
-    type: string | null
-    amount: string | null
-    date: string | null
-    description: string | null
-    wallet_id: number | null
-    source_wallet_id: number | null
-    destination_wallet_id: number | null
-    category_id: number | null
-  }[],
+  lines: BundleLine[],
   contactWallets: { id: number }[],
 ): SharedExpenseStart {
   const cents = (amount: string | null) => (amount === null ? 0 : eurosToCents(Number(amount)))
@@ -70,15 +87,12 @@ export function sharedExpenseStart(
     description: first?.description ?? '',
     categoryId: mine?.category_id ?? null,
   }
-  const contactPaid =
-    transfers.length === 0 &&
-    mine !== undefined &&
-    contactWallets.some((wallet) => wallet.id === mine.wallet_id)
-  if (contactPaid) {
+  const payer = bundlePayer(lines, contactWallets)
+  if (payer !== undefined && mine !== undefined) {
     return {
       ...common,
       amount: '',
-      paidByWalletId: mine.wallet_id,
+      paidByWalletId: payer.id,
       myShare: mine.amount ?? '',
       walletId: null,
       includeMe: true,

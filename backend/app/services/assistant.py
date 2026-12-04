@@ -59,7 +59,7 @@ import json
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date as DateObj
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -99,7 +99,7 @@ from app.services import draft_bundles as bundle_service
 from app.services import draft_transactions as draft_service
 from app.services.assistant_settings import assistant_key_for
 from app.services.scoping import NotOwned
-from app.services.shared_expenses import SharedExpenseRuleError
+from app.services.shared_expenses import SharedExpense, SharedExpenseRuleError
 
 # What the server itself answers, keyed by the Account's Locale (CONTEXT.md:
 # every client formats and speaks in the Locale; a server-written reply too).
@@ -667,11 +667,26 @@ def _shared_id(catalog: Catalog, name: str, value: object, *, contact: bool) -> 
     return wallet_id
 
 
-def validate_shared(catalog: Catalog, raw: dict[str, Any]) -> dict[str, Any]:
+def _split_or_tool_error(expense: SharedExpense) -> list[Decimal | None]:
+    """The Shares by the form's own split rules (`SharedExpense.shares`),
+    a broken one said as what the model should change."""
+    try:
+        return expense.shares()
+    except SharedExpenseRuleError as error:
+        if error.code == "shared_expense.shares_sum":
+            raise ToolError(
+                f"the shares sum to {error.params['sum']} but the amount is "
+                f"{error.params['amount']}; make them sum exactly, or leave "
+                "contact_shares and my_share null for an equal split"
+            ) from None
+        raise ToolError("the amount is too small to give everyone a cent") from None
+
+
+def validate_shared(catalog: Catalog, raw: dict[str, Any]) -> SharedExpense:
     """A shared expense's tool input, cleaned and checked against the
-    catalogue and itself, as `draft_bundles.write_bundle` keyword
-    arguments (but `bundle_key`). Every message names what to change, as
-    for a Draft (#122). Raises `ToolError`."""
+    catalogue and itself, as the Shared Expense `draft_bundles.write_bundle`
+    writes. Every message names what to change, as for a Draft (#122); the
+    split rules are the form's own. Raises `ToolError`."""
     def money(value: object) -> Decimal:
         # "1,20" as for a Draft's amount (#122).
         if isinstance(value, str):
@@ -735,35 +750,27 @@ def validate_shared(catalog: Catalog, raw: dict[str, Any]) -> dict[str, Any]:
     if out["paid_by_wallet_id"] is not None:
         if not _is_nullish(my_share):
             out["my_share"] = money(my_share)
-        elif out["amount"] is not None and out["amount"] * 100 < 1 + len(contacts):
-            raise ToolError("the amount is too small to give everyone a cent")
-        return out
-    if _is_nullish(shares):
+    elif _is_nullish(shares):
         if not _is_nullish(my_share):
             raise ToolError(
                 "my_share goes with contact_shares (typed shares); leave my_share null for an "
                 "equal split"
             )
-        people_count = len(contacts) + (1 if out["include_me"] else 0)
-        if out["amount"] is not None and out["amount"] * 100 < people_count:
-            raise ToolError("the amount is too small to give everyone a cent")
-        return out
-    if not isinstance(shares, list) or len(shares) != len(contacts):
-        raise ToolError(
-            "contact_shares has one amount per contact_wallet_ids entry, in the same order; "
-            "leave it null for an equal split"
-        )
-    out["contact_shares"] = [money(share) for share in shares]
-    out["my_share"] = None if _is_nullish(my_share) else money(my_share)
-    total = sum(out["contact_shares"], out["my_share"] or Decimal("0.00"))
-    if out["amount"] is None:
-        out["amount"] = total
-    elif total != out["amount"]:
-        raise ToolError(
-            f"the shares sum to {total} but the amount is {out['amount']}; make them sum "
-            "exactly, or leave contact_shares and my_share null for an equal split"
-        )
-    return out
+    else:
+        if not isinstance(shares, list) or len(shares) != len(contacts):
+            raise ToolError(
+                "contact_shares has one amount per contact_wallet_ids entry, in the same "
+                "order; leave it null for an equal split"
+            )
+        out["contact_shares"] = tuple(money(share) for share in shares)
+        out["my_share"] = None if _is_nullish(my_share) else money(my_share)
+    expense = SharedExpense(**{**out, "contact_wallet_ids": tuple(contacts)})
+    split = _split_or_tool_error(expense)
+    if expense.amount is None and expense.contact_shares is not None:
+        # Typed Shares with no total said: the total is what they add up to.
+        total = sum((share for share in split if share is not None), Decimal("0.00"))
+        expense = replace(expense, amount=total)
+    return expense
 
 
 # --- The conversation: which Drafts this transcript may change -----------------
@@ -967,10 +974,10 @@ class AccountTools:
         `bundle`, the conversation's earlier one rewritten whole."""
         raw_bundle = raw_input.get("bundle")
         key = None if _is_nullish(raw_bundle) else self._conversation_bundle(raw_bundle)
-        fields = validate_shared(self.catalog, raw_input)
+        expense = validate_shared(self.catalog, raw_input)
         try:
             key, drafts = bundle_service.write_bundle(
-                self.session, self.account_id, bundle_key=key, **fields
+                self.session, self.account_id, expense, bundle_key=key
             )
         except NotOwned:
             raise ToolError(

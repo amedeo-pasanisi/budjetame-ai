@@ -5,6 +5,7 @@ import { formatLedgerDate, type Category, type DraftTransaction, type Wallet } f
 import { FieldError } from './FieldError'
 import { draftSignedAmount } from './draftTransactions'
 import { ruleErrorMessage } from './ruleErrors'
+import { bundlePayer } from './sharedExpenses'
 import { NON_CONTACT_WALLET_TYPES, descriptionText } from './transactions'
 import { fieldErrorProps, type FieldErrors } from './validation'
 
@@ -14,8 +15,7 @@ import { fieldErrorProps, type FieldErrors } from './validation'
 export type DraftBundleChoices = { walletId: number | null; categoryId: number | null }
 
 /** A Shared Expense the Assistant wrote, as one card in the pinned Drafts
- * block (issue #161, ADR-0040; ported from the Groups bundle card of
- * #142): its lines — the user's Share as an Expense and a Transfer to
+ * block (issue #161, ADR-0040): its lines — the user's Share as an Expense and a Transfer to
  * each Contact Wallet, or one Expense on the Contact Wallet that paid —
  * with the paying Wallet and the Category asked once on the card, one
  * Approve and one Discard, both for the whole bundle (CONTEXT.md). A
@@ -48,12 +48,10 @@ export function DraftBundleCard({
   const expenseCategories = categories.filter((category) => category.type === 'expense')
   const transfers = drafts.filter((draft) => draft.type === 'transfer')
   const expense = drafts.find((draft) => draft.type === 'expense')
-  // The user paid when money leaves a Wallet of the user's own: a Transfer
-  // to someone, or the user's own Share alone.
-  const payer =
-    transfers.length === 0 && expense !== undefined
-      ? wallets.find((wallet) => wallet.id === expense.wallet_id && wallet.type === 'contact')
-      : undefined
+  const payer = bundlePayer(
+    drafts,
+    wallets.filter((wallet) => wallet.type === 'contact'),
+  )
   const asksWallet = payer === undefined
   const startWallet = expense?.wallet_id ?? transfers[0]?.source_wallet_id ?? null
   const [walletId, setWalletId] = useState(() => {

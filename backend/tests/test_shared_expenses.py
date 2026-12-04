@@ -149,7 +149,9 @@ async def test_leftover_cents_go_one_each_in_the_order_the_form_lists_the_people
     client: AsyncClient,
 ) -> None:
     """100.00 among three is 33.33 each and one cent over: it goes to the
-    first listed, the user. 0.05 among three is 0.01 each and two over."""
+    first listed, the user. 0.05 among three is 0.01 each and two over.
+    The form's preview is pinned to these same cases
+    (`frontend/src/sharedExpenses.test.ts`): change one, change both."""
     ame = (await _person(client, "cents")).auth
     paying, (chicca, marco) = await _table(client, ame, "Chicca", "Marco")
 
@@ -236,7 +238,9 @@ async def test_a_category_of_the_wrong_type_writes_nothing(client: AsyncClient) 
         client, ame, wallet_id=paying, category_id=salary, contact_wallet_ids=[chicca]
     )
 
-    assert response.status_code == 422
+    # The ledger's own rule names itself too, so the form says it in the
+    # user's Language (issue #152).
+    assert _rule(response) == (422, "transaction.category_type", {})
     assert await wallet_balance(client, ame, paying) == "500.00"
 
 

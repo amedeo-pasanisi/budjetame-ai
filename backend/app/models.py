@@ -297,6 +297,14 @@ class Transaction(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
+    @property
+    def in_live_pair(self) -> bool:
+        """Whether this Transaction is still a half of a mirrored pair: it
+        has a key and the link the pair runs over is still there (issues
+        #156, #158). Once the link is gone it keeps its key — so it is
+        never mirrored anew — but is an ordinary Transaction again."""
+        return self.mirror_key is not None and self.mirror_link_id is not None
+
 
 class RecurringSkip(Base):
     """One skipped Occurrence of a Recurring Cost or Recurring Income
@@ -616,4 +624,30 @@ class ContactLink(Base):
     inviter_name: Mapped[str] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class DeletedMirror(Base):
+    """What an Undo needs to believe a mirror key (issue #152): a mirrored
+    Transaction an Account deleted, by id, the key it held and the Contact
+    link its pair ran over. Undo restores the tie only when the client
+    sends back that key for that Transaction and the Contact Wallet still
+    carries that very link; a key the server never handed out, or one from
+    under an earlier link, is ignored — mirroring starts when a link is
+    made (issues #156, #160). The row goes with the link (ON DELETE
+    CASCADE), so a later link between the same two people finds nothing,
+    and with the Undo that uses it."""
+
+    __tablename__ = "deleted_mirrors"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    # Not a foreign key: the Transaction is gone, and Undo brings it back
+    # with this same id (ADR-0031).
+    transaction_id: Mapped[int] = mapped_column(index=True)
+    mirror_key: Mapped[str] = mapped_column(String(32))
+    contact_link_id: Mapped[int] = mapped_column(
+        ForeignKey("contact_links.id", ondelete="CASCADE"), index=True
     )

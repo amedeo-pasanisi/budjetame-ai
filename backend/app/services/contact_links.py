@@ -22,9 +22,10 @@ What a link *does* — mirroring — is not in this module.
 """
 
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import ColumnElement, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import ContactInvitation, ContactLink, Wallet, WalletType
@@ -85,16 +86,61 @@ def _already_linked() -> ContactLinkRuleError:
     )
 
 
+# --- The two sides of a link --------------------------------------------------
+# A link stores its inviter's and its invitee's Account and Wallet in two
+# pairs of columns. Which pair a Wallet or an Account is on is decided here
+# and nowhere else.
+
+
+@dataclass(frozen=True)
+class _Side:
+    """One side of a link: an Account and the Contact Wallet it holds for
+    the other person."""
+
+    account_id: int
+    wallet_id: int
+    is_inviter: bool
+
+
+def _sides(link: ContactLink) -> tuple[_Side, _Side]:
+    """The inviter's side, then the invitee's."""
+    return (
+        _Side(link.inviter_account_id, link.inviter_wallet_id, is_inviter=True),
+        _Side(link.invitee_account_id, link.invitee_wallet_id, is_inviter=False),
+    )
+
+
+def _mine_and_theirs(
+    link: ContactLink, *, wallet_id: int | None = None, account_id: int | None = None
+) -> tuple[_Side, _Side] | None:
+    """The side holding the Wallet (or the Account), then the other side;
+    None when neither side is it."""
+    inviter, invitee = _sides(link)
+    for mine, theirs in ((inviter, invitee), (invitee, inviter)):
+        if mine.wallet_id == wallet_id or mine.account_id == account_id:
+            return mine, theirs
+    return None
+
+
+def _on_wallets(wallet_ids: Iterable[int]) -> ColumnElement[bool]:
+    """The links one of the Wallets is on, whichever side."""
+    ids = list(wallet_ids)
+    return or_(
+        ContactLink.inviter_wallet_id.in_(ids), ContactLink.invitee_wallet_id.in_(ids)
+    )
+
+
+def _of_account(account_id: int) -> ColumnElement[bool]:
+    """The links the Account is on, whichever side."""
+    return or_(
+        ContactLink.inviter_account_id == account_id,
+        ContactLink.invitee_account_id == account_id,
+    )
+
+
 def _link_of(session: Session, wallet_id: int) -> ContactLink | None:
     """The link the Wallet is on, whichever side it is."""
-    return session.scalar(
-        select(ContactLink).where(
-            or_(
-                ContactLink.inviter_wallet_id == wallet_id,
-                ContactLink.invitee_wallet_id == wallet_id,
-            )
-        )
-    )
+    return session.scalar(select(ContactLink).where(_on_wallets([wallet_id])))
 
 
 def _shown_name(link: ContactLink, wallet: Wallet) -> str:
@@ -102,9 +148,9 @@ def _shown_name(link: ContactLink, wallet: Wallet) -> str:
     inviter typed, for the Account that opened the invitation; for the
     inviter nothing crossed back (ADR-0040), so it is the name of its own
     Contact Wallet, which stands for that person."""
-    if wallet.id == link.invitee_wallet_id:
-        return link.inviter_name
-    return wallet.name
+    sides = _mine_and_theirs(link, wallet_id=wallet.id)
+    assert sides is not None  # the caller found the link by this Wallet
+    return wallet.name if sides[0].is_inviter else link.inviter_name
 
 
 def counterpart(session: Session, wallet: Wallet) -> Counterpart | None:
@@ -113,13 +159,12 @@ def counterpart(session: Session, wallet: Wallet) -> Counterpart | None:
     link = _link_of(session, wallet.id)
     if link is None:
         return None
-    if wallet.id == link.inviter_wallet_id:
-        account_id, wallet_id = link.invitee_account_id, link.invitee_wallet_id
-    else:
-        account_id, wallet_id = link.inviter_account_id, link.inviter_wallet_id
+    sides = _mine_and_theirs(link, wallet_id=wallet.id)
+    assert sides is not None
+    theirs = sides[1]
     return Counterpart(
-        account_id=account_id,
-        wallet_id=wallet_id,
+        account_id=theirs.account_id,
+        wallet_id=theirs.wallet_id,
         name=_shown_name(link, wallet),
         link_id=link.id,
     )
@@ -129,28 +174,17 @@ def wallet_on(session: Session, link_id: int | None, account_id: int) -> Wallet 
     """The Contact Wallet an Account holds on a link — the one that stands
     for the other person — or None when the link is gone or not its own."""
     link = session.get(ContactLink, link_id) if link_id is not None else None
-    if link is None:
-        return None
-    if link.inviter_account_id == account_id:
-        return session.get(Wallet, link.inviter_wallet_id)
-    if link.invitee_account_id == account_id:
-        return session.get(Wallet, link.invitee_wallet_id)
-    return None
+    sides = _mine_and_theirs(link, account_id=account_id) if link is not None else None
+    return session.get(Wallet, sides[0].wallet_id) if sides is not None else None
 
 
 def linked_accounts(session: Session, account_id: int) -> set[int]:
     """Every Account on the other side of one of this Account's Contact
     links. Read before a write that cuts them all by cascade — deleting the
     Account, a Restore (issue #160) — to signal them after the commit."""
-    rows = session.execute(
-        select(ContactLink.inviter_account_id, ContactLink.invitee_account_id).where(
-            or_(
-                ContactLink.inviter_account_id == account_id,
-                ContactLink.invitee_account_id == account_id,
-            )
-        )
-    ).all()
-    return {other for pair in rows for other in pair if other != account_id}
+    links = session.scalars(select(ContactLink).where(_of_account(account_id))).all()
+    others = (_mine_and_theirs(link, account_id=account_id) for link in links)
+    return {sides[1].account_id for sides in others if sides is not None}
 
 
 def link_states(session: Session, wallets: list[Wallet]) -> dict[int, WalletLinkState]:
@@ -160,19 +194,12 @@ def link_states(session: Session, wallets: list[Wallet]) -> dict[int, WalletLink
     if not by_id:
         return {}
     states: dict[int, WalletLinkState] = {}
-    links = session.scalars(
-        select(ContactLink).where(
-            or_(
-                ContactLink.inviter_wallet_id.in_(by_id),
-                ContactLink.invitee_wallet_id.in_(by_id),
-            )
-        )
-    ).all()
+    links = session.scalars(select(ContactLink).where(_on_wallets(by_id))).all()
     for link in links:
-        for wallet_id in (link.inviter_wallet_id, link.invitee_wallet_id):
-            if wallet_id in by_id:
-                states[wallet_id] = WalletLinkState(
-                    linked_name=_shown_name(link, by_id[wallet_id])
+        for side in _sides(link):
+            if side.wallet_id in by_id:
+                states[side.wallet_id] = WalletLinkState(
+                    linked_name=_shown_name(link, by_id[side.wallet_id])
                 )
     invitations = session.scalars(
         select(ContactInvitation).where(ContactInvitation.wallet_id.in_(by_id))
@@ -231,15 +258,12 @@ def revoke_invitation(session: Session, wallet: Wallet) -> None:
 
 
 def _accounts_linked(session: Session, account_id: int, other_account_id: int) -> bool:
+    # A link is between two different Accounts (a CHECK), so one that both
+    # are on is the one between them.
     return (
         session.scalar(
             select(ContactLink.id).where(
-                or_(
-                    (ContactLink.inviter_account_id == account_id)
-                    & (ContactLink.invitee_account_id == other_account_id),
-                    (ContactLink.inviter_account_id == other_account_id)
-                    & (ContactLink.invitee_account_id == account_id),
-                )
+                _of_account(account_id), _of_account(other_account_id)
             )
         )
         is not None
@@ -324,13 +348,6 @@ def cut_link(session: Session, wallet: Wallet) -> Counterpart | None:
     other = counterpart(session, wallet)
     if other is None:
         return None
-    session.execute(
-        delete(ContactLink).where(
-            or_(
-                ContactLink.inviter_wallet_id == wallet.id,
-                ContactLink.invitee_wallet_id == wallet.id,
-            )
-        )
-    )
+    session.execute(delete(ContactLink).where(_on_wallets([wallet.id])))
     session.commit()
     return other

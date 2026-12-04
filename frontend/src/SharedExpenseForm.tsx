@@ -56,13 +56,13 @@ type SharedExpenseFormProps = {
   onCancel: () => void
 }
 
-/** "Paid by": the user, or the id of one of the user's Contact Wallets. */
+/** The user, wherever the form names a person: the "Paid by" value when
+ * the user paid, and the key of the user's own typed Share beside the
+ * Contact Wallet ids (`SharedExpenseStart.typedShares` uses it too). */
 const ME = 'me'
-/** The key of the user's own typed Share. */
-const MY_SHARE = 'me'
 
 /** Text as integer cents, or null when it is no amount above zero. */
-function toCents(text: string): number | null {
+function parseCents(text: string): number | null {
   const parsed = parseAmount(text)
   return parsed === null ? null : eurosToCents(parsed)
 }
@@ -134,7 +134,7 @@ export function SharedExpenseForm({
   const [tickedIds, setTickedIds] = useState<Set<number>>(
     () => new Set(start?.contactWalletIds ?? []),
   )
-  // "By amount": the Shares as typed, by person (MY_SHARE or a Wallet id).
+  // "By amount": the Shares as typed, by person (ME or a Wallet id).
   const [typed, setTyped] = useState((start?.typedShares ?? null) !== null)
   const [typedShares, setTypedShares] = useState<Record<string, string>>(
     start?.typedShares ?? {},
@@ -152,7 +152,7 @@ export function SharedExpenseForm({
   const payer = contactWallets.find((wallet) => String(wallet.id) === payerId)
   const iPaid = payer === undefined
 
-  const cents = toCents(amount)
+  const cents = parseCents(amount)
   const typedOf = (key: string) => (typedShares[key] ?? '').trim()
   // The Contact Wallets it was for, in the order the form lists them
   // whatever the order they were ticked or typed in: the leftover cents
@@ -160,7 +160,7 @@ export function SharedExpenseForm({
   const forContacts = contactWallets.filter((wallet) =>
     typed ? typedOf(String(wallet.id)) !== '' : tickedIds.has(wallet.id),
   )
-  const forMe = typed ? typedOf(MY_SHARE) !== '' : includeMe
+  const forMe = typed ? typedOf(ME) !== '' : includeMe
   const people = forContacts.length + (forMe ? 1 : 0)
 
   // Equal split.
@@ -176,10 +176,10 @@ export function SharedExpenseForm({
 
   // Typed Shares, the user's first when there is one.
   const typedKeys = [
-    ...(forMe ? [MY_SHARE] : []),
+    ...(forMe ? [ME] : []),
     ...forContacts.map((wallet) => String(wallet.id)),
   ]
-  const typedCents = typedKeys.map((key) => toCents(typedOf(key)))
+  const typedCents = typedKeys.map((key) => parseCents(typedOf(key)))
   const typedInvalid = typedCents.some((share) => share === null)
   const typedSum = typedCents.reduce<number>((sum, share) => sum + (share ?? 0), 0)
 
@@ -208,7 +208,7 @@ export function SharedExpenseForm({
   const amountError = (text: string): string | undefined => {
     const trimmed = text.trim()
     if (trimmed === '') return formatMessage({ id: 'txForm.validation.amountEmpty' })
-    if (toCents(trimmed) === null) {
+    if (parseCents(trimmed) === null) {
       return formatMessage({
         id: /^-?\d+([.,]\d+)?$/.test(trimmed)
           ? 'txForm.validation.amountNotPositive'
@@ -272,7 +272,7 @@ export function SharedExpenseForm({
     // there is no Expense to carry it.
     const category = categoryId !== '' ? Number(categoryId) : null
     if (payer !== undefined) {
-      const mine = toCents(myShareText)
+      const mine = parseCents(myShareText)
       if (mine === null) return null
       return {
         ...common,
@@ -518,7 +518,7 @@ export function SharedExpenseForm({
               <ul className="mt-2 space-y-1">
                 <li className={personClass}>
                   <span className="min-w-0 flex-1 truncate">{meLabel}</span>
-                  {typedShare(MY_SHARE, formatMessage({ id: 'sharedExpenseForm.share.me' }))}
+                  {typedShare(ME, formatMessage({ id: 'sharedExpenseForm.share.me' }))}
                 </li>
                 {contactWallets.map((wallet) => (
                   <li key={wallet.id} className={personClass}>

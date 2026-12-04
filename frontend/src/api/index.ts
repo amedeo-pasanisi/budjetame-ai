@@ -129,6 +129,7 @@ export {
 
 export {
   type DraftBundleApproval,
+  type DraftPurpose,
   type DraftTransaction,
   type DraftTransactionInput,
   type DraftTransactionType,

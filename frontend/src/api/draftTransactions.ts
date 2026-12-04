@@ -21,6 +21,10 @@ import { request } from './transport'
  * which only the Wallet lifecycle creates. */
 export type DraftTransactionType = Exclude<TransactionType, 'opening_balance'>
 
+/** What Approving a Draft does (ADR-0039, issue #158): add a Transaction,
+ * or replace or remove one the Account already has. */
+export type DraftPurpose = 'new' | 'replacement' | 'removal'
+
 export type DraftTransaction = {
   id: number
   type: DraftTransactionType | null
@@ -40,9 +44,13 @@ export type DraftTransaction = {
    * Assistant Draft can be Discarded. */
   origin?: 'assistant' | 'mirror'
   /** What Approving does: add, replace or remove a Transaction. */
-  purpose?: 'new' | 'replacement' | 'removal'
+  purpose?: DraftPurpose
   /** Drafts sharing a key are Approved together. */
   bundle_key?: string | null
+  /** What the Drafts sharing the key are about, as the server says it
+   * (issue #152): the lines of a Shared Expense the Assistant wrote, or
+   * one mirrored pair. The key itself is never read. */
+  bundle_kind?: 'shared_expense' | 'mirror' | null
   /** On a mirrored Draft, the person who recorded the Transaction, under
    * the name the Account knows them by: whom to talk to, since there is
    * no Discard. */

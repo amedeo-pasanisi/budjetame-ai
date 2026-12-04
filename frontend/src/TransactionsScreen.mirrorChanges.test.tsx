@@ -176,7 +176,7 @@ describe('a correction or a removal proposed by the other person', () => {
     const block = await screen.findByRole('region', { name: 'Drafts' })
     const [corrected, deleted] = within(block).getAllByRole('listitem')
     expect(corrected).toHaveTextContent(
-      'Ame corrected this transaction: Approve gives yours this amount and date, and keeps the rest.',
+      'Ame corrected this transaction: Approve gives yours what they changed, and keeps the rest.',
     )
     expect(within(corrected).getByText('€30.00')).toBeInTheDocument()
     expect(deleted).toHaveTextContent('Ame deleted this transaction: Approve removes yours.')
@@ -238,13 +238,31 @@ describe('a correction or a removal proposed by the other person', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it("says a change the ledger refuses — a frozen Wallet — from the catalog", async () => {
+    approveChangeMock.mockRejectedValue(
+      new ApiError('Frozen Wallets are read-only', 422, 'wallet.frozen'),
+    )
+    renderWithIntl(<Harness />)
+    const block = await screen.findByRole('region', { name: 'Drafts' })
+    const [corrected] = within(block).getAllByRole('listitem')
+
+    fireEvent.click(within(corrected).getByRole('button', { name: 'Approve' }))
+
+    expect(
+      await within(block).findByText(
+        'One of the wallets involved is frozen: frozen wallets are read-only.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(block).queryByText('Frozen Wallets are read-only')).not.toBeInTheDocument()
+  })
+
   it('says it in Italian under Locale it', async () => {
     renderWithIntl(<Harness />, { locale: 'it' })
 
     const block = await screen.findByRole('region', { name: 'Bozze' })
     const [corrected, deleted] = within(block).getAllByRole('listitem')
     expect(corrected).toHaveTextContent(
-      "Ame ha corretto questa transazione: Approva dà alla tua questo importo e questa data, e lascia il resto com'è.",
+      "Ame ha corretto questa transazione: Approva dà alla tua ciò che ha cambiato, e lascia il resto com'è.",
     )
     expect(deleted).toHaveTextContent('Ame ha eliminato questa transazione: Approva elimina la tua.')
   })

@@ -120,7 +120,7 @@ def create_wallet(
     except (wallet_service.WalletNameTaken, IntegrityError) as cause:
         _name_conflict(session, cause)
     balances = wallet_service.wallet_balances(session, account.id)
-    return wallet_out(session, wallet,balances.get(wallet.id, Decimal("0.00")))
+    return wallet_out(session, wallet, balances.get(wallet.id, Decimal("0.00")))
 
 
 @router.post("/undo", response_model=WalletOut, status_code=201)
@@ -170,7 +170,7 @@ def rename_wallet(
     except (wallet_service.WalletNameTaken, IntegrityError) as cause:
         _name_conflict(session, cause)
     balances = wallet_service.wallet_balances(session, account.id)
-    return wallet_out(session, wallet,balances.get(wallet.id, Decimal("0.00")))
+    return wallet_out(session, wallet, balances.get(wallet.id, Decimal("0.00")))
 
 
 @router.post("/{wallet_id}/freeze", response_model=WalletOut)
@@ -226,4 +226,4 @@ def unfreeze_wallet(
     wallet = owned_wallet_or_403(session, account, wallet_id)
     wallet = wallet_service.unfreeze_wallet(session, wallet)
     balances = wallet_service.wallet_balances(session, account.id)
-    return wallet_out(session, wallet,balances.get(wallet.id, Decimal("0.00")))
+    return wallet_out(session, wallet, balances.get(wallet.id, Decimal("0.00")))

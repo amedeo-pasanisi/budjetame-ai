@@ -164,6 +164,8 @@ async def test_the_user_paid_gives_my_expense_and_a_transfer_per_contact_split_e
         ("transfer", "20.00", None, card["id"], marco["id"]),
     ]
     assert {d["origin"] for d in lines} == {"assistant"}
+    # The server says what the bundle is; a client never reads the key.
+    assert {d["bundle_kind"] for d in lines} == {"shared_expense"}
     assert {d["date"] for d in lines} == {"2026-11-20"}
     assert {d["description"] for d in lines} == {"Cena da Gino"}
     assert lines[0]["category_id"] == food["id"]
@@ -487,6 +489,35 @@ async def test_a_refused_approve_writes_nothing_and_keeps_the_bundle(
     assert await transactions_on(client, ame, card["id"]) == []
     assert await _drafts(client, bea) == []
     assert notifier.take() == []
+
+
+async def test_a_line_the_ledger_refuses_answers_the_ledgers_rule_code(
+    app_client: tuple[AsyncClient, ScriptedAssistantModel, RecordingNotifier],
+) -> None:
+    """The card's Category is of the wrong Type: the line's own rule says
+    so by its code (issue #152), and the bundle stays."""
+    client, fake, _notifier = app_client
+    ame = await _person(client, "ame-line-rule")
+    chicca = await create_wallet(client, ame, "Chicca")
+    card = await create_wallet(client, ame, "Carta", type="checking")
+    salary = await create_category(client, ame, "Bundle line salary", type="income")
+    _, lines = await _dinner(
+        client, fake, ame, amount=60, date="2026-11-20", contact_wallet_ids=[chicca["id"]]
+    )
+    key = lines[0]["bundle_key"]
+
+    response = await client.post(
+        f"{_bundle_url(key)}/approve",
+        json={"wallet_id": card["id"], "category_id": salary["id"]},
+        headers=ame.auth,
+    )
+
+    assert response.status_code == 422, response.text
+    assert (response.json()["code"], response.json()["params"]) == (
+        "transaction.category_type",
+        {},
+    )
+    assert len(await _drafts(client, ame)) == 2
 
 
 async def test_a_bundle_missing_a_person_is_incomplete_and_the_form_payload_approves_it(
