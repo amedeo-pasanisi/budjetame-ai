@@ -1,5 +1,6 @@
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
@@ -88,6 +89,47 @@ async def client(database_url: str) -> AsyncIterator[AsyncClient]:
         yield async_client
     # Close this test's engine pool at teardown: the container allows 100
     # connections, and un-disposed pools across 100+ tests would exhaust it.
+    app.state.engine.dispose()
+
+
+class RecordingNotifier:
+    """The change-notifier seam's fake (issue #159): remembers who was
+    signalled, one entry per call."""
+
+    def __init__(self) -> None:
+        self.signalled: list[set[int]] = []
+
+    def notify(self, account_ids: Iterable[int]) -> None:
+        self.signalled.append(set(account_ids))
+
+    def subscribe(self, account_id: int) -> Any:
+        raise AssertionError("the recording notifier has no stream")
+
+    def take(self) -> list[set[int]]:
+        """What was signalled since the last look."""
+        taken, self.signalled = self.signalled, []
+        return taken
+
+
+@pytest.fixture
+async def recorded(
+    database_url: str,
+) -> AsyncIterator[tuple[AsyncClient, RecordingNotifier]]:
+    """The app with a recording notifier in place of the live signal's, and
+    the notifier: a test of a write another Account sees asserts exactly
+    who was told (`notifier.take() == [{other.id}]`). Any test file can ask
+    for it; Accounts with an `.id` come from
+    `account_helpers.register_person`."""
+    notifier = RecordingNotifier()
+    app = create_app(
+        database_url,
+        seed_email=SEED_EMAIL,
+        seed_password=SEED_PASSWORD,
+        change_notifier=notifier,
+    )
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as async_client:
+        yield async_client, notifier
     app.state.engine.dispose()
 
 

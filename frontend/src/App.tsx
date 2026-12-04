@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { IntlProvider, useIntl } from 'react-intl'
 
-import { fetchAccountLanguage, fetchAssistantSettings, setLocale, TOKEN_KEY, deleteAccount, fetchCurrentAccount, googleSignIn, login, register, requestPasswordReset, resetPassword, type Account, updateAccountLanguage } from './api'
+import { fetchAccountLanguage, fetchAssistantSettings, openChangeStream, setLocale, TOKEN_KEY, deleteAccount, fetchCurrentAccount, googleSignIn, login, register, requestPasswordReset, resetPassword, type Account, updateAccountLanguage } from './api'
 import { enMessages, itMessages } from './i18n/catalogs'
 import { AssistantModal } from './AssistantModal'
 import { CategoriesScreen } from './CategoriesScreen'
@@ -328,6 +328,12 @@ function AppShellBody({
   }
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+
+  // The live signal (issue #159): one stream for as long as the shell is
+  // mounted — signed in — closed on sign out. Each event bumps the data
+  // version, so what another Account did (a Contact link made or cut)
+  // shows up in every mounted tab like a write made here.
+  useEffect(() => openChangeStream(localStorage.getItem(TOKEN_KEY) ?? ''), [])
 
   // The Assistant (ADR-0035, issue #132): one button on every tab, shown
   // only while the Assistant Settings status reports configured — an
