@@ -149,7 +149,9 @@ async def test_leftover_cents_go_one_each_in_the_order_the_form_lists_the_people
     client: AsyncClient,
 ) -> None:
     """100.00 among three is 33.33 each and one cent over: it goes to the
-    first listed, the user. 0.05 among three is 0.01 each and two over."""
+    first listed, the user. 0.05 among three is 0.01 each and two over.
+    The form's preview is pinned to these same cases
+    (`frontend/src/sharedExpenses.test.ts`): change one, change both."""
     ame = (await _person(client, "cents")).auth
     paying, (chicca, marco) = await _table(client, ame, "Chicca", "Marco")
 
