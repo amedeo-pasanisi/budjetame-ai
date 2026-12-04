@@ -2,7 +2,8 @@
  * token, and how a non-OK response becomes an ApiError (issue #17). Every
  * resource module (auth, wallets, categories, transactions, dashboard,
  * import) goes through `request()`; nothing else touches `fetch` or the
- * wire format.
+ * wire format — but for the live signal's stream (`changeStream.ts`, issue
+ * #159), which never ends and so cannot be a `request()`.
  */
 
 import { bumpDataVersion } from './dataVersion'

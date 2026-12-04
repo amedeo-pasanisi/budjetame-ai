@@ -74,6 +74,8 @@ vi.mock('./api', () => ({
     last4: null,
   }),
   sendAssistantTurn: vi.fn(),
+  // The shell opens the live signal's stream at mount (#159).
+  openChangeStream: vi.fn(() => () => {}),
 }))
 
 // The map picker is a separate seam (issue #27); this test is about tabs.

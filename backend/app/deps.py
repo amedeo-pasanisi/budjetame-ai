@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.assistant_catalogue import CatalogueFetcher
 from app.assistant_bounds import AssistantRuntime
 from app.assistant_seam import AssistantModelFactory
+from app.change_notifier import ChangeNotifier
 from app.google_auth import GoogleVerifier
 from app.mailer import Mailer
 
@@ -61,3 +62,12 @@ def get_assistant_runtime(request: Request) -> AssistantRuntime:
     tests injected via create_app."""
     runtime: AssistantRuntime = request.app.state.assistant_runtime
     return runtime
+
+
+def get_change_notifier(request: Request) -> ChangeNotifier:
+    """The app's change notifier (ADR-0040, issue #159): the in-process one
+    in production, whatever tests injected via create_app (a recording
+    fake). Handlers signal through `app.change_signal.ChangeSignal`; only
+    the stream and a handler that cannot use it take the notifier itself."""
+    notifier: ChangeNotifier = request.app.state.change_notifier
+    return notifier
