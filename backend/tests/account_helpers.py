@@ -108,3 +108,25 @@ async def link(
     token = await invite(client, inviter, mine["id"], name=inviter_name)
     theirs = await accept(client, invitee, token, name=inviter_name)
     return await wallet(client, inviter, mine["id"]), theirs
+
+
+async def create_category(
+    client: AsyncClient, who: Who, name: str, *, type: str = "expense"
+) -> dict:
+    response = await client.post(
+        "/categories",
+        json={"name": name, "type": type, "color": "#ef4444"},
+        headers=_headers(who),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def transactions_on(client: AsyncClient, who: Who, wallet_id: int) -> list[dict]:
+    """The Wallet's Transactions, newest first: read through the filter,
+    because the ledger is paginated."""
+    response = await client.get(
+        "/transactions", params={"wallet_id": wallet_id}, headers=_headers(who)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["items"]

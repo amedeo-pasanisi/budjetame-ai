@@ -171,12 +171,12 @@ _Avoid_: transactions filtering on card tap, row-tap filter, filter shortcut
 ### Shared Expenses
 
 **Shared Expense**:
-A choice in the Transaction form, beside Expense, Income and Transfer, for something paid for several people: a date, an amount, a Description, who paid, and — when the user paid — the Contact Wallets it was also for, each with a Share. It is a way of entering, not a thing that is stored: Save writes ordinary Transactions — the user's own Share as an Expense plus one Transfer to each ticked Contact Wallet for theirs, or, when a Contact Wallet paid, one Expense on that Contact Wallet for the user's Share — and afterwards nothing ties them together; each is corrected or deleted like any other Transaction.
+A choice in the Transaction form, beside Expense, Income and Transfer, for something paid for several people: a date, an amount, a Description, who paid, and — when the user paid — the Contact Wallets it was also for, each with a Share. It is a way of entering, not a thing that is stored: Save writes ordinary Transactions — the user's own Share as an Expense plus one Transfer to each ticked Contact Wallet for theirs, or, when a Contact Wallet paid, one Expense on that Contact Wallet for the user's Share — and afterwards nothing ties them together; each is corrected or deleted like any other Transaction. In Italian the term is "Spesa condivisa".
 _Avoid_: expense (alone), group expense, split, bill, shared transaction
 
 **Share**:
-The euro amount of a Shared Expense that one person consumed. The Shares of a Shared Expense always sum exactly to its amount; they are either equal or typed one by one. What someone owes for a Share, they owe to whoever paid.
-_Avoid_: quota, portion, split, part
+The euro amount of a Shared Expense that one person consumed. The Shares of a Shared Expense always sum exactly to its amount; they are either equal or typed one by one. What someone owes for a Share, they owe to whoever paid. In Italian the term is "Quota".
+_Avoid_: quota (in English), portion, split, part
 
 **Contact link**:
 The tie between two Contact Wallets of two different Accounts, each standing for the other person. It is made through an invitation link created from a Contact Wallet, on which the inviter types the name they go by; the Account that opens it picks or creates the Contact Wallet that stands for the inviter. A Contact Wallet carries at most one. While it holds, what either Account records on its Contact Wallet is mirrored to the other. Either side can cut it, and each keeps its Wallets and Transactions.

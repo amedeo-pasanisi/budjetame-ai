@@ -31,6 +31,10 @@ export type Transaction = {
   // Google place_id), written and cleared together with the coordinates.
   place_name: string | null
   place_id: string | null
+  // True on a Transfer the Shared Expense form wrote (issue #153,
+  // ADR-0040). No screen shows it: it is kept only to be sent back by
+  // Undo, so the Transfer comes back as it was.
+  is_share?: boolean
   warning: boolean
   created_at: string
 }
@@ -337,6 +341,8 @@ export async function undoTransaction(
       longitude: transaction.longitude,
       place_name: transaction.place_name,
       place_id: transaction.place_id,
+      // A Share the Shared Expense form wrote comes back one (issue #153).
+      is_share: transaction.is_share ?? false,
     },
     errorMessage: 'Could not undo transaction',
     readDetail: true,
