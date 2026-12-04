@@ -939,7 +939,11 @@ async def test_after_its_author_leaves_the_group_the_draft_has_no_group_and_appr
     )
     refused = await _approve(app, ame, draft["id"])
     assert refused.status_code == 422
-    assert refused.json() == {"detail": "Choose the Group"}
+    assert refused.json() == {
+        "detail": "Choose the Group",
+        "code": "draft_shared_expense.no_group",
+        "params": {},
+    }
     # Nothing reached the Group or anyone's Drafts, and it can still be Discarded.
     assert (await _read_group(app.client, bea, group["id"]))["shared_expenses"] == []
     assert await _draft_transactions(app.client, bea) == []
