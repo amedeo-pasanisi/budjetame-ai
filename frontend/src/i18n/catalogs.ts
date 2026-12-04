@@ -149,6 +149,14 @@ export const enMessages = {
   'drafts.discard': 'Discard',
   'drafts.error.approve': 'Could not approve the draft.',
   'drafts.error.discard': 'Could not discard the draft.',
+  'drafts.mirror': '{name} recorded this with you',
+  'drafts.noDiscard': 'No Discard. Wrong? Talk to {name}: only they can correct or delete it.',
+  'drafts.mirror.pickWallet': 'Choose which of your wallets this moves, then save.',
+  'transactions.mirror.pending': 'Their side: pending',
+  'transactions.mirror.approved': 'Their side: approved',
+  'transactions.mirror.twin': 'Mirror of their transaction',
+  'rule.draft.no_discard': 'A draft that came from another person cannot be discarded: ask them to correct or delete what they entered.',
+  'rule.draft.fixed_by_mirror': 'This draft keeps its amount, date and Contact wallet: only your own wallet can be chosen.',
 
   // -- Transaction form --
   'txForm.title.edit': 'Edit transaction',
@@ -787,6 +795,14 @@ export const itMessages: Record<string, string> = {
   'drafts.discard': 'Scarta',
   'drafts.error.approve': 'Impossibile approvare la bozza.',
   'drafts.error.discard': 'Impossibile scartare la bozza.',
+  'drafts.mirror': '{name} l\'ha registrata con te',
+  'drafts.noDiscard': 'Non si può scartare. È sbagliata? Parlane con {name}: solo chi l\'ha registrata può correggerla o eliminarla.',
+  'drafts.mirror.pickWallet': 'Scegli quale dei tuoi portafogli è coinvolto, poi salva.',
+  'transactions.mirror.pending': 'Dall\'altra parte: in attesa',
+  'transactions.mirror.approved': 'Dall\'altra parte: approvata',
+  'transactions.mirror.twin': 'Specchio di una sua transazione',
+  'rule.draft.no_discard': 'Una bozza che viene da un\'altra persona non si può scartare: chiedile di correggere o eliminare ciò che ha inserito.',
+  'rule.draft.fixed_by_mirror': 'Questa bozza mantiene importo, data e portafoglio Contatto: puoi scegliere solo il tuo portafoglio.',
 
   // -- Transaction form --
   'txForm.title.edit': 'Modifica transazione',

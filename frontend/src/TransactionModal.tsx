@@ -28,6 +28,9 @@ type TransactionModalProps = {
    * ADR-0036), passed through to the form: the rule a one-tap Approve
    * broke. */
   initialError?: string | null
+  /** Passed through to the form (issue #156): the Transfer leg of a
+   * mirrored Draft that stays the Account's own to pick. */
+  mirrorOwnLeg?: 'source' | 'destination' | null
   onSaved: (transaction: Transaction) => void
   /** Called with the deleted Transaction after a successful single-tap delete
    * (ADR-0031). The screen pushes it into the undo buffer. */
@@ -74,6 +77,7 @@ export function TransactionModal({
   initialValues = null,
   save,
   initialError = null,
+  mirrorOwnLeg = null,
   onSaved,
   onDeleted,
   onClose,
@@ -101,6 +105,7 @@ export function TransactionModal({
         initialValues={initialValues}
         save={save}
         initialError={initialError}
+        mirrorOwnLeg={mirrorOwnLeg}
         onSaved={onSaved}
         onDeleted={onDeleted}
         onCancel={onClose}

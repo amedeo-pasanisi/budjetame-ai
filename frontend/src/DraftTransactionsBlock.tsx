@@ -6,7 +6,7 @@ import {
   type DraftTransaction,
   type Wallet,
 } from './api'
-import { draftIsTransfer, draftSignedAmount } from './draftTransactions'
+import { draftIsMirror, draftIsTransfer, draftSignedAmount } from './draftTransactions'
 import { descriptionText } from './transactions'
 
 /** The pinned Drafts block (ADR-0036, issues #122/#123/#125): the Account's
@@ -18,7 +18,13 @@ import { descriptionText } from './transactions'
  * when the rules reject it); Edit, which opens that form directly; and
  * Discard, which removes the row at once. The block only reports the
  * taps — the screen owns the calls and the form. Rendered only when there
- * is at least one Draft; no tab badge (ADR-0036). */
+ * is at least one Draft; no tab badge (ADR-0036).
+ *
+ * A Draft that mirrors a Transaction a linked person recorded with the
+ * Account (issue #156, ADR-0039) is pinned among them and says who it
+ * came from; it has no Discard — it is Approved or it stays, and whoever
+ * disagrees talks to that person. Its Edit opens the form to pick the
+ * Wallet that is the Account's own. */
 export function DraftTransactionsBlock({
   drafts,
   wallets,
@@ -85,11 +91,14 @@ export function DraftTransactionsBlock({
       <ul className="mt-2 space-y-2">
         {drafts.map((draft) => {
           const amount = draftSignedAmount(draft)
+          const mirror = draftIsMirror(draft)
+          const from = { name: draft.entered_by ?? '' }
           return (
             <li
               key={draft.id}
-              className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
+              className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
             >
+              <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-slate-900">
                   {title(draft)}
@@ -127,14 +136,27 @@ export function DraftTransactionsBlock({
                 >
                   {formatMessage({ id: 'drafts.edit' })}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onDiscard(draft)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-red-700"
-                >
-                  {formatMessage({ id: 'drafts.discard' })}
-                </button>
+                {!mirror && (
+                  <button
+                    type="button"
+                    onClick={() => onDiscard(draft)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-red-700"
+                  >
+                    {formatMessage({ id: 'drafts.discard' })}
+                  </button>
+                )}
               </span>
+              </div>
+              {mirror && (
+                <p className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
+                  <span className="font-medium text-slate-700">
+                    {formatMessage({ id: 'drafts.mirror' }, from)}
+                  </span>
+                  <span className="mt-0.5 block">
+                    {formatMessage({ id: 'drafts.noDiscard' }, from)}
+                  </span>
+                </p>
+              )}
             </li>
           )
         })}

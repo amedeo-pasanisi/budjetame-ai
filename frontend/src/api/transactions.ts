@@ -31,6 +31,13 @@ export type Transaction = {
   // Google place_id), written and cleared together with the coordinates.
   place_name: string | null
   place_id: string | null
+  // The mirrored pair (issue #156, ADR-0039): `origin` on a Transaction
+  // recorded on a linked Contact Wallet, with `mirror_state` saying
+  // whether the other person's side is still a Draft or was Approved —
+  // null once the Contact link is gone; `twin` on the Approved mirror of
+  // a Transaction of theirs.
+  mirror_role?: 'origin' | 'twin' | null
+  mirror_state?: 'pending' | 'approved' | null
   warning: boolean
   created_at: string
 }
