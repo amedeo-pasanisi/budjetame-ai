@@ -2,8 +2,12 @@
  * Draft Transaction — a Transaction's fields, any of them possibly missing
  * — reads in a row. The ledger's own helpers live in ./transactions; a
  * Draft differs only in what may be null. */
-import type { DraftTransaction } from './api'
+import type { DraftPurpose, DraftTransaction } from './api'
 import { signAmount } from './transactions'
+
+/** The purposes of a Draft that changes a Transaction the Account already
+ * has (issue #158): the server's `models.DRAFT_CHANGE_PURPOSES`. */
+export const DRAFT_CHANGE_PURPOSES: readonly DraftPurpose[] = ['replacement', 'removal']
 
 /** The Drafts row's amount, signed like a ledger row's. Null when the
  * Draft has no amount — the row marks it missing — and unsigned when the
@@ -26,7 +30,11 @@ export function draftIsMirror(draft: DraftTransaction): boolean {
  * mirrored pair (issue #158): it is Approved as it stands, with nothing to
  * complete and no Discard. */
 export function draftIsChange(draft: DraftTransaction): boolean {
-  return draftIsMirror(draft) && (draft.purpose === 'replacement' || draft.purpose === 'removal')
+  return (
+    draftIsMirror(draft) &&
+    draft.purpose !== undefined &&
+    DRAFT_CHANGE_PURPOSES.includes(draft.purpose)
+  )
 }
 
 /** The Transfer leg of a mirrored Draft that is the Account's own Wallet,
@@ -47,12 +55,11 @@ export function draftIsTransfer(draft: DraftTransaction): boolean {
 
 /** The key of the Shared Expense the Assistant wrote that the Draft is a
  * line of (issue #161), or null: such lines are Approved and Discarded
- * together, from one card. A mirrored Draft's key pairs it with the other
+ * together, from one card. The server says which bundles those are
+ * (`bundle_kind`); a mirrored Draft's key pairs it with the other
  * person's Transaction instead and never makes a card. */
 export function draftSharedExpenseKey(draft: DraftTransaction): string | null {
-  if (draftIsMirror(draft)) return null
-  const key = draft.bundle_key ?? null
-  return key !== null && key.startsWith('shared-expense:') ? key : null
+  return draft.bundle_kind === 'shared_expense' ? (draft.bundle_key ?? null) : null
 }
 
 /** What the Drafts block lists, in the order the Drafts came: a row per

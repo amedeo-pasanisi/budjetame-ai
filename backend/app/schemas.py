@@ -12,6 +12,7 @@ from pydantic import (
 )
 
 from app.assistant_seam import Message as AssistantMessage
+from app.services.bundle_keys import BundleKind
 from app.models import (
     AssistantProvider,
     CategoryType,
@@ -1213,14 +1214,18 @@ class DraftTransactionOut(BaseModel):
     # Where the Draft came from (ADR-0039, issue #156). A Draft whose
     # `origin` is `mirror` has no Discard; `purpose` says what Approving
     # does (new, replacement, removal); Drafts sharing a `bundle_key` are
-    # Approved together. On a mirrored Draft, `entered_by` is the person
-    # who recorded the Transaction, under the name the Account knows them
-    # by — never an Account or an email — and `own_wallet_field` names the
-    # one Wallet field that is the Account's own to pick: the other is its
-    # Contact Wallet for that person.
+    # Approved together, and `bundle_kind` says what they are about — the
+    # lines of a Shared Expense the Assistant wrote, or one mirrored pair —
+    # so a client never reads the key itself (issue #152). On a mirrored
+    # Draft, `entered_by` is the person who recorded the Transaction, under
+    # the name the Account knows them by — never an Account or an email —
+    # and `own_wallet_field` names the one Wallet field that is the
+    # Account's own to pick: the other is its Contact Wallet for that
+    # person.
     origin: DraftOrigin = DraftOrigin.ASSISTANT
     purpose: DraftPurpose = DraftPurpose.NEW
     bundle_key: str | None = None
+    bundle_kind: BundleKind | None = None
     entered_by: str | None = None
     own_wallet_field: MirrorWalletField | None = None
     created_at: datetime

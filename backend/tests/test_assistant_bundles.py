@@ -164,6 +164,8 @@ async def test_the_user_paid_gives_my_expense_and_a_transfer_per_contact_split_e
         ("transfer", "20.00", None, card["id"], marco["id"]),
     ]
     assert {d["origin"] for d in lines} == {"assistant"}
+    # The server says what the bundle is; a client never reads the key.
+    assert {d["bundle_kind"] for d in lines} == {"shared_expense"}
     assert {d["date"] for d in lines} == {"2026-11-20"}
     assert {d["description"] for d in lines} == {"Cena da Gino"}
     assert lines[0]["category_id"] == food["id"]

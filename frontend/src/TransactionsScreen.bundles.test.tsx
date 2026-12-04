@@ -102,6 +102,7 @@ function line(id: number, fields: Partial<DraftTransaction>): DraftTransaction {
     origin: 'assistant',
     purpose: 'new',
     bundle_key: KEY,
+    bundle_kind: 'shared_expense',
     entered_by: null,
     own_wallet_field: null,
     created_at: createdAt,

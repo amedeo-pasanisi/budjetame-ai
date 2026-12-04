@@ -129,7 +129,7 @@ async def test_a_transfer_to_the_linked_contact_wallet_reaches_them_as_a_draft_t
     assert draft["destination_wallet_id"] is None
     assert draft["wallet_id"] is None
     assert draft["own_wallet_field"] == "destination_wallet_id"
-    assert (draft["origin"], draft["purpose"]) == ("mirror", "new")
+    assert (draft["origin"], draft["purpose"], draft["bundle_kind"]) == ("mirror", "new", "mirror")
     # A Transfer typed by hand travels with its date and amount only.
     assert draft["description"] is None
     # Nothing reaches my own Drafts, and nothing is in Marco's ledger.
@@ -484,7 +484,7 @@ async def test_a_draft_of_my_own_assistant_is_mirrored_only_when_i_approve_it(
         headers=ame,
     )
     assert dictated.status_code == 201, dictated.text
-    assert dictated.json()["origin"] == "assistant"
+    assert (dictated.json()["origin"], dictated.json()["bundle_kind"]) == ("assistant", None)
     # A Draft of mine reaches nobody.
     assert await _drafts(client, marco) == []
 
