@@ -17,6 +17,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    false,
     func,
     text,
 )
@@ -221,6 +222,15 @@ class Transaction(Base):
     # Transfer only the one its pair's direction allows (ADR-0027).
     recurring_income_id: Mapped[int | None] = mapped_column(
         ForeignKey("recurring_incomes.id", ondelete="SET NULL"), index=True
+    )
+    # True on a Transfer the Shared Expense form wrote: a contact's Share
+    # (issue #153, ADR-0040). A Shared Expense is not stored and the ledger
+    # shows no difference from a Transfer typed by hand; the mark is read
+    # only by mirroring, which proposes a Share to the other Account as an
+    # Expense and not as money received. It is in no Export and no Backup,
+    # so a Restore brings every Transfer back as one typed by hand.
+    is_share: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
