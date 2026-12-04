@@ -10,7 +10,7 @@ import {
   type Wallet,
 } from './api'
 import { FieldError } from './FieldError'
-import { draftSignedAmount } from './draftTransactions'
+import { draftIsMirrorChange, draftSignedAmount } from './draftTransactions'
 import { NON_CONTACT_WALLET_TYPES, descriptionText } from './transactions'
 import { fieldErrorProps, type FieldErrors } from './validation'
 
@@ -37,7 +37,12 @@ function needsPayingWallet(draft: DraftTransaction): boolean {
  * new lines and replaces the Account's Transactions for it on Approve; a
  * removal lists the Transactions it removes and asks for nothing. Both
  * name the Member who made the change — whom to talk to — and, like every
- * bundle, have no Discard. */
+ * bundle, have no Discard.
+ *
+ * The same card carries a change to a mirrored Transaction (issue #147):
+ * the other person edited or deleted their half, and the one line is the
+ * Account's own Transaction as it would become, or as it is before going.
+ * It names that person instead of a Group and asks for nothing. */
 export function DraftBundleCard({
   bundleKey,
   drafts,
@@ -61,9 +66,14 @@ export function DraftBundleCard({
   const expenseCategories = categories.filter((category) => category.type === 'expense')
   const purpose = first.purpose ?? 'new'
   const isRemoval = purpose === 'removal'
-  // A removal creates nothing: there is no Wallet or Category to choose.
-  const asksWallet = !isRemoval && drafts.some(needsPayingWallet)
-  const expense = isRemoval ? undefined : drafts.find((draft) => draft.type === 'expense')
+  const isMirror = draftIsMirrorChange(first)
+  // A line that is a Transaction of the Account's own, shown by its
+  // Wallets: what a removal removes, what a mirrored change changes.
+  const ownLines = isRemoval || isMirror
+  // A removal creates nothing, and a mirrored change keeps the Wallets
+  // and Category of the Transaction it changes: nothing to choose.
+  const asksWallet = !ownLines && drafts.some(needsPayingWallet)
+  const expense = ownLines ? undefined : drafts.find((draft) => draft.type === 'expense')
 
   const [walletId, setWalletId] = useState(
     ownWallets.length === 1 ? String(ownWallets[0].id) : '',
@@ -148,7 +158,11 @@ export function DraftBundleCard({
 
       {changed && (
         <p className="mt-1 text-xs font-medium text-amber-800">
-          {formatMessage({ id: `drafts.bundle.${purpose}` })}
+          {isMirror
+            ? who !== null
+              ? formatMessage({ id: `drafts.mirror.${purpose}` }, { name: who })
+              : formatMessage({ id: `drafts.mirror.${purpose}.unknown` })
+            : formatMessage({ id: `drafts.bundle.${purpose}` })}
         </p>
       )}
 
@@ -160,7 +174,7 @@ export function DraftBundleCard({
           <li key={draft.id} className="flex items-center justify-between gap-2">
             <span className="min-w-0 flex-1 truncate text-slate-600">
               {formatMessage({ id: `drafts.type.${draft.type ?? 'expense'}` })}
-              {isRemoval ? (
+              {ownLines ? (
                 // A Transaction of the Account's own, by its Wallets.
                 draft.type === 'transfer' ? (
                   ` · ${walletName(draft.source_wallet_id)} → ${walletName(draft.destination_wallet_id)}`
@@ -243,22 +257,26 @@ export function DraftBundleCard({
 
       <div className="mt-3 flex items-start justify-between gap-3 border-t border-slate-100 pt-2">
         <p className="min-w-0 text-xs text-slate-500">
-          <span className="font-medium text-slate-700">
-            {formatMessage({ id: 'drafts.fromGroup' }, { group: first.group_name ?? '' })}
-            {who !== null && (
-              <>
-                {' · '}
-                {formatMessage(
-                  { id: changed ? 'drafts.changedBy' : 'drafts.enteredBy' },
-                  { name: who },
-                )}
-              </>
-            )}
-          </span>
+          {!isMirror && (
+            <span className="font-medium text-slate-700">
+              {formatMessage({ id: 'drafts.fromGroup' }, { group: first.group_name ?? '' })}
+              {who !== null && (
+                <>
+                  {' · '}
+                  {formatMessage(
+                    { id: changed ? 'drafts.changedBy' : 'drafts.enteredBy' },
+                    { name: who },
+                  )}
+                </>
+              )}
+            </span>
+          )}
           <span className="mt-0.5 block">
             {who !== null
               ? formatMessage({ id: 'drafts.noDiscard' }, { name: who })
-              : formatMessage({ id: 'drafts.noDiscard.unknown' })}
+              : isMirror
+                ? formatMessage({ id: 'drafts.mirror.noDiscard.unknown' })
+                : formatMessage({ id: 'drafts.noDiscard.unknown' })}
           </span>
         </p>
         <button
