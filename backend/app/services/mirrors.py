@@ -12,8 +12,9 @@ travel.
 Mirroring is deliberately not part of `create_transaction`: imports and
 the Approve of a mirrored Draft create Transactions through that service
 and neither may produce a mirror. The entrances for a person's own hand
-call `propose` explicitly: the Transaction form (`record_by_hand`) and the
-Approve of a Draft the Account's own Assistant wrote.
+call `propose` explicitly: the Transaction form (`record_by_hand`), the
+Shared Expense form (issue #157) and the Approve of a Draft the Account's
+own Assistant wrote.
 
 The pair is stored as a key both halves carry (`Transaction.mirror_key`),
 which half each is (`mirror_role`) and the link it runs over
@@ -28,7 +29,7 @@ another Account's ledger (ADR-0039).
 
 from dataclasses import dataclass
 from datetime import date as DateObj
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -52,16 +53,24 @@ from app.services import contact_links as contact_link_service
 from app.services.transactions import create_transaction
 
 
+# The field of a mirrored Draft that holds the receiver's Contact Wallet for
+# the Account that recorded it: a Transfer leg, or the Wallet of an Expense
+# (a Share, issue #157).
+_ContactSlot = Literal["wallet_id", "source_wallet_id", "destination_wallet_id"]
+
+
 @dataclass(frozen=True)
 class _Shape:
     """How a Transaction on a Contact Wallet arrives on the other side: a
     Transfer whose `contact_slot` is the receiver's Contact Wallet for the
     Account that recorded it — the other Wallet is the receiver's own to
-    pick — with or without the Description."""
+    pick — or, for a Share, an Expense on that Contact Wallet; with or
+    without the Description."""
 
     wallet: Wallet
-    contact_slot: MirrorWalletField
+    contact_slot: _ContactSlot
     with_description: bool
+    type: TransactionType = TransactionType.TRANSFER
 
 
 def _shape(session: Session, transaction: Transaction) -> _Shape | None:
@@ -76,6 +85,10 @@ def _shape(session: Session, transaction: Transaction) -> _Shape | None:
       money — is the same Transfer with the date and amount only.
     - A Transfer typed by hand to the Contact Wallet — I gave them money —
       is a Transfer from their Contact Wallet for me to a Wallet of theirs.
+    - A Transfer the Shared Expense form wrote to the Contact Wallet — their
+      Share of what I paid (issue #157) — is an Expense of that Share on
+      their Contact Wallet for me, with what it was for; the Category is
+      theirs to choose, and nothing says who else it was for.
     """
     if transaction.type == TransactionType.EXPENSE.value:
         wallet = session.get(Wallet, transaction.wallet_id)
@@ -92,6 +105,10 @@ def _shape(session: Session, transaction: Transaction) -> _Shape | None:
     destination_is_contact = destination.type == WalletType.CONTACT.value
     if source_is_contact == destination_is_contact:
         return None
+    if destination_is_contact and transaction.is_share:
+        return _Shape(
+            destination, "wallet_id", with_description=True, type=TransactionType.EXPENSE
+        )
     if destination_is_contact:
         return _Shape(destination, "source_wallet_id", with_description=False)
     return _Shape(source, "destination_wallet_id", with_description=False)
@@ -122,7 +139,7 @@ def propose(session: Session, transaction: Transaction) -> None:
     transaction.mirror_link_id = other.link_id
     draft = DraftTransaction(
         account_id=other.account_id,
-        type=TransactionType.TRANSFER.value,
+        type=shape.type.value,
         amount=transaction.amount,
         date=DateObj.fromisoformat(to_rome_day(transaction.date)),
         description=transaction.description if shape.with_description else None,
@@ -154,10 +171,13 @@ def is_mirror(draft: DraftTransaction) -> bool:
     return draft.origin == DraftOrigin.MIRROR.value
 
 
-def contact_slot(session: Session, draft: DraftTransaction) -> MirrorWalletField:
+def contact_slot(session: Session, draft: DraftTransaction) -> _ContactSlot:
     """Which Wallet field of a mirrored Draft is the receiver's Contact
-    Wallet for the person who recorded the Transaction; the other one is
-    the receiver's own Wallet, theirs to pick."""
+    Wallet for the person who recorded the Transaction; on a Transfer the
+    other one is the receiver's own Wallet, theirs to pick. A Share is an
+    Expense on that Contact Wallet (issue #157)."""
+    if draft.type == TransactionType.EXPENSE.value:
+        return "wallet_id"
     wallet = contact_link_service.wallet_on(
         session, draft.contact_link_id, draft.account_id
     )
@@ -169,8 +189,12 @@ def contact_slot(session: Session, draft: DraftTransaction) -> MirrorWalletField
 def fixed_fields(session: Session, draft: DraftTransaction) -> tuple[str, ...]:
     """What the receiver of a mirrored Draft cannot change: it is a
     Transfer of that amount on that day with that person. The Wallet of
-    their own, the Description and the Recurring link are theirs."""
-    return ("type", "amount", "date", "wallet_id", contact_slot(session, draft))
+    their own, the Description and the Recurring link are theirs. A Share
+    (issue #157) is an Expense of that amount on that day on the Contact
+    Wallet; its Category is theirs."""
+    slot = contact_slot(session, draft)
+    fixed = ("type", "amount", "date", "wallet_id")
+    return fixed if slot in fixed else (*fixed, slot)
 
 
 @dataclass(frozen=True)
@@ -178,10 +202,11 @@ class MirrorView:
     """What a mirrored Draft says about itself to its receiver: who
     recorded the Transaction it mirrors — the name the receiver knows them
     under, never an Account (ADR-0040) — and which of its two Wallet fields
-    is the receiver's own to pick."""
+    is the receiver's own to pick: none on a Share, an Expense on the
+    Contact Wallet (issue #157)."""
 
     recorded_by: str | None
-    own_wallet_field: MirrorWalletField
+    own_wallet_field: MirrorWalletField | None
 
 
 def views(session: Session, drafts: list[DraftTransaction]) -> dict[int, MirrorView]:
@@ -198,9 +223,10 @@ def views(session: Session, drafts: list[DraftTransaction]) -> dict[int, MirrorV
             if wallet is not None
             else None
         )
+        slot = contact_slot(session, draft)
         found[draft.id] = MirrorView(
             recorded_by=other.name if other is not None else None,
-            own_wallet_field=_other_slot(contact_slot(session, draft)),
+            own_wallet_field=None if slot == "wallet_id" else _other_slot(slot),
         )
     return found
 

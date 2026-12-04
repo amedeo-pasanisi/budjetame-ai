@@ -32,6 +32,10 @@ type TransactionModalProps = {
   /** Passed through to the form (issue #156): the Transfer leg of a
    * mirrored Draft that stays the Account's own to pick. */
   mirrorOwnLeg?: 'source' | 'destination' | null
+  /** Passed through to the form (issues #156, #157): the Draft mirrors a
+   * linked person's Transaction, so its type, amount, date and Wallets
+   * (but `mirrorOwnLeg`) are fixed. */
+  fixedByMirror?: boolean
   onSaved: (transaction: Transaction) => void
   /** Passed through to the form (issue #153): what the Shared Expense
    * form wrote. Setting it offers Shared Expense in the Type picker of a
@@ -83,6 +87,7 @@ export function TransactionModal({
   save,
   initialError = null,
   mirrorOwnLeg = null,
+  fixedByMirror = false,
   onSaved,
   onSharedExpenseSaved,
   onDeleted,
@@ -112,6 +117,7 @@ export function TransactionModal({
         save={save}
         initialError={initialError}
         mirrorOwnLeg={mirrorOwnLeg}
+        fixedByMirror={fixedByMirror}
         onSaved={onSaved}
         onSharedExpenseSaved={onSharedExpenseSaved}
         onDeleted={onDeleted}

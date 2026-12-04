@@ -15,7 +15,8 @@ export function draftSignedAmount(draft: DraftTransaction): string | null {
 /** True when the Draft mirrors a Transaction a linked person recorded on
  * their Contact Wallet for the Account (issue #156, ADR-0039): it has no
  * Discard and keeps its type, amount, date and Contact Wallet — only the
- * Wallet of one's own is to pick. */
+ * Wallet of one's own is to pick, or, on a Share (an Expense on that
+ * Contact Wallet, issue #157), only the Category. */
 export function draftIsMirror(draft: DraftTransaction): boolean {
   return draft.origin === 'mirror'
 }

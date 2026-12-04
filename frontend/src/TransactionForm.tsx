@@ -94,6 +94,13 @@ type TransactionFormProps = {
    * changed here; this names the one Transfer leg that stays open — the
    * Wallet of one's own. The Description stays the Account's to set. */
   mirrorOwnLeg?: 'source' | 'destination' | null
+  /** Set when the form completes any Draft that mirrors a Transaction a
+   * linked person recorded (issues #156, #157): its type, amount, date and
+   * Wallets are fixed, except the Transfer leg `mirrorOwnLeg` names. A
+   * Share — an Expense on one's Contact Wallet for that person — has no
+   * leg open: only its Category, Recurring link and Description are the
+   * Account's to set. */
+  fixedByMirror?: boolean
   onSaved: (transaction: Transaction) => void
   /** Called with what the Shared Expense form wrote (issue #153,
    * ADR-0040). Shared Expense is offered in the Type picker only when
@@ -230,6 +237,7 @@ export function TransactionForm({
   save,
   initialError = null,
   mirrorOwnLeg = null,
+  fixedByMirror: mirrored = false,
   onSaved,
   onSharedExpenseSaved,
   onDeleted,
@@ -435,9 +443,9 @@ export function TransactionForm({
   const [submitting, setSubmitting] = useState(false)
 
   const isEditing = editing !== null
-  // A mirrored Draft (issue #156) is always a Transfer: its type, amount,
-  // date and the other person's Contact Wallet are fixed.
-  const fixedByMirror = mirrorOwnLeg !== null
+  // A mirrored Draft (issue #156) keeps its type, amount, date and the
+  // other person's Contact Wallet; a Share (issue #157) also its one Wallet.
+  const fixedByMirror = mirrored || mirrorOwnLeg !== null
   const isTransfer = type === 'transfer'
 
   // The Occurrence the picker says the link will pay (issue #57): for a new
@@ -796,7 +804,7 @@ export function TransactionForm({
           wallets={assignableWallets}
           type={type}
           value={walletId}
-          disabled={isEditing}
+          disabled={isEditing || fixedByMirror}
           onChange={setWalletId}
           onAdd={() => onAddWallet('wallet', type)}
           errors={errors}
