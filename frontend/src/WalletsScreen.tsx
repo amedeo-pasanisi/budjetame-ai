@@ -94,6 +94,16 @@ export function WalletsScreen({
     }
   }, [token, dataVersion, formatMessage])
 
+  /** A linked Contact Wallet says so in its row subtitle, with the other
+   * person's name (issue #155, ADR-0040), active or frozen. */
+  const linkedSuffix = (wallet: Wallet) =>
+    wallet.linked === true
+      ? ` · ${formatMessage(
+          { id: 'wallets.linked' },
+          { name: wallet.linked_name ?? wallet.name },
+        )}`
+      : ''
+
   // Create and edit share one save path: upsert the saved Wallet and close
   // the modal.
   const handleSaved = (wallet: Wallet) => {
@@ -106,6 +116,18 @@ export function WalletsScreen({
         : [...current, wallet]
     })
     setModal(null)
+  }
+
+  /** The open Wallet's invitation or Contact link changed (issue #155):
+   * the row and the modal both show the Wallet as it now reads, and the
+   * modal stays open — the link just created is there to be copied. */
+  const handleLinkChanged = (wallet: Wallet) => {
+    setWallets((current) =>
+      current === null
+        ? current
+        : current.map((existing) => (existing.id === wallet.id ? wallet : existing)),
+    )
+    setModal({ kind: 'edit', wallet })
   }
 
   const handleFrozen = (walletId: number) => {
@@ -249,6 +271,7 @@ export function WalletsScreen({
                           </span>
                           <span className="block text-xs text-slate-500">
                             {formatMessage({ id: TYPE_MESSAGE_IDS[wallet.type] })}
+                            {linkedSuffix(wallet)}
                           </span>
                         </span>
                         <span className="shrink-0 font-semibold text-slate-900">
@@ -303,6 +326,7 @@ export function WalletsScreen({
                         <span className="block text-xs text-slate-500">
                           {formatMessage({ id: TYPE_MESSAGE_IDS[wallet.type] })} ·{' '}
                           {formatMessage({ id: 'wallets.frozen.suffix' })}
+                          {linkedSuffix(wallet)}
                         </span>
                       </span>
                       <span className="shrink-0 font-semibold text-slate-900">
@@ -335,6 +359,7 @@ export function WalletsScreen({
           onFrozen={handleFrozen}
           onUnfrozen={handleUnfrozenFromModal}
           onDeleted={handleDeleted}
+          onLinkChanged={handleLinkChanged}
           onClose={() => setModal(null)}
         />
       )}

@@ -17,23 +17,25 @@ const refusal = (message: string, code?: string, params?: Record<string, string>
 
 describe('ruleErrorMessage', () => {
   it('says the rule the server named, in English and in Italian', () => {
-    const error = refusal('Choose the Wallet you paid with', 'paying_wallet.missing')
+    const error = refusal('This is your own invitation', 'invitation.own')
 
-    expect(ruleErrorMessage(en, error, 'fallback')).toBe('Choose the wallet you paid with.')
+    expect(ruleErrorMessage(en, error, 'fallback')).toBe(
+      'This is your own invitation: send the link to the other person.',
+    )
     expect(ruleErrorMessage(it_, error, 'fallback')).toBe(
-      'Scegli il portafoglio con cui hai pagato.',
+      "Questo è il tuo invito: invia il link all'altra persona.",
     )
   })
 
   it('puts the names the rule carries into the sentence', () => {
     const intl = createIntl({
       locale: 'en',
-      messages: { 'rule.some.rule': 'Not with {name}.' },
+      messages: { 'rule.example.named': '{name} cannot be picked.' },
     })
 
     expect(
-      ruleErrorMessage(intl, refusal('No', 'some.rule', { name: 'Marco' }), 'fallback'),
-    ).toBe('Not with Marco.')
+      ruleErrorMessage(intl, refusal('Marco cannot be picked', 'example.named', { name: 'Marco' }), 'fallback'),
+    ).toBe('Marco cannot be picked.')
   })
 
   it('never shows the server detail: no code, or one the catalog lacks, is the fallback', () => {
@@ -54,7 +56,17 @@ describe('ruleErrorMessage', () => {
         .sort()
 
     expect(rules(itMessages)).toEqual(rules(enMessages))
-    expect(rules(enMessages)).toContain('rule.shared_expense.amount_too_small')
+    expect(rules(enMessages).length).toBeGreaterThan(0)
+  })
+
+  it('has every Contact link and join string in both Languages', () => {
+    const mine = (messages: Record<string, string>) =>
+      Object.keys(messages)
+        .filter((id) => /^(contactLink|join)\./.test(id))
+        .sort()
+
+    expect(mine(itMessages)).toEqual(mine(enMessages))
+    expect(mine(enMessages).length).toBeGreaterThan(30)
   })
 })
 

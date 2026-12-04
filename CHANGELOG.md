@@ -28,6 +28,28 @@ here and on GitHub Releases.
   rule errors carry a stable `code` (and `params`) beside the English
   `detail`, which the web app says from its catalog in English and
   Italian. Web only for now.
+- **Contact links: tie a Contact Wallet to the one a friend keeps for
+  you** (#155, ADR-0040): a Contact Wallet's modal has a Contact link
+  section. "Create invitation link" asks for the name you go by — the
+  other person sees that name, never your email — and shows a link to
+  copy and send; it works once, and can be revoked until someone opens
+  it. Whoever opens `/join?invite=…` signs in or registers first and
+  lands back on the invitation, sees your name, and picks one of their
+  Contact Wallets or types a name that creates one (prefilled with
+  yours). Nothing is matched by name: a typed name one of their Wallets
+  already has is refused, and the Wallet is picked from the list
+  instead. A linked Contact Wallet reads "Linked with …" on the Wallets
+  screen and in its modal, on both sides, and either side can cut the
+  link; both keep their Wallets and Transactions. A Contact Wallet
+  carries at most one link and two Accounts at most one between them; a
+  Frozen Wallet can neither invite nor be picked, and freezing revokes a
+  pending invitation; your own invitation is refused. Linking mirrors
+  nothing yet. Refusals are shown in English or Italian from the code
+  the server names the rule with (`{"detail","code","params"}` on a
+  422). New endpoints: `POST`/`DELETE /wallets/{id}/invitation`,
+  `DELETE /wallets/{id}/link`, `GET /invitations/{token}`,
+  `POST /invitations/{token}/accept`; `GET /wallets` rows gain `linked`,
+  `linked_name` and `invitation`. Web only for now.
 
 ## [v1.14.0] — 2026-12-03
 

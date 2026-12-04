@@ -12,9 +12,19 @@ type LoginFormProps = {
   onSignUp: (email: string, password: string) => Promise<void>
   onGoogleSignIn: (idToken: string) => Promise<void>
   onForgotPassword: (email: string) => Promise<void>
+  /** The message id of a line saying why the visitor is here, shown above
+   * the form — an invitation link opened while signed out (issue #155).
+   * The auth screen itself is unchanged. */
+  notice?: string
 }
 
-export function LoginForm({ onLogin, onSignUp, onGoogleSignIn, onForgotPassword }: LoginFormProps) {
+export function LoginForm({
+  onLogin,
+  onSignUp,
+  onGoogleSignIn,
+  onForgotPassword,
+  notice,
+}: LoginFormProps) {
   const { formatMessage } = useIntl()
   const [mode, setMode] = useState<Mode>('signin')
   const [email, setEmail] = useState('')
@@ -78,6 +88,11 @@ export function LoginForm({ onLogin, onSignUp, onGoogleSignIn, onForgotPassword 
               ? formatMessage({ id: 'auth.signUpTitle' })
               : formatMessage({ id: 'auth.signInTitle' })}
         </p>
+        {notice !== undefined && (
+          <p className="mt-4 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+            {formatMessage({ id: notice })}
+          </p>
+        )}
         {mode !== 'forgot' && (
           <>
             <div className="mt-6">

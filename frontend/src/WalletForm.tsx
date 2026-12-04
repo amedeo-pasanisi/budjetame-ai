@@ -14,6 +14,7 @@ import {
   type Wallet,
   type WalletType,
 } from './api'
+import { ContactLinkSection } from './ContactLinkSection'
 import { FieldError } from './FieldError'
 import { fieldErrorProps, parseAmount, type FieldErrors } from './validation'
 
@@ -46,6 +47,10 @@ type WalletFormProps = {
   /** A frozen Wallet was deleted for good (ADR-0034): the deleted row is
    * the Undo replay payload. */
   onDeleted?: (wallet: Wallet) => void
+  /** The Wallet's Contact link or invitation changed (issue #155): the
+   * Wallet as it now reads. When set, a Contact Wallet's form shows the
+   * Contact link section; the form stays open. */
+  onLinkChanged?: (wallet: Wallet) => void
   onCancel: () => void
 }
 
@@ -103,6 +108,7 @@ export function WalletForm({
   onFrozen,
   onUnfrozen,
   onDeleted,
+  onLinkChanged,
   onCancel,
 }: WalletFormProps) {
   const { formatMessage } = useIntl()
@@ -128,6 +134,18 @@ export function WalletForm({
   const [deleting, setDeleting] = useState(false)
 
   const canFreeze = editing && Number.parseFloat(wallet.balance) === 0
+
+  // The Contact link section (issue #155): on a Contact Wallet's edit
+  // form, where the screen listens for it. A Frozen Wallet is read-only —
+  // it cannot be invited from — so it shows the section only to cut a
+  // link it still carries.
+  const linkSection =
+    editing &&
+    onLinkChanged !== undefined &&
+    wallet.type === 'contact' &&
+    (!wallet.frozen || wallet.linked === true) ? (
+      <ContactLinkSection wallet={wallet} onChanged={onLinkChanged} />
+    ) : null
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -420,6 +438,8 @@ export function WalletForm({
           )}
         </>
       )}
+
+      {linkSection}
 
       {editing && !readOnly && (
         <div className="border-t border-slate-100 pt-4">

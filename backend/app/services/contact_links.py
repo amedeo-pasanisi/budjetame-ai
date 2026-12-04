@@ -1,0 +1,297 @@
+"""Contact link rules (issue #155, ADR-0040). Called by the HTTP layer;
+never from tests.
+
+A Contact link ties one Contact Wallet of one Account to one Contact Wallet
+of another, each standing for the other person. It is made through an
+invitation created from a Contact Wallet, on which the inviter types the
+name they go by; the Account that opens it picks one of its Contact Wallets
+or types a name, which creates one — an existing Wallet is never matched by
+name (CONTEXT.md). An invitation works once and can be revoked; a Contact
+Wallet carries at most one link, two Accounts at most one between them, and
+either side can cut it, keeping its Wallets and Transactions.
+
+The link is the only row two Accounts share, and the name the inviter typed
+is the only thing of one Account the other reads here: no id, no email.
+What a link *does* — mirroring — is not in this module.
+"""
+
+import secrets
+from dataclasses import dataclass
+
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from app.models import ContactInvitation, ContactLink, Wallet, WalletType
+from app.services import scoping
+from app.services.rules import RuleError
+
+
+class InvitationNotFound(Exception):
+    """No pending invitation has this token: it never existed, was opened
+    already, or was revoked. The three are indistinguishable (ADR-0003)."""
+
+
+class ContactLinkRuleError(RuleError):
+    """A Contact link rule refused the write; it names itself by `code`."""
+
+
+class WalletNameTaken(Exception):
+    """The name typed for the new Contact Wallet is already a Wallet of the
+    Account, of any type, active or frozen. It is refused, never linked."""
+
+
+@dataclass(frozen=True)
+class Counterpart:
+    """The other side of a Wallet's Contact link, for the code that acts on
+    it (mirroring, the live signal): the other Account, the Contact Wallet
+    it holds in return, and the name the other person is shown under on
+    *this* side. The two ids never leave the server."""
+
+    account_id: int
+    wallet_id: int
+    name: str
+
+
+@dataclass(frozen=True)
+class WalletLinkState:
+    """What a Wallet's read model says about Contact links: whether it is
+    linked and under which name the other person is shown, or the pending
+    invitation it has out. Never both."""
+
+    linked_name: str | None = None
+    invitation: ContactInvitation | None = None
+
+    @property
+    def linked(self) -> bool:
+        return self.linked_name is not None
+
+
+def _own_invitation() -> ContactLinkRuleError:
+    return ContactLinkRuleError("This is your own invitation", code="invitation.own")
+
+
+def _already_linked() -> ContactLinkRuleError:
+    return ContactLinkRuleError(
+        "You already have a Contact link with this person",
+        code="invitation.already_linked",
+    )
+
+
+def _link_of(session: Session, wallet_id: int) -> ContactLink | None:
+    """The link the Wallet is on, whichever side it is."""
+    return session.scalar(
+        select(ContactLink).where(
+            or_(
+                ContactLink.inviter_wallet_id == wallet_id,
+                ContactLink.invitee_wallet_id == wallet_id,
+            )
+        )
+    )
+
+
+def _shown_name(link: ContactLink, wallet: Wallet) -> str:
+    """The other person's name as the Wallet's owner reads it: the name the
+    inviter typed, for the Account that opened the invitation; for the
+    inviter nothing crossed back (ADR-0040), so it is the name of its own
+    Contact Wallet, which stands for that person."""
+    if wallet.id == link.invitee_wallet_id:
+        return link.inviter_name
+    return wallet.name
+
+
+def counterpart(session: Session, wallet: Wallet) -> Counterpart | None:
+    """The other side of the Wallet's Contact link, or None when it carries
+    none."""
+    link = _link_of(session, wallet.id)
+    if link is None:
+        return None
+    if wallet.id == link.inviter_wallet_id:
+        account_id, wallet_id = link.invitee_account_id, link.invitee_wallet_id
+    else:
+        account_id, wallet_id = link.inviter_account_id, link.inviter_wallet_id
+    return Counterpart(
+        account_id=account_id, wallet_id=wallet_id, name=_shown_name(link, wallet)
+    )
+
+
+def link_states(session: Session, wallets: list[Wallet]) -> dict[int, WalletLinkState]:
+    """The link state of each of the given Wallets, by Wallet id. A Wallet
+    with neither a link nor an invitation is absent: `WalletLinkState()`."""
+    by_id = {wallet.id: wallet for wallet in wallets}
+    if not by_id:
+        return {}
+    states: dict[int, WalletLinkState] = {}
+    links = session.scalars(
+        select(ContactLink).where(
+            or_(
+                ContactLink.inviter_wallet_id.in_(by_id),
+                ContactLink.invitee_wallet_id.in_(by_id),
+            )
+        )
+    ).all()
+    for link in links:
+        for wallet_id in (link.inviter_wallet_id, link.invitee_wallet_id):
+            if wallet_id in by_id:
+                states[wallet_id] = WalletLinkState(
+                    linked_name=_shown_name(link, by_id[wallet_id])
+                )
+    invitations = session.scalars(
+        select(ContactInvitation).where(ContactInvitation.wallet_id.in_(by_id))
+    ).all()
+    for invitation in invitations:
+        states.setdefault(invitation.wallet_id, WalletLinkState(invitation=invitation))
+    return states
+
+
+def _check_linkable(session: Session, wallet: Wallet) -> None:
+    """Only an active Contact Wallet that carries no link can be invited
+    from or picked."""
+    if wallet.type != WalletType.CONTACT.value:
+        raise ContactLinkRuleError(
+            "Only a Contact Wallet can carry a Contact link",
+            code="contact_link.not_contact",
+        )
+    if wallet.frozen:
+        raise ContactLinkRuleError(
+            "A frozen Wallet cannot be linked", code="contact_link.wallet_frozen"
+        )
+    if _link_of(session, wallet.id) is not None:
+        raise ContactLinkRuleError(
+            "This Contact Wallet already carries a Contact link",
+            code="contact_link.wallet_linked",
+        )
+
+
+def _drop_invitation(session: Session, wallet_id: int) -> None:
+    session.execute(
+        delete(ContactInvitation).where(ContactInvitation.wallet_id == wallet_id)
+    )
+
+
+def create_invitation(session: Session, wallet: Wallet, name: str) -> ContactInvitation:
+    """The Wallet's invitation, under the name the inviter goes by. A
+    pending one is replaced: its link stops working."""
+    _check_linkable(session, wallet)
+    _drop_invitation(session, wallet.id)
+    invitation = ContactInvitation(
+        account_id=wallet.account_id,
+        wallet_id=wallet.id,
+        inviter_name=name,
+        token=secrets.token_urlsafe(24),
+    )
+    session.add(invitation)
+    session.commit()
+    return invitation
+
+
+def revoke_invitation(session: Session, wallet: Wallet) -> None:
+    """Revoke the Wallet's pending invitation; with none out, nothing
+    happens."""
+    _drop_invitation(session, wallet.id)
+    session.commit()
+
+
+def _accounts_linked(session: Session, account_id: int, other_account_id: int) -> bool:
+    return (
+        session.scalar(
+            select(ContactLink.id).where(
+                or_(
+                    (ContactLink.inviter_account_id == account_id)
+                    & (ContactLink.invitee_account_id == other_account_id),
+                    (ContactLink.inviter_account_id == other_account_id)
+                    & (ContactLink.invitee_account_id == account_id),
+                )
+            )
+        )
+        is not None
+    )
+
+
+def invitation_for(
+    session: Session, account_id: int, token: str, *, lock: bool = False
+) -> ContactInvitation:
+    """The pending invitation behind the token, as the Account opening it
+    may use it: `InvitationNotFound` for a used, revoked or unknown one, a
+    rule error for one's own and for one from an Account already linked to
+    the opener."""
+    stmt = select(ContactInvitation).where(ContactInvitation.token == token)
+    if lock:
+        stmt = stmt.with_for_update()
+    invitation = session.scalar(stmt)
+    if invitation is None:
+        raise InvitationNotFound()
+    if invitation.account_id == account_id:
+        raise _own_invitation()
+    if _accounts_linked(session, account_id, invitation.account_id):
+        raise _already_linked()
+    return invitation
+
+
+def accept_invitation(
+    session: Session,
+    account_id: int,
+    token: str,
+    *,
+    wallet_id: int | None = None,
+    name: str | None = None,
+) -> Wallet:
+    """Open the invitation: tie the inviter's Contact Wallet to the one the
+    opener picked (`wallet_id`) or to a new one named `name`, and spend the
+    invitation. One database transaction — a refusal writes nothing and
+    leaves the invitation pending. A typed name that any Wallet of the
+    opener already has is refused (`WalletNameTaken`), never matched; a
+    foreign `wallet_id` is `scoping.NotOwned`. Returns the opener's Wallet."""
+    # The row lock makes the invitation single-use under a race: the second
+    # opener waits, then finds it gone.
+    invitation = invitation_for(session, account_id, token, lock=True)
+    if wallet_id is not None:
+        wallet = session.scalar(
+            select(Wallet)
+            .where(Wallet.id == wallet_id, Wallet.account_id == account_id)
+            .with_for_update()
+        )
+        if wallet is None:
+            raise scoping.NotOwned()
+        _check_linkable(session, wallet)
+        # Linked, the Wallet can no longer be invited from.
+        _drop_invitation(session, wallet.id)
+    else:
+        assert name is not None
+        if scoping.name_is_taken(session, Wallet, account_id, name):
+            raise WalletNameTaken(name)
+        # A Contact Wallet starts at €0: no Opening Balance to seed.
+        wallet = Wallet(account_id=account_id, name=name, type=WalletType.CONTACT.value)
+        session.add(wallet)
+        session.flush()
+    session.add(
+        ContactLink(
+            inviter_account_id=invitation.account_id,
+            inviter_wallet_id=invitation.wallet_id,
+            invitee_account_id=account_id,
+            invitee_wallet_id=wallet.id,
+            inviter_name=invitation.inviter_name,
+        )
+    )
+    session.delete(invitation)
+    session.commit()
+    session.refresh(wallet)
+    return wallet
+
+
+def cut_link(session: Session, wallet: Wallet) -> Counterpart | None:
+    """Cut the Wallet's Contact link, from either side. Both Accounts keep
+    their Contact Wallets and Transactions. Returns who was on the other
+    side — None when the Wallet carried no link, and nothing happens."""
+    other = counterpart(session, wallet)
+    if other is None:
+        return None
+    session.execute(
+        delete(ContactLink).where(
+            or_(
+                ContactLink.inviter_wallet_id == wallet.id,
+                ContactLink.invitee_wallet_id == wallet.id,
+            )
+        )
+    )
+    session.commit()
+    return other

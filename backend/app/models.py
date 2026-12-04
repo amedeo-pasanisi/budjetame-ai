@@ -455,3 +455,73 @@ class DraftTransaction(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ContactInvitation(Base):
+    """The pending invitation of one Contact Wallet (issue #155, ADR-0040):
+    a token behind a link, and the name the inviter typed — all the opener
+    is shown. A Wallet has at most one, and it is single-use by
+    construction: opening it, revoking it, and freezing or linking its
+    Wallet delete the row. It goes with its Wallet and its Account."""
+
+    __tablename__ = "contact_invitations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    wallet_id: Mapped[int] = mapped_column(
+        ForeignKey("wallets.id", ondelete="CASCADE"), unique=True
+    )
+    inviter_name: Mapped[str] = mapped_column(String(80))
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ContactLink(Base):
+    """The tie between two Contact Wallets of two different Accounts, each
+    standing for the other person (ADR-0040) — the one row two Accounts
+    share. The inviter's side is the Wallet the invitation was created
+    from; the invitee's is the Wallet the opener picked or created.
+    `inviter_name` is the name the inviter typed, the only thing of one
+    Account the other is shown.
+
+    A Wallet is on at most one link (each wallet column is unique, and the
+    service checks across the two), and two Accounts have at most one link
+    between them (the unordered-pair index). Every foreign key cascades:
+    deleting either Wallet or either Account — and a Restore, which
+    replaces every Wallet — removes the link, so none can dangle."""
+
+    __tablename__ = "contact_links"
+    __table_args__ = (
+        CheckConstraint(
+            "inviter_account_id <> invitee_account_id",
+            name="ck_contact_links_two_accounts",
+        ),
+        Index(
+            "uq_contact_links_account_pair",
+            text("least(inviter_account_id, invitee_account_id)"),
+            text("greatest(inviter_account_id, invitee_account_id)"),
+            unique=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    inviter_account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    inviter_wallet_id: Mapped[int] = mapped_column(
+        ForeignKey("wallets.id", ondelete="CASCADE"), unique=True
+    )
+    invitee_account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    invitee_wallet_id: Mapped[int] = mapped_column(
+        ForeignKey("wallets.id", ondelete="CASCADE"), unique=True
+    )
+    inviter_name: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

@@ -8,13 +8,21 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_account
 from app.deps import get_session
 from app.models import Account, Wallet, WalletType
-from app.schemas import WalletCreate, WalletOut, WalletUndoRequest, WalletUpdate
+from app.schemas import (
+    WalletCreate,
+    WalletInvitationOut,
+    WalletOut,
+    WalletUndoRequest,
+    WalletUpdate,
+)
+from app.services import contact_links as contact_link_service
 from app.services import scoping, wallets as wallet_service
+from app.services.contact_links import WalletLinkState
 
 router = APIRouter(prefix="/wallets", tags=["wallets"])
 
 
-def _owned_wallet_or_403(session: Session, account: Account, wallet_id: int) -> Wallet:
+def owned_wallet_or_403(session: Session, account: Account, wallet_id: int) -> Wallet:
     """The Account's Wallet, or 403 — including for wallets that don't exist, so
     foreign data is never distinguishable from absent data (ADR-0003)."""
     try:
@@ -23,7 +31,10 @@ def _owned_wallet_or_403(session: Session, account: Account, wallet_id: int) -> 
         raise HTTPException(status_code=403, detail="Wallet not found") from None
 
 
-def _wallet_out(wallet: Wallet, balance: Decimal) -> WalletOut:
+def _wallet_out(
+    wallet: Wallet, balance: Decimal, state: WalletLinkState | None
+) -> WalletOut:
+    state = state or WalletLinkState()
     return WalletOut(
         id=wallet.id,
         name=wallet.name,
@@ -31,7 +42,29 @@ def _wallet_out(wallet: Wallet, balance: Decimal) -> WalletOut:
         balance=balance,
         frozen=wallet.frozen,
         created_at=wallet.created_at,
+        linked=state.linked,
+        linked_name=state.linked_name,
+        invitation=(
+            None
+            if state.invitation is None
+            else WalletInvitationOut(
+                token=state.invitation.token,
+                inviter_name=state.invitation.inviter_name,
+            )
+        ),
     )
+
+
+def wallet_out(
+    session: Session, wallet: Wallet, balance: Decimal | None = None
+) -> WalletOut:
+    """One Wallet as the API shows it: its derived Balance (read now unless
+    the caller knows it) and what it says about Contact links (issue #155):
+    linked and under which name, or the invitation it has out."""
+    if balance is None:
+        balance = wallet_service.wallet_balance(session, wallet.account_id, wallet.id)
+    state = contact_link_service.link_states(session, [wallet]).get(wallet.id)
+    return _wallet_out(wallet, balance, state)
 
 
 def _name_conflict(session: Session, cause: Exception) -> None:
@@ -55,9 +88,13 @@ def list_wallets(
     stmt = select(Wallet).where(Wallet.account_id == account.id)
     if not include_frozen:
         stmt = stmt.where(Wallet.frozen.is_(False))
-    wallets = session.scalars(stmt.order_by(Wallet.id)).all()
+    wallets = list(session.scalars(stmt.order_by(Wallet.id)).all())
     balances = wallet_service.wallet_balances(session, account.id)
-    return [_wallet_out(w, balances.get(w.id, Decimal("0.00"))) for w in wallets]
+    states = contact_link_service.link_states(session, wallets)
+    return [
+        _wallet_out(w, balances.get(w.id, Decimal("0.00")), states.get(w.id))
+        for w in wallets
+    ]
 
 
 @router.post("", response_model=WalletOut, status_code=201)
@@ -82,7 +119,7 @@ def create_wallet(
     except (wallet_service.WalletNameTaken, IntegrityError) as cause:
         _name_conflict(session, cause)
     balances = wallet_service.wallet_balances(session, account.id)
-    return _wallet_out(wallet, balances.get(wallet.id, Decimal("0.00")))
+    return wallet_out(session, wallet,balances.get(wallet.id, Decimal("0.00")))
 
 
 @router.post("/undo", response_model=WalletOut, status_code=201)
@@ -114,7 +151,7 @@ def undo_delete_wallet(
             status_code=409,
             detail="Undo failed: a Wallet with this name now exists",
         ) from cause
-    return _wallet_out(wallet, Decimal("0.00"))
+    return wallet_out(session, wallet,Decimal("0.00"))
 
 
 @router.patch("/{wallet_id}", response_model=WalletOut)
@@ -124,7 +161,7 @@ def rename_wallet(
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
 ) -> WalletOut:
-    wallet = _owned_wallet_or_403(session, account, wallet_id)
+    wallet = owned_wallet_or_403(session, account, wallet_id)
     try:
         wallet = wallet_service.rename_wallet(session, wallet, payload.name)
     except wallet_service.FrozenWallet:
@@ -132,7 +169,7 @@ def rename_wallet(
     except (wallet_service.WalletNameTaken, IntegrityError) as cause:
         _name_conflict(session, cause)
     balances = wallet_service.wallet_balances(session, account.id)
-    return _wallet_out(wallet, balances.get(wallet.id, Decimal("0.00")))
+    return wallet_out(session, wallet,balances.get(wallet.id, Decimal("0.00")))
 
 
 @router.post("/{wallet_id}/freeze", response_model=WalletOut)
@@ -144,12 +181,12 @@ def freeze_wallet(
     """Freeze a Wallet at Balance exactly €0 (ADR-0002). An explicit action
     like the Recurring one: HTTP DELETE on a Wallet is the real delete
     (ADR-0034)."""
-    wallet = _owned_wallet_or_403(session, account, wallet_id)
+    wallet = owned_wallet_or_403(session, account, wallet_id)
     try:
         wallet = wallet_service.freeze_wallet(session, wallet)
     except wallet_service.WalletNotFreezable as error:
         raise HTTPException(status_code=422, detail=str(error))
-    return _wallet_out(wallet, Decimal("0.00"))
+    return wallet_out(session, wallet,Decimal("0.00"))
 
 
 @router.delete("/{wallet_id}", response_model=WalletOut)
@@ -162,8 +199,8 @@ def delete_wallet(
     response is the full row — the client keeps it as the Undo replay
     payload. An active Wallet, or one any Transaction references, is
     refused with a rule error (422) that says why."""
-    wallet = _owned_wallet_or_403(session, account, wallet_id)
-    out = _wallet_out(wallet, Decimal("0.00"))
+    wallet = owned_wallet_or_403(session, account, wallet_id)
+    out = wallet_out(session, wallet,Decimal("0.00"))
     try:
         wallet_service.delete_wallet(session, wallet)
     except wallet_service.WalletNotDeletable as error:
@@ -178,7 +215,7 @@ def unfreeze_wallet(
     session: Session = Depends(get_session),
 ) -> WalletOut:
     """Unfreeze a Frozen Wallet, restoring it to active (issue #48)."""
-    wallet = _owned_wallet_or_403(session, account, wallet_id)
+    wallet = owned_wallet_or_403(session, account, wallet_id)
     wallet = wallet_service.unfreeze_wallet(session, wallet)
     balances = wallet_service.wallet_balances(session, account.id)
-    return _wallet_out(wallet, balances.get(wallet.id, Decimal("0.00")))
+    return wallet_out(session, wallet,balances.get(wallet.id, Decimal("0.00")))

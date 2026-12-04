@@ -16,10 +16,10 @@ A behaviour change lands as one vertical slice per tier:
   foreign *and* missing rows, ADR-0003), and the case in
   `backend/tests/test_<resource>.py`. Recurring Costs and Recurring Incomes
   are one module keyed by `Kind` (ADR-0033); a rule lands once there.
-  A rule the app must say in English and Italian raises a
-  `services.rules.RuleError` with a `code`, the handler answers it with
-  `rule_errors.rule_violation(error)`, and the sentence is the catalog key
-  `rule.<code>` in both Locales, shown through `ruleErrorMessage`.
+  A rule the app must say in both Locales subclasses
+  `app.services.rules.RuleError` with a `code`; the handler answers
+  `raise rule_violation(error)` (`app/rule_errors.py`), and the screen says
+  it with `ruleErrorMessage` from the catalog key `rule.<code>`.
 - **Frontend**: the call in `frontend/src/api/<resource>.ts`, re-exported from
   `frontend/src/api/index.ts` (the barrel every screen imports and every
   test mocks); for Recurring, also the per-side binding in
@@ -42,9 +42,10 @@ match that register.
   creates (Wallet, Category, definition) must be unique across the whole
   suite, or a 409 appears only in the full run. Prefix fixture names with the
   test's topic.
-- A test that needs its own Account, or several, registers them through
-  `backend/tests/account_helpers.py` (`register_person`, `create_wallet`,
-  `transactions_on`); do not define `_register` per file.
+- A rule that crosses Accounts is tested with two or three signed in:
+  `backend/tests/account_helpers.py` registers them (pass the file's own
+  email `prefix`) and links their Contact Wallets. Don't redefine
+  `_register` per file.
 - The ledger list is paginated (default page size in
   `backend/app/transactions.py`); read a Transaction back through a filter
   (`?wallet_id=`) rather than scanning the first page.

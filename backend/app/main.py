@@ -16,6 +16,8 @@ from app.assistant_settings import router as assistant_settings_router
 from app.auth import router as auth_router
 from app.categories import router as categories_router
 from app.config import settings
+from app.contact_links import invitations_router as contact_invitations_router
+from app.contact_links import router as contact_links_router
 from app.dashboard import router as dashboard_router
 from app.draft_transactions import router as draft_transactions_router
 from app.db import check_connection, create_db_engine
@@ -103,6 +105,8 @@ def create_app(
 
     app.include_router(auth_router)
     app.include_router(wallets_router)
+    app.include_router(contact_links_router)
+    app.include_router(contact_invitations_router)
     app.include_router(categories_router)
     app.include_router(transactions_router)
     app.include_router(shared_expenses_router)
