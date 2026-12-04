@@ -33,6 +33,8 @@ from app.models import (
     Transaction,
     Wallet,
 )
+from app.services import mirrors as mirror_service
+from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
 from app.services.transactions import TransactionRuleError, create_transaction
 
@@ -61,6 +63,32 @@ _REFERENCES: dict[str, Any] = {
     "recurring_cost_id": RecurringCost,
     "recurring_income_id": RecurringIncome,
 }
+
+
+class DraftRuleError(RuleError):
+    """A rule of mirrored Drafts was broken (ADR-0039); it names itself by
+    `code`."""
+
+
+def _check_fixed_fields(
+    session: Session, draft: DraftTransaction, fields: dict[str, Any]
+) -> None:
+    """Refuse a write that would change what a mirrored Draft fixes (issue
+    #156): it is a Transfer of that amount on that day with that person,
+    and only the Wallet of one's own is to pick. A field sent back with the
+    value it already has is no change — the form sends every field."""
+    for field in mirror_service.fixed_fields(session, draft):
+        if field not in fields:
+            continue
+        value = fields[field]
+        if field == "date":
+            value = _as_day(value)
+        if value != getattr(draft, field):
+            raise DraftRuleError(
+                "A Draft that mirrors a Transaction keeps its amount, date and "
+                "Contact Wallet: only the Wallet of your own can be chosen",
+                code="draft.fixed_by_mirror",
+            )
 
 
 def _check_references(session: Session, account_id: int, fields: dict[str, Any]) -> None:
@@ -137,7 +165,10 @@ def update_draft(
 ) -> DraftTransaction:
     """Apply `changes` — the fields present in the PATCH, each applied even
     when null (clearing it), absent ones untouched — after checking that
-    every new reference is the Account's own (ADR-0003)."""
+    every new reference is the Account's own (ADR-0003). A mirrored Draft
+    keeps what the other person's Transaction fixed: `DraftRuleError`."""
+    if mirror_service.is_mirror(draft):
+        _check_fixed_fields(session, draft, changes)
     _check_references(session, account_id, changes)
     for field, value in changes.items():
         if field not in DRAFT_FIELDS:
@@ -151,7 +182,16 @@ def update_draft(
 def delete_draft(session: Session, draft: DraftTransaction) -> None:
     """Discard (ADR-0036): remove the Draft without creating anything.
     Nothing it referred to changes, and there is no Undo — a Draft has no
-    history and is cheaper to dictate again than to keep in the stack."""
+    history and is cheaper to dictate again than to keep in the stack.
+    Only what one's own Assistant wrote can be Discarded: a mirrored Draft
+    is Approved or stays pending, so two ledgers never disagree by a
+    refusal (ADR-0039) — `DraftRuleError`."""
+    if mirror_service.is_mirror(draft):
+        raise DraftRuleError(
+            "A Draft that came from another person cannot be discarded: "
+            "ask them to correct or delete what they entered",
+            code="draft.no_discard",
+        )
     session.delete(draft)
     session.commit()
 
@@ -198,10 +238,24 @@ def approve_draft(
     a foreign reference raises `NotOwned` (403), and in both cases nothing
     is written and the Draft stays. The insert and the delete share one
     commit: a second Approve finds no Draft (403), and no Draft outlives
-    its Transaction."""
+    its Transaction.
+
+    A mirrored Draft (issue #156) goes through the same rules; the form
+    may pick the Wallet of one's own but not change its type, amount, date
+    or Contact Wallet (`DraftRuleError`), and the Transaction becomes the
+    other half of the one it mirrors, never mirrored back. Approving what
+    one's own Assistant wrote is one's own hand, like the form: on a linked
+    Contact Wallet it is mirrored, and only then."""
+    mirrored = mirror_service.is_mirror(draft)
+    if mirrored and override is not None:
+        _check_fixed_fields(session, draft, override)
     fields = override if override is not None else _draft_as_create(draft)
     try:
         transaction = create_transaction(session, account_id, commit=False, **fields)
+        if mirrored:
+            mirror_service.approve(draft, transaction)
+        else:
+            mirror_service.propose(session, transaction)
         session.delete(draft)
         session.commit()
     except Exception:
