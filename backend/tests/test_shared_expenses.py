@@ -370,3 +370,170 @@ async def test_the_written_transactions_are_edited_deleted_and_undone_like_any_o
         "/transactions/undo", json={**as_expense, "is_share": True}, headers=ame
     )
     assert refused.status_code == 422
+
+
+# --- Typed Shares (issue #154) ---
+
+
+async def test_typed_shares_are_written_as_typed(client: AsyncClient) -> None:
+    ame = (await _person(client, "typed")).auth
+    paying, (chicca, marco) = await _table(client, ame, "Chicca", "Marco")
+    food = await create_category(client, ame, unique("Shared typed food"))
+
+    response = await _dinner(
+        client,
+        ame,
+        wallet_id=paying,
+        category_id=food,
+        contact_wallet_ids=[chicca, marco],
+        my_share="10.00",
+        contact_shares=["35.50", "14.50"],
+    )
+
+    assert response.status_code == 201, response.text
+    assert [
+        (t["type"], t["amount"], t["destination_wallet_id"], t["category_id"], t["is_share"])
+        for t in response.json()["transactions"]
+    ] == [
+        ("expense", "10.00", None, food, False),
+        ("transfer", "35.50", chicca, None, True),
+        ("transfer", "14.50", marco, None, True),
+    ]
+    assert await wallet_balance(client, ame, paying) == "440.00"
+    assert await wallet_balance(client, ame, chicca) == "35.50"
+    assert await wallet_balance(client, ame, marco) == "14.50"
+
+
+async def test_typed_shares_without_mine_write_only_the_transfers(
+    client: AsyncClient,
+) -> None:
+    """With Shares typed, the user is one of the people only when a Share
+    of theirs is typed: `include_me` is the equal split's."""
+    ame = (await _person(client, "typed-excluded")).auth
+    paying, (chicca, marco) = await _table(client, ame, "Chicca", "Marco")
+
+    response = await _dinner(
+        client,
+        ame,
+        wallet_id=paying,
+        contact_wallet_ids=[chicca, marco],
+        contact_shares=["40.00", "20.00"],
+    )
+
+    assert response.status_code == 201, response.text
+    assert [(t["type"], t["amount"]) for t in response.json()["transactions"]] == [
+        ("transfer", "40.00"),
+        ("transfer", "20.00"),
+    ]
+
+
+async def test_typed_shares_that_do_not_sum_to_the_amount_are_refused(
+    client: AsyncClient,
+) -> None:
+    ame = (await _person(client, "typed-sum")).auth
+    paying, (chicca, marco) = await _table(client, ame, "Chicca", "Marco")
+    everyone = {"wallet_id": paying, "contact_wallet_ids": [chicca, marco]}
+
+    short = await _dinner(
+        client, ame, my_share="10.00", contact_shares=["35.50", "14.49"], **everyone
+    )
+    assert _rule(short) == (
+        422,
+        "shared_expense.shares_sum",
+        {"sum": "59.99", "amount": "60.00"},
+    )
+    over = await _dinner(client, ame, contact_shares=["40.00", "20.01"], **everyone)
+    assert _rule(over) == (
+        422,
+        "shared_expense.shares_sum",
+        {"sum": "60.01", "amount": "60.00"},
+    )
+
+    # A Share per ticked Contact Wallet, each above zero; mine only beside
+    # theirs.
+    for malformed in (
+        {"contact_shares": ["60.00"]},
+        {"contact_shares": ["60.00", "0.00"]},
+        {"contact_shares": ["30.005", "29.995"]},
+        {"my_share": "60.00"},
+    ):
+        response = await _dinner(client, ame, **everyone, **malformed)
+        assert response.status_code == 422, malformed
+
+    assert await wallet_balance(client, ame, paying) == "500.00"
+    assert await transactions_on(client, ame, chicca) == []
+
+
+# --- A Contact Wallet paid (issue #154) ---
+
+
+async def test_a_contact_wallet_that_paid_gets_one_expense_of_my_share(
+    client: AsyncClient,
+) -> None:
+    """What other people owe the one who paid is not the user's to record:
+    the one Transaction is an Expense of the user's Share on the Contact
+    Wallet, whose Balance goes down by it."""
+    ame = (await _person(client, "contact-paid")).auth
+    paying, (chicca, marco) = await _table(client, ame, "Chicca", "Marco")
+    food = await create_category(client, ame, unique("Shared paid food"))
+
+    response = await _dinner(
+        client, ame, amount="20.00", paid_by_wallet_id=marco, category_id=food
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["warning"] is False
+    assert [
+        (
+            t["type"],
+            t["amount"],
+            t["wallet_id"],
+            t["category_id"],
+            t["date"],
+            t["description"],
+            t["is_share"],
+        )
+        for t in body["transactions"]
+    ] == [("expense", "20.00", marco, food, "2026-12-01", "Dinner", False)]
+    assert [t["id"] for t in await transactions_on(client, ame, marco)] == [
+        body["transactions"][0]["id"]
+    ]
+    assert await wallet_balance(client, ame, marco) == "-20.00"
+    assert await wallet_balance(client, ame, paying) == "500.00"
+    assert await transactions_on(client, ame, chicca) == []
+
+
+async def test_a_payer_that_cannot_have_paid_is_refused(client: AsyncClient) -> None:
+    ame = (await _person(client, "payer-refused")).auth
+    other = (await _person(client, "payer-other")).auth
+    paying, (chicca, marco) = await _table(client, ame, "Chicca", "Marco")
+    _, (theirs,) = await _table(client, other, "Chicca")
+
+    my_own = await _dinner(client, ame, amount="20.00", paid_by_wallet_id=paying)
+    assert _rule(my_own) == (422, "shared_expense.payer_not_contact", {})
+
+    foreign = await _dinner(client, ame, amount="20.00", paid_by_wallet_id=theirs)
+    assert foreign.status_code == 403
+
+    # Only my Share is asked: a paying Wallet, other people or typed Shares
+    # beside a Contact Wallet that paid are a malformed request.
+    for extra in (
+        {"wallet_id": paying},
+        {"contact_wallet_ids": [chicca]},
+        {"my_share": "10.00"},
+    ):
+        response = await _dinner(client, ame, amount="20.00", paid_by_wallet_id=marco, **extra)
+        assert response.status_code == 422, extra
+
+    income = await create_category(client, ame, unique("Shared paid salary"), "income")
+    wrong_category = await _dinner(
+        client, ame, amount="20.00", paid_by_wallet_id=marco, category_id=income
+    )
+    assert wrong_category.status_code == 422
+
+    frozen = await client.post(f"/wallets/{marco}/freeze", headers=ame)
+    assert frozen.status_code == 200, frozen.text
+    refused = await _dinner(client, ame, amount="20.00", paid_by_wallet_id=marco)
+    assert _rule(refused) == (422, "wallet.frozen", {})
+    assert await transactions_on(client, ame, marco) == []
