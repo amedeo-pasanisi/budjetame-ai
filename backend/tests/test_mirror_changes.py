@@ -36,6 +36,7 @@ class Pair:
     def __init__(self) -> None:
         self.ame: Auth = {}
         self.marco: Auth = {}
+        self.group_id = 0
         self.bank = 0
         self.to_marco = 0
         self.from_ame = 0
@@ -47,7 +48,8 @@ class Pair:
 async def _pending(client: AsyncClient, topic: str) -> Pair:
     """The same payment with Marco's mirror still a Draft (`twin` empty)."""
     pair = Pair()
-    pair.ame, pair.marco, _group = await _trio(client, f"chg-{topic}")
+    pair.ame, pair.marco, group = await _trio(client, f"chg-{topic}")
+    pair.group_id = group["id"]
     pair.bank = await _wallet(client, pair.ame, "Bank", opening="500.00")
     pair.to_marco = await _wallet_id(client, pair.ame, "Marco")
     pair.from_ame = await _wallet_id(client, pair.marco, "Ame")
@@ -557,3 +559,63 @@ async def test_a_change_proposed_to_me_goes_with_the_transaction_my_restore_repl
     # Marco's restored Transaction no longer remembers the pair: there is
     # nothing left for the proposal to replace.
     assert await _drafts(client, pair.marco) == []
+
+
+# --- when the two no longer share a Group -------------------------------------
+
+
+async def _leave(client: AsyncClient, auth: Auth, group_id: int) -> None:
+    response = await client.post(f"/groups/{group_id}/leave", headers=auth)
+    assert response.status_code == 204, response.text
+
+
+async def test_a_leave_drops_the_replacement_and_the_removal_still_pending_between_the_two(
+    client: AsyncClient,
+) -> None:
+    edited = await _approved(client, "leave-replacement")
+    await _edit(client, edited.ame, edited.mine["id"], amount="30.00")
+    assert len(await _drafts(client, edited.marco)) == 1
+
+    await _leave(client, edited.marco, edited.group_id)
+
+    # No Discard, and nobody left to withdraw it: it goes.
+    assert await _drafts(client, edited.marco) == []
+    assert len(await _transactions_on(client, edited.marco, edited.from_ame)) == 1
+
+    deleted = await _approved(client, "leave-removal")
+    await _delete(client, deleted.marco, deleted.twin["id"])
+    assert len(await _drafts(client, deleted.ame)) == 1
+
+    # Whoever leaves, the proposal between the two goes.
+    await _leave(client, deleted.marco, deleted.group_id)
+
+    assert await _drafts(client, deleted.ame) == []
+    assert len(await _transactions_on(client, deleted.ame, deleted.to_marco)) == 1
+
+
+async def test_after_a_leave_a_change_to_either_half_is_proposed_to_nobody(
+    client: AsyncClient,
+) -> None:
+    pair = await _approved(client, "leave-after")
+    await _leave(client, pair.marco, pair.group_id)
+
+    edited = await _edit(client, pair.ame, pair.mine["id"], amount="30.00")
+    assert edited.status_code == 200, edited.text
+    assert (await _delete(client, pair.marco, pair.twin["id"])).status_code == 200
+
+    assert await _drafts(client, pair.marco) == []
+    assert await _drafts(client, pair.ame) == []
+
+
+async def test_a_removal_goes_with_the_account_that_proposed_it(
+    client: AsyncClient,
+) -> None:
+    pair = await _approved(client, "account-gone")
+    await _delete(client, pair.ame, pair.mine["id"])
+    assert len(await _drafts(client, pair.marco)) == 1
+
+    gone = await client.delete("/auth/me", headers=pair.ame)
+
+    assert gone.status_code in (200, 204), gone.text
+    assert await _drafts(client, pair.marco) == []
+    assert len(await _transactions_on(client, pair.marco, pair.from_ame)) == 1

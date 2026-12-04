@@ -516,6 +516,14 @@ class DraftTransaction(Base):
     mirror_transaction_id: Mapped[int | None] = mapped_column(
         ForeignKey("transactions.id", ondelete="CASCADE"), index=True
     )
+    # The Account on the other side of a Draft of the mirror origin: the
+    # one that recorded, edited or deleted the Transaction it follows
+    # (issue #147). A removal follows a Transaction that is gone, so only
+    # this says whose it was. The Draft goes with that Account (ON DELETE
+    # CASCADE), and when the two stop sharing a Group: it has no Discard.
+    mirror_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
     # The Member whose Contact Wallet a line of a bundle touches (issue
     # #142): the Wallet of an Expense someone else paid, the destination of
     # a payer's Transfer. None is the payer's own Expense. It outlives the

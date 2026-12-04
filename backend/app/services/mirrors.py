@@ -30,7 +30,9 @@ is the receiver's *own* half as it would become (or as it is, for a
 removal), found through the key in the Draft's `bundle_key`, and Approve
 is all the receiver can do with it. A replacement points at the half it
 follows (`mirror_transaction_id`), so it goes when that half does; a
-removal points at nothing, its Transaction being gone.
+removal points at nothing, its Transaction being gone. Every mirrored
+Draft names the Account that proposed it (`mirror_account_id`), which is
+how the pending ones are dropped when the two stop sharing a Group.
 """
 
 from dataclasses import dataclass
@@ -169,19 +171,19 @@ def drop_pending_between(
     ledger. The caller commits."""
     if not other_account_ids:
         return
+    # By the Account that proposed each, not by the Transaction it
+    # follows: a removal follows one that is gone (issue #147).
     pending = session.scalars(
-        select(DraftTransaction)
-        .join(Transaction, Transaction.id == DraftTransaction.mirror_transaction_id)
-        .where(
+        select(DraftTransaction).where(
             DraftTransaction.origin == DraftOrigin.MIRROR.value,
             or_(
                 and_(
                     DraftTransaction.account_id == account_id,
-                    Transaction.account_id.in_(other_account_ids),
+                    DraftTransaction.mirror_account_id.in_(other_account_ids),
                 ),
                 and_(
                     DraftTransaction.account_id.in_(other_account_ids),
-                    Transaction.account_id == account_id,
+                    DraftTransaction.mirror_account_id == account_id,
                 ),
             ),
         )
@@ -240,6 +242,7 @@ def propose(
         date=DateObj.fromisoformat(to_rome_day(transaction.date)),
         origin=DraftOrigin.MIRROR.value,
         mirror_transaction_id=transaction.id,
+        mirror_account_id=transaction.account_id,
         bundle_key=bundle_key(transaction.mirror_key),
         purpose=DraftPurpose.NEW.value,
     )
@@ -582,6 +585,7 @@ def _change_draft(
     *,
     amount: Any,
     day: DateObj,
+    proposed_by: int,
     follows: Transaction | None,
 ) -> DraftTransaction:
     """A Draft proposing a change to `target`, in its own Account: the
@@ -601,6 +605,7 @@ def _change_draft(
         description=target.description,
         origin=DraftOrigin.MIRROR.value,
         mirror_transaction_id=follows.id if follows is not None else None,
+        mirror_account_id=proposed_by,
         bundle_key=bundle_key(target.mirror_key),
         purpose=purpose.value,
     )
@@ -657,6 +662,7 @@ def follow_edit(session: Session, transaction: Transaction) -> None:
             DraftPurpose.REPLACEMENT,
             amount=transaction.amount,
             day=_day(transaction),
+            proposed_by=transaction.account_id,
             follows=transaction,
         )
     )
@@ -686,6 +692,7 @@ def follow_delete(session: Session, transaction: Transaction) -> None:
             DraftPurpose.REMOVAL,
             amount=other.amount,
             day=_day(other),
+            proposed_by=transaction.account_id,
             follows=None,
         )
     )
