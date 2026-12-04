@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -779,6 +779,10 @@ class TransactionOut(BaseModel):
         return value.quantize(Decimal("0.01"))
 
 
+# A typed Share (issue #154): euros above zero, to the cent.
+_ShareAmount = Annotated[Decimal, Field(gt=0, le=_MAX_AMOUNT, decimal_places=2)]
+
+
 class SharedExpenseCreate(BaseModel):
     """Save the Shared Expense form when the user paid, split equally
     (issue #153, ADR-0040): the day (Europe/Rome), the euro amount, a
@@ -787,7 +791,17 @@ class SharedExpenseCreate(BaseModel):
     lists them, which is the order the leftover cents follow, the user
     first — and whether the user is included. `wallet_id` is optional here
     so that a missing one is refused by its rule, with a code, like the
-    other rules of the form."""
+    other rules of the form.
+
+    Two more shapes (issue #154). **Typed Shares**: `contact_shares` gives
+    one Share per entry of `contact_wallet_ids`, in the same order, and
+    `my_share` the user's own; the user is then one of the people exactly
+    when `my_share` is given, and `include_me` — the equal split's — is not
+    read. That they sum to the amount is the service's rule, with a code.
+    **A Contact Wallet paid**: `paid_by_wallet_id` names it, and the form
+    asks only for the user's own Share, so `amount` *is* that Share and
+    `category_id` its Category; a paying Wallet, other people or typed
+    Shares beside it are a malformed request."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -796,8 +810,11 @@ class SharedExpenseCreate(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     wallet_id: int | None = None
     category_id: int | None = None
-    contact_wallet_ids: list[int] = Field(max_length=100)
+    contact_wallet_ids: list[int] = Field(default_factory=list, max_length=100)
     include_me: bool = True
+    my_share: _ShareAmount | None = None
+    contact_shares: list[_ShareAmount] | None = Field(default=None, max_length=100)
+    paid_by_wallet_id: int | None = None
 
     @field_validator("date")
     @classmethod
@@ -810,6 +827,27 @@ class SharedExpenseCreate(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("A Contact Wallet can be ticked only once")
         return value
+
+    @model_validator(mode="after")
+    def _one_shape(self) -> "SharedExpenseCreate":
+        if self.paid_by_wallet_id is not None:
+            if (
+                self.wallet_id is not None
+                or self.contact_wallet_ids
+                or self.my_share is not None
+                or self.contact_shares is not None
+            ):
+                raise ValueError(
+                    "When a Contact Wallet paid, only your own Share is asked: "
+                    "the amount and its Category"
+                )
+            return self
+        if self.contact_shares is None:
+            if self.my_share is not None:
+                raise ValueError("my_share is typed beside contact_shares")
+        elif len(self.contact_shares) != len(self.contact_wallet_ids):
+            raise ValueError("One typed Share for each Contact Wallet")
+        return self
 
 
 class SharedExpenseOut(BaseModel):
