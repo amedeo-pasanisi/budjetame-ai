@@ -177,6 +177,11 @@ def approve_draft_bundle(
     shared_expense_id = draft_service.shared_expense_of_bundle(
         session, account.id, payload.bundle_key
     )
+    # A replacement or a removal of a mirrored Transaction (issue #147):
+    # the holder of the other half sees its change settled.
+    mirrored_to = mirror_service.other_side_of_bundle(
+        session, account.id, payload.bundle_key
+    )
     try:
         transactions = draft_service.approve_bundle(
             session,
@@ -198,6 +203,7 @@ def approve_draft_bundle(
     # page shows that to everyone else in it (issue #148). Read before the
     # Approve: a removal answers no Transaction to read it from (#143).
     signal.shared_expense(shared_expense_id)
+    signal.accounts(mirrored_to)
     return [
         _transaction_out(
             session,

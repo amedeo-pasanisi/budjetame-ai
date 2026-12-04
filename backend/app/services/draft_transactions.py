@@ -357,6 +357,10 @@ def approve_bundle(
     )
     if not drafts:
         raise NotOwned()
+    if mirror_service.is_mirror(drafts[0]):
+        # A replacement or a removal of the Account's half of a mirrored
+        # pair (issue #147): its own Transaction changes or goes.
+        return mirror_service.approve_change(session, account_id, drafts)
     purpose = drafts[0].purpose
     try:
         if purpose in _TAKES_BACK and drafts[0].shared_expense_id is not None:
@@ -450,9 +454,10 @@ def approve_draft(
     bundle is Approved whole, through `approve_bundle`."""
     mirrored = mirror_service.is_mirror(draft)
     if _is_foreign(draft):
-        if draft.shared_expense_id is not None and draft.purpose in _TAKES_BACK:
+        if draft.purpose in _TAKES_BACK:
             # Approved alone it would add to what it is meant to replace,
-            # or create what it is meant to remove (issue #143).
+            # or create what it is meant to remove (issue #143; the same
+            # for a mirrored pair, issue #147).
             raise DraftRuleError(
                 "A correction or a removal is Approved as a whole, from its card"
             )

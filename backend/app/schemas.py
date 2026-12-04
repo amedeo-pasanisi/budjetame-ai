@@ -1017,9 +1017,14 @@ class TransactionOut(BaseModel):
     # mirror of theirs. `mirror_state` is the other side as the origin's
     # owner may see it, the one fact of another ledger that is exposed
     # (ADR-0037): `pending` while it is a Draft, `approved` once it is a
-    # Transaction; null on a twin.
+    # Transaction; null on a twin. On either half it is `change_pending`
+    # while a change of amount or date made here waits for the other
+    # Account's Approve (issue #147). `mirror_key` is the pair's opaque
+    # key, which the client sends back when it undoes a deletion so that
+    # the pair or the pending mirror is restored.
     mirror_role: MirrorRole | None = None
-    mirror_state: Literal["pending", "approved"] | None = None
+    mirror_state: Literal["pending", "approved", "change_pending"] | None = None
+    mirror_key: str | None = None
     warning: bool
     created_at: datetime
 
@@ -1217,6 +1222,10 @@ class TransactionUndoRequest(BaseModel):
     the undo of a linked Transaction pays the same Occurrence the original
     paid — and fails with a specific message when that Occurrence was
     already paid by another Transaction in the window.
+
+    `mirror_key` is the key of the mirrored pair the deleted Transaction
+    carried (issue #147): with it the undo restores the pair, or proposes
+    the mirror again.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -1241,6 +1250,7 @@ class TransactionUndoRequest(BaseModel):
     place_id: str | None = Field(
         default=None, min_length=1, max_length=_MAX_PLACE_LENGTH
     )
+    mirror_key: str | None = Field(default=None, min_length=1, max_length=32)
 
     @field_validator("date")
     @classmethod
@@ -1372,7 +1382,9 @@ class DraftTransactionOut(BaseModel):
     # On a Draft that mirrors a Transaction another Account recorded (issue
     # #146, origin `mirror`): `entered_by` is that person as the Account
     # knows them, and this names the one Wallet field that is the Account's
-    # own to pick — the other is its Contact Wallet for that person.
+    # own to pick — the other is its Contact Wallet for that person. A
+    # replacement or a removal of a mirrored Transaction (issue #147) is
+    # the Account's own Transaction as it would become: nothing to pick.
     own_wallet_field: Literal["source_wallet_id", "destination_wallet_id"] | None = None
     contact_member_id: int | None = None
     contact_name: str | None = None
