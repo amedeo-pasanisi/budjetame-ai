@@ -56,6 +56,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
+from app.services import groups as group_service
 from app.services.transactions import (
     TransactionRuleError,
     create_transaction,
@@ -103,20 +104,6 @@ def _contact_side(session: Session, transaction: Transaction) -> tuple[int, bool
     return source.id, False
 
 
-def _groups_of(account_id: int) -> Any:
-    """The Groups an Account currently claims a Member in, as a subquery."""
-    return select(GroupMember.group_id).where(GroupMember.account_id == account_id)
-
-
-def _sharing_a_group_with(account_id: int) -> Any:
-    """The Accounts that currently claim a Member in a Group `account_id`
-    is in, as a subquery: who it shares a Group with (itself included)."""
-    return select(GroupMember.account_id).where(
-        GroupMember.account_id.is_not(None),
-        GroupMember.group_id.in_(_groups_of(account_id)),
-    )
-
-
 def _account_behind(session: Session, account_id: int, wallet_id: int) -> int | None:
     """The other Account a Contact Wallet stands for: the claimer of a
     Member the Wallet is linked to, while the two Accounts share a Group.
@@ -131,9 +118,9 @@ def _account_behind(session: Session, account_id: int, wallet_id: int) -> int | 
         .where(
             MemberLink.account_id == account_id,
             MemberLink.wallet_id == wallet_id,
-            GroupMember.account_id.is_not(None),
-            GroupMember.account_id != account_id,
-            GroupMember.account_id.in_(_sharing_a_group_with(account_id)),
+            GroupMember.account_id.in_(
+                group_service.accounts_sharing_a_group(session, account_id)
+            ),
         )
         .order_by(GroupMember.id)
         .limit(1)
@@ -154,7 +141,8 @@ def _contact_wallet_for(session: Session, account_id: int, other_account_id: int
             GroupMember.account_id == other_account_id,
         )
         .order_by(
-            GroupMember.group_id.in_(_groups_of(account_id)).desc(), GroupMember.id
+            GroupMember.group_id.in_(group_service.groups_of(account_id)).desc(),
+            GroupMember.id,
         )
         .limit(1)
     )
@@ -383,7 +371,7 @@ def origin_name(session: Session, draft: DraftTransaction) -> str | None:
         select(GroupMember.name)
         .where(
             GroupMember.account_id == _mirrored(session, draft).account_id,
-            GroupMember.group_id.in_(_groups_of(draft.account_id)),
+            GroupMember.group_id.in_(group_service.groups_of(draft.account_id)),
         )
         .order_by(GroupMember.id)
         .limit(1)
@@ -452,13 +440,14 @@ def state_of(session: Session, transaction: Transaction) -> MirrorState | None:
     return "approved" if _other_half(session, transaction) is not None else None
 
 
-def give_wallet_to_waiting_drafts(
+def give_wallet_to_waiting_mirrors(
     session: Session, account_id: int, member_id: int, wallet_id: int
 ) -> None:
     """Fill in the Contact Wallet of the Account's mirrored Drafts that were
     waiting for it: the Transactions the Account behind the Member recorded
     before this Account said which of its Contact Wallets that person is,
-    or before a Restore replaced that Wallet. The caller commits."""
+    or before a Restore replaced that Wallet. Called only by the Group
+    rules, from the one place a link gets its Wallet. The caller commits."""
     other_account_id = session.scalar(
         select(GroupMember.account_id).where(GroupMember.id == member_id)
     )
@@ -549,16 +538,8 @@ def counterparts(session: Session, account_id: int, *, inbox: bool) -> set[int]:
 def _share_a_group(session: Session, account_id: int, other_account_id: int) -> bool:
     """Whether the two Accounts currently claim Members of one Group:
     nothing is proposed between Accounts that no longer do (CONTEXT.md)."""
-    return (
-        session.scalar(
-            select(GroupMember.id)
-            .where(
-                GroupMember.account_id == other_account_id,
-                GroupMember.group_id.in_(_groups_of(account_id)),
-            )
-            .limit(1)
-        )
-        is not None
+    return other_account_id in group_service.accounts_sharing_a_group(
+        session, account_id
     )
 
 

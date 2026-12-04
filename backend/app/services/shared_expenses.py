@@ -320,7 +320,10 @@ def bring_in_line(
 
 def _members_by_id(session: Session, group: Group) -> dict[int, GroupMember]:
     """The Group's Members by id, in Member order."""
-    return {member.id: member for member in _members_in_order(session, group)}
+    return {
+        member.id: member
+        for member in group_service.members_in_order(session, group)
+    }
 
 
 def _shares_or_raise(
@@ -888,16 +891,6 @@ def shared_expenses_of(session: Session, group: Group) -> list[SharedExpenseView
     ]
 
 
-def _members_in_order(session: Session, group: Group) -> list[GroupMember]:
-    return list(
-        session.scalars(
-            select(GroupMember)
-            .where(GroupMember.group_id == group.id)
-            .order_by(GroupMember.position)
-        )
-    )
-
-
 def group_tally(
     session: Session, group: Group, views: list[SharedExpenseView]
 ) -> list[TallyRow]:
@@ -916,7 +909,7 @@ def group_tally(
             if share.member_id != payer:
                 key = (payer, share.member_id)
                 paid[key] = paid.get(key, Decimal("0.00")) + share.amount
-    members = _members_in_order(session, group)
+    members = group_service.members_in_order(session, group)
     nothing = Decimal("0.00")
     return [
         TallyRow(
@@ -942,7 +935,7 @@ def side_states(
     it stand with nothing waiting has Approved; anyone else is not
     concerned. That word is all another Account's ledger gives away
     (ADR-0037)."""
-    members = _members_in_order(session, group)
+    members = group_service.members_in_order(session, group)
     ids = [view.shared_expense.id for view in views]
     claimers = [m.account_id for m in members if m.account_id is not None]
 

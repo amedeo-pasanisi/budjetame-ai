@@ -82,12 +82,7 @@ class DraftSharedExpenseView:
 def _members(session: Session, group: Group) -> dict[int, GroupMember]:
     """The Group's Members by id, in Member order."""
     return {
-        member.id: member
-        for member in session.scalars(
-            select(GroupMember)
-            .where(GroupMember.group_id == group.id)
-            .order_by(GroupMember.position)
-        )
+        member.id: member for member in group_service.members_in_order(session, group)
     }
 
 

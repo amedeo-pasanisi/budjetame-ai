@@ -303,11 +303,7 @@ def load_catalog(session: Session, account_id: int) -> Catalog:
     ).all()
     groups = []
     for group, _ in group_service.list_groups(session, account_id):
-        members = session.scalars(
-            select(GroupMember)
-            .where(GroupMember.group_id == group.id)
-            .order_by(GroupMember.position)
-        ).all()
+        members = group_service.members_in_order(session, group)
         groups.append(
             CatalogGroup(
                 group.id,
