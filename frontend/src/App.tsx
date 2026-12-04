@@ -7,6 +7,8 @@ import { AssistantModal } from './AssistantModal'
 import { CategoriesScreen } from './CategoriesScreen'
 import { DashboardScreen } from './DashboardScreen'
 import { useImportDraft, type ImportDraftController } from './importDraft'
+import { invitationTokenFromLocation } from './invitationLink'
+import { JoinScreen } from './JoinScreen'
 import { LoginForm } from './LoginForm'
 import { RecurringScreen } from './RecurringScreen'
 import { ResetPassword } from './ResetPassword'
@@ -67,6 +69,14 @@ function App() {
   const [resetToken, setResetToken] = useState<string | null>(
     () => new URLSearchParams(window.location.search).get('token'),
   )
+  // An invitation's token, when the app was opened from its link
+  // (/join?invite=..., issue #155). It lives here, above the auth switch,
+  // so it survives sign in or register: a signed-out visitor passes through
+  // the auth screen and lands on the join step.
+  const [inviteToken, setInviteToken] = useState<string | null>(invitationTokenFromLocation)
+  // A Contact link was just made through the join step: the shell opens on
+  // the Wallets tab, where the linked Contact Wallet shows.
+  const [justLinked, setJustLinked] = useState(false)
   // The Account's display Locale (issue #114): loaded from the API at sign-in
   // and updated when the user changes it in Settings. The module-level
   // setLocale() is kept in sync so every format helper sees the right locale.
@@ -170,6 +180,16 @@ function App() {
     window.history.replaceState(null, '', window.location.pathname)
   }
 
+  /** Leave the join step (issue #155): the invitation is spent or declined,
+   * so the link goes from the address bar — a reload opens the app, not the
+   * join step again — and, after linking, the shell opens on the Wallets
+   * tab. */
+  const leaveJoinStep = (linked: boolean) => {
+    setJustLinked(linked)
+    setInviteToken(null)
+    window.history.replaceState(null, '', '/')
+  }
+
   /** Store the bearer token and re-check /auth/me, which flips the screen
    * to the app shell. Shared by every sign-in door (issue #81). */
   const signInWith = async (tokenPromise: Promise<string>): Promise<void> => {
@@ -207,11 +227,22 @@ function App() {
           onSignUp={handleSignUp}
           onGoogleSignIn={handleGoogleSignIn}
           onForgotPassword={handleForgotPassword}
+          notice={inviteToken !== null ? 'auth.inviteNotice' : undefined}
+        />
+      )
+    }
+    if (inviteToken !== null) {
+      return (
+        <JoinScreen
+          invitationToken={inviteToken}
+          onJoined={() => leaveJoinStep(true)}
+          onCancel={() => leaveJoinStep(false)}
         />
       )
     }
     return (
       <AppShell
+        initialTab={justLinked ? 'wallets' : 'dashboard'}
         email={auth.account.email}
         onSignOut={handleSignOut}
         onDeleteAccount={handleDeleteAccount}
@@ -243,6 +274,10 @@ type AppShellProps = {
   onDeleteAccount: () => Promise<void>
   locale: string
   onChangeLanguage: (language: 'en' | 'it') => void
+  /** The tab the shell opens on: the dashboard, or the Wallets tab right
+   * after a Contact link was made through an invitation (issue #155).
+   * Read once, at mount. */
+  initialTab?: Tab
 }
 
 /** The signed-in app: the undo stack provider (ADR-0031, app-wide since
@@ -263,9 +298,10 @@ function AppShellBody({
   onDeleteAccount,
   locale,
   onChangeLanguage,
+  initialTab = 'dashboard',
 }: AppShellProps) {
   const { formatMessage } = useIntl()
-  const [tab, setTab] = useState<Tab>('dashboard')
+  const [tab, setTab] = useState<Tab>(initialTab)
   // A successful Restore (ADR-0030) replaced the whole state: every pending
   // undo is stale and must go, or an Undo could re-insert a row into a
   // state that no longer exists (ADR-0034).
@@ -276,7 +312,7 @@ function AppShellBody({
   // the data version (transport.ts), so every mounted tab re-fetches in the
   // background; nothing is stale when the user returns.
   const [visited, setVisited] = useState<Partial<Record<Tab, boolean>>>({
-    dashboard: true,
+    [initialTab]: true,
   })
 
   /** Switch tabs, lazily mounting the target and hiding the previous ones. */

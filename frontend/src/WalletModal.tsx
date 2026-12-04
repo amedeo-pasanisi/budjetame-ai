@@ -18,6 +18,9 @@ type WalletModalProps = {
   onUnfrozen?: (wallet: Wallet) => void
   /** A frozen Wallet was deleted for good (ADR-0034). */
   onDeleted?: (wallet: Wallet) => void
+  /** The Wallet's Contact link or invitation changed (issue #155); when
+   * set, a Contact Wallet's form shows the Contact link section. */
+  onLinkChanged?: (wallet: Wallet) => void
   onClose: () => void
 }
 
@@ -37,6 +40,7 @@ export function WalletModal({
   onFrozen,
   onUnfrozen,
   onDeleted,
+  onLinkChanged,
   onClose,
 }: WalletModalProps) {
   const editing = wallet !== undefined
@@ -51,6 +55,7 @@ export function WalletModal({
         onFrozen={onFrozen}
         onUnfrozen={onUnfrozen}
         onDeleted={onDeleted}
+        onLinkChanged={onLinkChanged}
         onCancel={onClose}
       />
     </ModalShell>

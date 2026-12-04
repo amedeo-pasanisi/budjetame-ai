@@ -16,6 +16,8 @@ from app.assistant_settings import router as assistant_settings_router
 from app.auth import router as auth_router
 from app.categories import router as categories_router
 from app.config import settings
+from app.contact_links import invitations_router as contact_invitations_router
+from app.contact_links import router as contact_links_router
 from app.dashboard import router as dashboard_router
 from app.draft_transactions import router as draft_transactions_router
 from app.db import check_connection, create_db_engine
@@ -25,6 +27,7 @@ from app.imports import router as imports_router
 from app.mailer import LoggingMailer, Mailer, SmtpMailer
 from app.recurring import costs_router as recurring_costs_router
 from app.recurring import incomes_router as recurring_incomes_router
+from app.rule_errors import RuleViolation, rule_violation_handler
 from app.seed import seed_account
 from app.transactions import router as transactions_router
 from app.wallets import router as wallets_router
@@ -58,6 +61,8 @@ def create_app(
     per-Account bounds and the clock its turn budget is measured on (issue
     #129: the settings and the system clock otherwise)."""
     app = FastAPI(title="Budjetame API", version="0.1.0")
+    # A broken rule that names itself is answered with its code (issue #152).
+    app.add_exception_handler(RuleViolation, rule_violation_handler)
     engine = create_db_engine(database_url or settings.database_url)
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
     app.state.engine = engine  # tests dispose it at teardown to release the pool
@@ -99,6 +104,8 @@ def create_app(
 
     app.include_router(auth_router)
     app.include_router(wallets_router)
+    app.include_router(contact_links_router)
+    app.include_router(contact_invitations_router)
     app.include_router(categories_router)
     app.include_router(transactions_router)
     app.include_router(dashboard_router)

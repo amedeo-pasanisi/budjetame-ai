@@ -21,6 +21,7 @@ export {
 
 export {
   type Wallet,
+  type WalletInvitation,
   type WalletType,
   createWallet,
   deleteWallet,
@@ -30,6 +31,16 @@ export {
   undoWalletDelete,
   unfreezeWallet,
 } from './wallets'
+
+export {
+  type ContactInvitation,
+  type ContactInvitationAnswer,
+  acceptContactInvitation,
+  createContactInvitation,
+  cutContactLink,
+  fetchContactInvitation,
+  revokeContactInvitation,
+} from './contactLinks'
 
 export {
   type Category,

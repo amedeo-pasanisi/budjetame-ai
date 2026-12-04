@@ -28,10 +28,24 @@ export class ApiError extends Error {
    * or a structured object like the category merge conflict (ADR-0007). */
   readonly detail: unknown
 
-  constructor(message: string, status: number, detail?: unknown) {
+  /** The name of the rule a 422 broke, when the server names it (issue
+   * #152): `ruleErrorMessage` says it from the catalog, with `params`. */
+  readonly code?: string
+
+  readonly params?: Record<string, string>
+
+  constructor(
+    message: string,
+    status: number,
+    detail?: unknown,
+    code?: string,
+    params?: Record<string, string>,
+  ) {
     super(message)
     this.status = status
     this.detail = detail
+    this.code = code
+    this.params = params
   }
 }
 
@@ -97,12 +111,20 @@ export async function request(path: string, options: RequestOptions): Promise<Re
     body: options.json !== undefined ? JSON.stringify(options.json) : options.formData,
   })
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null
+    const body = (await response.json().catch(() => null)) as {
+      detail?: unknown
+      code?: unknown
+      params?: unknown
+    } | null
     const detail = body?.detail ?? undefined
     throw new ApiError(
       options.readDetail === true ? messageOr(detail, options.errorMessage) : options.errorMessage,
       response.status,
       detail,
+      typeof body?.code === 'string' ? body.code : undefined,
+      typeof body?.params === 'object' && body.params !== null
+        ? (body.params as Record<string, string>)
+        : undefined,
     )
   }
   // A successful write changed the Account's data: bump the cache clock so

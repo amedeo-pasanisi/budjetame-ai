@@ -11,6 +11,20 @@ export type Wallet = {
   balance: string
   frozen: boolean
   created_at: string
+  /** Contact links (issue #155, ADR-0040): whether this Contact Wallet is
+   * tied to the one another Account holds in return, and the name that
+   * person is shown under. Nothing else of the other Account is ever sent. */
+  linked?: boolean
+  linked_name?: string | null
+  /** The pending invitation this Contact Wallet has out, if any. */
+  invitation?: WalletInvitation | null
+}
+
+/** A Contact Wallet's pending invitation: the token its link is built from
+ * (`invitationLink`) and the name the inviter typed on it. */
+export type WalletInvitation = {
+  token: string
+  inviter_name: string
 }
 
 export async function fetchWallets(token: string, includeFrozen = false): Promise<Wallet[]> {
