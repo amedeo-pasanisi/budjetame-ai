@@ -41,6 +41,8 @@ Description — stays. A replacement points at the half it follows
 at nothing, its Transaction being gone, and hangs on the link alone.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date as DateObj
 from typing import Any, Literal
@@ -178,16 +180,24 @@ def propose(
     session.add(draft)
 
 
-def record_by_hand(session: Session, account_id: int, **fields: Any) -> Transaction:
-    """Create the Transaction the form sent — the ledger's own create rules
-    — and propose its mirror, in one database transaction."""
+@contextmanager
+def _one_transaction(session: Session) -> Iterator[None]:
+    """A write and what it carries to the other side, committed together
+    or rolled back together."""
     try:
-        transaction = create_transaction(session, account_id, commit=False, **fields)
-        propose(session, transaction)
+        yield
         session.commit()
     except Exception:
         session.rollback()
         raise
+
+
+def record_by_hand(session: Session, account_id: int, **fields: Any) -> Transaction:
+    """Create the Transaction the form sent — the ledger's own create rules
+    — and propose its mirror, in one database transaction."""
+    with _one_transaction(session):
+        transaction = create_transaction(session, account_id, commit=False, **fields)
+        propose(session, transaction)
     session.refresh(transaction)
     return transaction
 
@@ -218,7 +228,7 @@ def contact_slot(session: Session, draft: DraftTransaction) -> _ContactSlot:
     return "destination_wallet_id"
 
 
-_ALL_OF_IT = (
+_EVERY_DRAFT_FIELD = (
     "type",
     "amount",
     "date",
@@ -241,11 +251,10 @@ def fixed_fields(session: Session, draft: DraftTransaction) -> tuple[str, ...]:
     receiver's own Transaction, changed or removed: there is nothing to
     complete on it (issue #158)."""
     if is_change(draft):
-        return _ALL_OF_IT
+        return _EVERY_DRAFT_FIELD
     slot = contact_slot(session, draft)
     fixed = ("type", "amount", "date", "wallet_id")
     return fixed if slot in fixed else (*fixed, slot)
-
 
 
 @dataclass(frozen=True)
@@ -257,8 +266,19 @@ class MirrorView:
     Contact Wallet (issue #157), and none on a replacement or a removal,
     which is Approved as it stands (issue #158)."""
 
-    recorded_by: str | None
+    entered_by: str | None
     own_wallet_field: MirrorWalletField | None
+
+
+def _proposer(
+    session: Session, draft: DraftTransaction
+) -> contact_link_service.Counterpart | None:
+    """The other side of the link a mirrored Draft came over, seen from
+    the Draft's Account; None once the link is gone."""
+    wallet = contact_link_service.wallet_on(
+        session, draft.contact_link_id, draft.account_id
+    )
+    return contact_link_service.counterpart(session, wallet) if wallet is not None else None
 
 
 def views(session: Session, drafts: list[DraftTransaction]) -> dict[int, MirrorView]:
@@ -267,17 +287,10 @@ def views(session: Session, drafts: list[DraftTransaction]) -> dict[int, MirrorV
     for draft in drafts:
         if not is_mirror(draft):
             continue
-        wallet = contact_link_service.wallet_on(
-            session, draft.contact_link_id, draft.account_id
-        )
-        other = (
-            contact_link_service.counterpart(session, wallet)
-            if wallet is not None
-            else None
-        )
+        other = _proposer(session, draft)
         slot = contact_slot(session, draft)
         found[draft.id] = MirrorView(
-            recorded_by=other.name if other is not None else None,
+            entered_by=other.name if other is not None else None,
             own_wallet_field=(
                 None if is_change(draft) or slot == "wallet_id" else _other_slot(slot)
             ),
@@ -300,15 +313,15 @@ def role_of(transaction: Transaction) -> MirrorRole | None:
     (cut, a Contact Wallet or an Account deleted, a Restore) it is an
     ordinary Transaction again (issues #158/#160): it keeps its key, so it
     is never mirrored anew, but it no longer reads as a half of anything."""
-    if transaction.mirror_role is None or transaction.mirror_link_id is None:
+    if not transaction.in_live_pair or transaction.mirror_role is None:
         return None
     return MirrorRole(transaction.mirror_role)
 
 
-def key_of(transaction: Transaction) -> str | None:
+def undo_key_of(transaction: Transaction) -> str | None:
     """The key a client keeps to send back on Undo (issue #158): only a
     half of a live pair has one to give."""
-    return transaction.mirror_key if transaction.mirror_link_id is not None else None
+    return transaction.mirror_key if transaction.in_live_pair else None
 
 
 def state_of(session: Session, transaction: Transaction) -> MirrorState | None:
@@ -318,7 +331,7 @@ def state_of(session: Session, transaction: Transaction) -> MirrorState | None:
     it recorded: whether the other side is still a Draft (`pending`) or a
     Transaction (`approved`). None for every other Transaction, for a twin
     with nothing waiting, and once the link is gone."""
-    if transaction.mirror_key is None or transaction.mirror_link_id is None:
+    if not transaction.in_live_pair:
         return None
     waiting = set(
         session.scalars(
@@ -341,7 +354,7 @@ def other_side(session: Session, transaction: Transaction) -> set[int]:
     after a write to it (issue #159): the one holding the pending Draft
     that mirrors it, or the other half of its pair. Empty for a Transaction
     in no pair, and once the link is gone."""
-    if transaction.mirror_key is None or transaction.mirror_link_id is None:
+    if not transaction.in_live_pair:
         return set()
     pending = session.scalars(
         select(DraftTransaction.account_id).where(
@@ -363,19 +376,14 @@ def proposer_of(session: Session, draft: DraftTransaction) -> set[int]:
     other Draft and once the link is gone."""
     if not is_mirror(draft):
         return set()
-    wallet = contact_link_service.wallet_on(
-        session, draft.contact_link_id, draft.account_id
-    )
-    other = (
-        contact_link_service.counterpart(session, wallet) if wallet is not None else None
-    )
+    other = _proposer(session, draft)
     return {other.account_id} if other is not None else set()
 
 
 # --- Edits, deletions and Undo (issue #158) -----------------------------------
 
 
-def _key_of(draft: DraftTransaction) -> str:
+def _pair_key(draft: DraftTransaction) -> str:
     """The key of the pair a mirrored Draft is about."""
     key = bundle_keys.mirror_key_of(draft.bundle_key)
     assert key is not None  # every mirrored Draft carries its pair's key
@@ -389,7 +397,7 @@ def _own_half(session: Session, draft: DraftTransaction) -> Transaction | None:
         select(Transaction)
         .where(
             Transaction.account_id == draft.account_id,
-            Transaction.mirror_key == _key_of(draft),
+            Transaction.mirror_key == _pair_key(draft),
         )
         .order_by(Transaction.id)
         .limit(1)
@@ -529,9 +537,10 @@ def follow_edit(
     Wallet, a Share: story 49); otherwise the replacement keeps the
     receiver's own. Answers whether anything on the other side changed.
     The caller commits."""
-    if transaction.mirror_key is None or transaction.mirror_link_id is None:
+    if not transaction.in_live_pair:
         return False
-    key = transaction.mirror_key
+    key, link_id = transaction.mirror_key, transaction.mirror_link_id
+    assert key is not None and link_id is not None  # a live pair has both
     other = _other_half(session, transaction)
     if other is None:
         return _follow_pending(session, transaction, moved=moved, described=described)
@@ -571,7 +580,7 @@ def follow_edit(
             day=_day(transaction),
             description=description,
             follows=transaction,
-            link_id=transaction.mirror_link_id,
+            link_id=link_id,
         )
     )
     return True
@@ -628,7 +637,7 @@ def edit_by_hand(
     the Transaction and the Accounts that saw something change (issue
     #159): none when nothing that travels did."""
     before = (transaction.amount, transaction.date, transaction.description)
-    try:
+    with _one_transaction(session):
         update_transaction(session, account_id, transaction, changes=changes, commit=False)
         touched = follow_edit(
             session,
@@ -636,10 +645,6 @@ def edit_by_hand(
             moved=(transaction.amount, transaction.date) != before[:2],
             described=transaction.description != before[2],
         )
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
     session.refresh(transaction)
     return transaction, other_side(session, transaction) if touched else set()
 
@@ -647,13 +652,9 @@ def edit_by_hand(
 def delete_by_hand(session: Session, transaction: Transaction) -> None:
     """Delete a Transaction from the ledger and carry the deletion to the
     other side of its mirror, in one database transaction."""
-    try:
+    with _one_transaction(session):
         follow_delete(session, transaction)
         delete_transaction(session, transaction, commit=False)
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
 
 
 def _restore_tie(session: Session, transaction: Transaction, key: str) -> None:
@@ -710,14 +711,10 @@ def undo_by_hand(
     mirrored, restore the pair or the pending mirror, in one database
     transaction. `mirror_key` is the key the deleted Transaction carried,
     sent back by the client with the rest of the row."""
-    try:
+    with _one_transaction(session):
         transaction = undo_transaction(session, account_id, commit=False, **fields)
         if mirror_key is not None:
             _restore_tie(session, transaction, mirror_key)
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
     session.refresh(transaction)
     return transaction
 
@@ -734,7 +731,7 @@ def apply_change(
     under the ledger's own rules (a frozen Wallet refuses). Answers the
     Transaction that changed, or None. The caller deletes the Draft and
     commits."""
-    key = _key_of(draft)
+    key = _pair_key(draft)
     target = _own_half(session, draft)
     changed: Transaction | None = None
     if target is not None and draft.purpose == DraftPurpose.REMOVAL.value:

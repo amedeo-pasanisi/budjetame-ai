@@ -117,7 +117,7 @@ def _transaction_out(
         place_id=transaction.place_id,
         mirror_role=mirror_service.role_of(transaction),
         mirror_state=mirror_service.state_of(session, transaction),
-        mirror_key=mirror_service.key_of(transaction),
+        mirror_key=mirror_service.undo_key_of(transaction),
         is_share=transaction.is_share,
         warning=warning,
         created_at=transaction.created_at,

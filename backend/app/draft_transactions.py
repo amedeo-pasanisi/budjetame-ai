@@ -55,7 +55,7 @@ def _draft_out(session: Session, draft: DraftTransaction) -> DraftTransactionOut
         purpose=DraftPurpose(draft.purpose),
         bundle_key=draft.bundle_key,
         bundle_kind=bundle_keys.kind_of(draft.bundle_key),
-        entered_by=mirror.recorded_by if mirror is not None else None,
+        entered_by=mirror.entered_by if mirror is not None else None,
         own_wallet_field=mirror.own_wallet_field if mirror is not None else None,
         id=draft.id,
         type=TransactionType(draft.type) if draft.type is not None else None,

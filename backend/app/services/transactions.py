@@ -100,10 +100,11 @@ def _check_pin_free(
         )
 
 
-def _ensure_wallet_writable(wallet: Wallet) -> None:
+def ensure_wallet_writable(wallet: Wallet) -> None:
     """Raise when the Wallet is frozen (ADR-0002): no new Transactions can be
     created on it and its existing Transactions can neither be edited nor
-    deleted."""
+    deleted. The Shared Expense form checks its locked Wallets with it too
+    (issue #153)."""
     if wallet.frozen:
         raise TransactionRuleError("Frozen Wallets are read-only", code="wallet.frozen")
 
@@ -120,18 +121,15 @@ def _locked_wallet(session: Session, wallet_id: int) -> Wallet:
     return wallet
 
 
-def _locked_wallets(session: Session, *wallet_ids: int) -> dict[int, Wallet]:
-    """The given Wallet rows, each locked FOR UPDATE. Locks are taken in
-    ascending id order so two concurrent Transfers in opposite directions lock
-    the same order and cannot deadlock."""
-    return {wallet_id: _locked_wallet(session, wallet_id) for wallet_id in sorted(wallet_ids)}
-
-
 def lock_wallets(session: Session, *wallet_ids: int) -> dict[int, Wallet]:
-    """`_locked_wallets` for a caller that writes several Transactions in
-    one database transaction (the Shared Expense form, issue #153): every
-    Wallet they touch is locked up front, in the one order."""
-    return _locked_wallets(session, *set(wallet_ids))
+    """The given Wallet rows, each locked FOR UPDATE once. Locks are taken in
+    ascending id order so two concurrent Transfers in opposite directions lock
+    the same order and cannot deadlock — and so a caller that writes several
+    Transactions in one database transaction (the Shared Expense form, issue
+    #153) can lock every Wallet they touch up front, in the one order."""
+    return {
+        wallet_id: _locked_wallet(session, wallet_id) for wallet_id in sorted(set(wallet_ids))
+    }
 
 
 def _transfer_legs(transaction: Transaction) -> tuple[int, int]:
@@ -153,12 +151,13 @@ def _ensure_transaction_wallets_writable(
     locks its single Wallet. The lock also serializes the write against a
     concurrent freeze (whose Balance check must not see a stale sum)."""
     if transaction.type == TransactionType.TRANSFER.value:
-        wallets = _locked_wallets(session, *_transfer_legs(transaction))
+        wallets = lock_wallets(session, *_transfer_legs(transaction))
     else:
         assert transaction.wallet_id is not None  # Expense/Income always have one
         wallets = {transaction.wallet_id: _locked_wallet(session, transaction.wallet_id)}
     for wallet in wallets.values():
-        _ensure_wallet_writable(wallet)
+        ensure_wallet_writable(wallet)
+
 
 def _transfer_leg_wallets(
     session: Session, transaction: Transaction
@@ -268,7 +267,7 @@ def _check_create_rules(
                 code="transaction.same_wallets",
             )
         for wallet in (source, destination):
-            _ensure_wallet_writable(wallet)
+            ensure_wallet_writable(wallet)
         # The pair-and-direction rule (ADR-0027): a Transfer may carry a link
         # only when its legs are exactly one own Wallet and one Contact
         # Wallet, and the direction picks the kind — source = Contact Wallet
@@ -303,7 +302,7 @@ def _check_create_rules(
             code="transaction.wallets_transfer_only",
         )
     wallet = owned_or_raise(session, Wallet, account_id, wallet_id)
-    _ensure_wallet_writable(wallet)
+    ensure_wallet_writable(wallet)
     # ADR-0017: an Expense on a Contact Wallet records consumption the
     # contact paid for (the Balance moves toward zero or negative); Incomes
     # never touch Contact Wallets — money coming in from a contact is a
@@ -429,9 +428,9 @@ def create_transaction(
     # Lock the touched Wallets in ascending id order and enforce the freeze
     # rule under the lock, so the write serializes with a concurrent freeze
     # (whose Balance check must not see a stale sum).
-    locked = _locked_wallets(session, *(wallet.id for wallet in wallets))
+    locked = lock_wallets(session, *(wallet.id for wallet in wallets))
     for wallet in locked.values():
-        _ensure_wallet_writable(wallet)
+        ensure_wallet_writable(wallet)
     if type == TransactionType.TRANSFER.value:
         transaction = Transaction(
             account_id=account_id,
@@ -720,7 +719,7 @@ def undo_transaction(
                 code="transaction.same_wallets",
             )
         for w in (source, destination):
-            _ensure_wallet_writable(w)
+            ensure_wallet_writable(w)
         wallet_ids = sorted([source.id, destination.id])
     else:
         if wallet_id is None:
@@ -733,7 +732,7 @@ def undo_transaction(
                 "Only a Transfer can be a Share", code="transaction.share_transfer_only"
             )
         wallet = owned_or_raise(session, Wallet, account_id, wallet_id)
-        _ensure_wallet_writable(wallet)
+        ensure_wallet_writable(wallet)
         wallet_ids = [wallet.id]
 
     if category_id is not None:
@@ -758,7 +757,7 @@ def undo_transaction(
         )
 
     # Lock wallets in ascending id order
-    _locked_wallets(session, *wallet_ids)
+    lock_wallets(session, *wallet_ids)
 
     # Check id not already taken
     if session.get(Transaction, transaction_id) is not None:

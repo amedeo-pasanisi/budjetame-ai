@@ -297,6 +297,14 @@ class Transaction(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
+    @property
+    def in_live_pair(self) -> bool:
+        """Whether this Transaction is still a half of a mirrored pair: it
+        has a key and the link the pair runs over is still there (issues
+        #156, #158). Once the link is gone it keeps its key — so it is
+        never mirrored anew — but is an ordinary Transaction again."""
+        return self.mirror_key is not None and self.mirror_link_id is not None
+
 
 class RecurringSkip(Base):
     """One skipped Occurrence of a Recurring Cost or Recurring Income
