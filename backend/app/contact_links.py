@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import Account
 from app.rule_errors import rule_violation
@@ -79,12 +80,14 @@ def cut_link(
     wallet_id: int,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> WalletOut:
     """Cut the Contact link of one's own Contact Wallet, from either side.
     Both Accounts keep their Wallets and Transactions. Idempotent: a Wallet
-    with no link is answered as it is."""
+    with no link is answered as it is. The other side's open app is told
+    (issue #159): its Wallet no longer reads as linked."""
     wallet = owned_wallet_or_403(session, account, wallet_id)
-    contact_link_service.cut_link(session, wallet)
+    signal.counterpart(contact_link_service.cut_link(session, wallet))
     return wallet_out(session, wallet)
 
 
@@ -113,12 +116,14 @@ def accept_invitation(
     payload: ContactInvitationAccept,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> WalletOut:
     """Open the invitation: tie the inviter's Contact Wallet to the one the
     caller picks (`wallet_id`) or to a new one it names (`name`). A typed
     name any Wallet of the caller already has is a 409 — nothing is matched
     by name (CONTEXT.md). The invitation is spent only by a success.
-    Answers the caller's Wallet, now linked."""
+    Answers the caller's Wallet, now linked; the inviter's open app is told
+    (issue #159): its Wallet turns linked and its invitation is gone."""
     try:
         wallet = contact_link_service.accept_invitation(
             session,
@@ -146,4 +151,5 @@ def accept_invitation(
         raise HTTPException(
             status_code=422, detail="This Contact link can no longer be made"
         ) from cause
+    signal.counterpart(contact_link_service.counterpart(session, wallet))
     return wallet_out(session, wallet)

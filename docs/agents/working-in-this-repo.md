@@ -34,6 +34,41 @@ A behaviour change lands as one vertical slice per tier:
 Module-level docstrings and comments explain the *why* with the ADR number;
 match that register.
 
+## A write another Account sees must signal (ADR-0040, issue #159)
+
+Open apps learn of other Accounts' writes through one stream
+(`GET /changes`) that only says "changed". Nothing reaches it unless the
+handler says so:
+
+- A handler whose write makes or cuts a Contact link, or creates, changes
+  or removes another Account's Draft Transaction, or turns a side Approved,
+  takes `signal: ChangeSignal = Depends()` (`backend/app/change_signal.py`)
+  and, **after the service has committed**, calls
+  `signal.counterpart(contact_link_service.counterpart(session, wallet))`
+  (None, a Wallet with no link, is a no-op) or `signal.accounts(ids)`. The
+  caller is never signalled.
+- A write that removes what says who the other side is (cut, Wallet or
+  Account deletion, Restore) reads the counterpart *before* the write and
+  signals after the commit. A handler that cannot depend on `ChangeSignal`
+  (`app/auth.py`, which it imports) takes `deps.get_change_notifier`.
+- Own-data writes (the caller's Wallets, invitations, Transactions, own
+  Drafts) signal nobody.
+- `backend/tests/test_change_signal.py` fails on any write route it does
+  not know: add the route to `SIGNALLING` or to `OWN_DATA_ONLY` there. A
+  `SIGNALLING` route needs a case asserting exactly which Accounts are
+  told, in that file or the ticket's own: ask for the `recorded` fixture
+  (`conftest.py`: `client, notifier = recorded`), register with
+  `account_helpers.register_person` (it has `.id`), call
+  `notifier.take()` after the setup, then assert
+  `notifier.take() == [{other.id}]` — and `== []` for the refused write.
+  An existing route that starts reaching other Accounts moves to
+  `SIGNALLING`.
+- The frontend needs nothing per write: `frontend/src/api/changeStream.ts`
+  bumps the cache clock, and a screen that lists the data version in its
+  fetch effect re-reads. `openChangeStream` is a barrel export: a test that
+  renders `AppShell` or `App` signed in lists it in its `vi.mock('./api')`
+  (`openChangeStream: vi.fn(() => () => {})`).
+
 ## Backend tests
 
 - The seam is HTTP: tests call the app through `httpx`; `app.services` is
