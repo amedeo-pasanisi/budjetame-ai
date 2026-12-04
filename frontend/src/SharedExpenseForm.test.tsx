@@ -345,6 +345,206 @@ describe('the Shared Expense form refuses a Save with Field Errors', () => {
   })
 })
 
+/** A person's typed Share, in "By amount"; mine is "Your share". */
+const shareOf = (name: string) =>
+  screen.getByLabelText(name === 'Me' ? 'Your share' : `Share of ${name}`)
+const typeShare = (name: string, value: string) =>
+  fireEvent.change(shareOf(name), { target: { value } })
+const byAmount = () => fireEvent.click(screen.getByRole('radio', { name: 'By amount' }))
+
+describe('Shares typed one by one (issue #154)', () => {
+  it('saves each typed Share, mine first, the people in the listed order', async () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    type('Date', '2026-12-01')
+    type('Category of your share', '11')
+    byAmount()
+    typeShare('Marco', '14,50')
+    typeShare('Me', '10')
+    typeShare('Chicca', '35.5')
+
+    expect(screen.getByText('Left to assign: €0.00')).toBeInTheDocument()
+    save()
+
+    await waitFor(() => expect(saveSharedExpenseMock).toHaveBeenCalledTimes(1))
+    expect(saveSharedExpenseMock).toHaveBeenCalledWith('', {
+      date: '2026-12-01',
+      amount: '60.00',
+      description: '',
+      walletId: 5,
+      categoryId: 11,
+      contactWalletIds: [3, 4],
+      includeMe: true,
+      myShare: '10.00',
+      contactShares: ['35.50', '14.50'],
+    })
+  })
+
+  it('leaves out whoever has no Share typed, me included', async () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    byAmount()
+    typeShare('Marco', '60')
+
+    expect(screen.queryByLabelText('Category of your share')).not.toBeInTheDocument()
+    save()
+
+    await waitFor(() => expect(saveSharedExpenseMock).toHaveBeenCalled())
+    expect(saveSharedExpenseMock.mock.calls[0][1]).toMatchObject({
+      categoryId: null,
+      contactWalletIds: [4],
+      includeMe: false,
+      myShare: null,
+      contactShares: ['60.00'],
+    })
+  })
+
+  it('refuses a Save with a Field Error unless they sum exactly to the amount', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    byAmount()
+    typeShare('Me', '10')
+    typeShare('Chicca', '49.99')
+
+    expect(screen.getByText('Left to assign: €0.01')).toBeInTheDocument()
+    save()
+
+    expect(
+      screen.getByText('The shares add up to €59.99, not €60.00.'),
+    ).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a Share that is not an amount, and Shares typed for nobody else', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    byAmount()
+    typeShare('Me', '60')
+
+    save()
+    expect(screen.getByText('Type the share of at least one contact.')).toBeInTheDocument()
+
+    typeShare('Chicca', 'abc')
+    save()
+    expect(screen.getByText('Each share must be an amount above zero.')).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps both the ticks and the typed Shares when switching between the two', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    tick('Chicca')
+    byAmount()
+    typeShare('Marco', '20')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Equally' }))
+    expect(box('Chicca')).toBeChecked()
+    expect(box('Marco')).not.toBeChecked()
+
+    byAmount()
+    expect(shareOf('Marco')).toHaveValue('20')
+  })
+
+  it('is offered in Italian', () => {
+    renderForm({ locale: 'it' })
+    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Per importo' }))
+
+    expect(screen.getByLabelText('Quota di Chicca')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'In parti uguali' })).toBeInTheDocument()
+  })
+})
+
+describe('Paid by a Contact Wallet (issue #154)', () => {
+  const paidBy = (value: string) => type('Paid by', value)
+
+  it('lists me and my active Contact Wallets', () => {
+    renderForm({ wallets: [checking, cash, chicca, marco, frozenBank, frozenContact] })
+    pickSharedExpense()
+
+    expect(
+      within(screen.getByLabelText('Paid by'))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Me', 'Chicca', 'Marco'])
+    expect(screen.getByLabelText('Paid by')).toHaveValue('me')
+  })
+
+  it('asks only for my Share and its Category, and saves one Expense on that Contact Wallet', async () => {
+    const { onSharedExpenseSaved } = renderForm()
+    pickSharedExpense()
+    type('Date', '2026-12-01')
+    type('Description', 'Dinner')
+
+    paidBy('4')
+
+    expect(screen.queryByLabelText('Paid with')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Amount (€)')).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('checkbox')).toEqual([])
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    expect(screen.getByText("Save writes one expense of your share on Marco's wallet.")).toBeInTheDocument()
+
+    type('Your share (€)', '20')
+    type('Category of your share', '11')
+    save()
+
+    await waitFor(() => expect(onSharedExpenseSaved).toHaveBeenCalledWith(written))
+    expect(saveSharedExpenseMock).toHaveBeenCalledWith('', {
+      date: '2026-12-01',
+      amount: '20.00',
+      description: 'Dinner',
+      walletId: null,
+      categoryId: 11,
+      contactWalletIds: [],
+      includeMe: true,
+      paidByWalletId: 4,
+    })
+  })
+
+  it('refuses a Save with no Share of mine', () => {
+    renderForm()
+    pickSharedExpense()
+    paidBy('3')
+
+    save()
+
+    expect(screen.getByText('Enter an amount')).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('restores the full form, as typed, when switched back to me', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    type('Paid with', '1')
+    byAmount()
+    typeShare('Chicca', '25')
+
+    paidBy('3')
+    type('Your share (€)', '30')
+    paidBy('me')
+
+    expect(screen.getByLabelText('Amount (€)')).toHaveValue('60')
+    expect(screen.getByLabelText('Paid with')).toHaveValue('1')
+    expect(screen.getByRole('radio', { name: 'By amount' })).toBeChecked()
+    expect(shareOf('Chicca')).toHaveValue('25')
+  })
+
+  it('is offered in Italian', () => {
+    renderForm({ locale: 'it' })
+    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.change(screen.getByLabelText('Pagata da'), { target: { value: '3' } })
+
+    expect(screen.getByLabelText('La tua quota (€)')).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Pagata da')).getByRole('option', { name: 'Io' })).toBeInTheDocument()
+  })
+})
+
 describe('a Save the server refuses', () => {
   const refusal = (code?: string) =>
     Object.assign(new Error('The English detail'), { status: 422, code, params: {} })
@@ -370,6 +570,23 @@ describe('a Save the server refuses', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText('The English detail')).not.toBeInTheDocument()
     expect(onSharedExpenseSaved).not.toHaveBeenCalled()
+  })
+
+  it('says Shares that do not sum with the amounts the server names', async () => {
+    saveSharedExpenseMock.mockRejectedValue(
+      Object.assign(new Error('The English detail'), {
+        status: 422,
+        code: 'shared_expense.shares_sum',
+        params: { sum: '59.99', amount: '60.00' },
+      }),
+    )
+    renderForm()
+    pickSharedExpense()
+    fillAndSave()
+
+    expect(
+      await screen.findByText('The shares add up to €59.99, not €60.00.'),
+    ).toBeInTheDocument()
   })
 
   it('without a known code is a generic message, never the server English', async () => {

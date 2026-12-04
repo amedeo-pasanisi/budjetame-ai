@@ -218,6 +218,19 @@ export const enMessages = {
   'sharedExpenseForm.validation.contacts': 'Tick at least one contact.',
   'sharedExpenseForm.validation.tooSmall': 'The amount is too small to give everyone a cent.',
   'sharedExpenseForm.error.save': 'Could not save the shared expense.',
+  'sharedExpenseForm.payer': 'Paid by',
+  'sharedExpenseForm.split': 'Split',
+  'sharedExpenseForm.split.equal': 'Equally',
+  'sharedExpenseForm.split.typed': 'By amount',
+  'sharedExpenseForm.people.hint.typed': 'Type the share of each person it was for; leave empty whoever it was not for.',
+  'sharedExpenseForm.share': 'Share of {name}',
+  'sharedExpenseForm.share.me': 'Your share',
+  'sharedExpenseForm.shares.left': 'Left to assign: {amount}',
+  'sharedExpenseForm.myShare': 'Your share (€)',
+  'sharedExpenseForm.hint.contactPaid': "Save writes one expense of your share on {name}'s wallet.",
+  'sharedExpenseForm.validation.sharesEmpty': 'Type the share of at least one contact.',
+  'sharedExpenseForm.validation.shareInvalid': 'Each share must be an amount above zero.',
+  'sharedExpenseForm.validation.sharesSum': 'The shares add up to {sum}, not {amount}.',
 
   // -- Rule errors — a refused write, said by the code the server names it with --
   'rule.paying_wallet.missing': 'Choose the wallet you paid with.',
@@ -225,6 +238,8 @@ export const enMessages = {
   'rule.shared_expense.no_contacts': 'Choose at least one Contact wallet it was also for.',
   'rule.shared_expense.not_a_contact': 'A shared expense is split with Contact wallets only.',
   'rule.shared_expense.amount_too_small': 'The amount is too small to give everyone a cent.',
+  'rule.shared_expense.shares_sum': 'The shares add up to €{sum}, not €{amount}.',
+  'rule.shared_expense.payer_not_contact': 'Someone else who paid must be one of your Contact wallets.',
   'rule.wallet.frozen': 'One of the wallets involved is frozen: frozen wallets are read-only.',
 
   // -- Wallets screen --
@@ -878,6 +893,19 @@ export const itMessages: Record<string, string> = {
   'sharedExpenseForm.validation.contacts': 'Seleziona almeno un contatto.',
   'sharedExpenseForm.validation.tooSmall': 'L\'importo è troppo piccolo per dare un centesimo a ciascuno.',
   'sharedExpenseForm.error.save': 'Impossibile salvare la spesa condivisa.',
+  'sharedExpenseForm.payer': 'Pagata da',
+  'sharedExpenseForm.split': 'Divisione',
+  'sharedExpenseForm.split.equal': 'In parti uguali',
+  'sharedExpenseForm.split.typed': 'Per importo',
+  'sharedExpenseForm.people.hint.typed': 'Scrivi la quota di ogni persona per cui era; lascia vuoto per chi non c\'entra.',
+  'sharedExpenseForm.share': 'Quota di {name}',
+  'sharedExpenseForm.share.me': 'La tua quota',
+  'sharedExpenseForm.shares.left': 'Da assegnare: {amount}',
+  'sharedExpenseForm.myShare': 'La tua quota (€)',
+  'sharedExpenseForm.hint.contactPaid': 'Al salvataggio viene creata una sola spesa per la tua quota sul portafoglio di {name}.',
+  'sharedExpenseForm.validation.sharesEmpty': 'Scrivi la quota di almeno un contatto.',
+  'sharedExpenseForm.validation.shareInvalid': 'Ogni quota deve essere un importo maggiore di zero.',
+  'sharedExpenseForm.validation.sharesSum': 'Le quote sommano {sum}, non {amount}.',
 
   // -- Rule errors --
   'rule.paying_wallet.missing': 'Scegli il portafoglio con cui hai pagato.',
@@ -885,6 +913,8 @@ export const itMessages: Record<string, string> = {
   'rule.shared_expense.no_contacts': 'Scegli almeno un portafoglio Contatto per cui era anche la spesa.',
   'rule.shared_expense.not_a_contact': 'Una spesa condivisa si divide solo con portafogli Contatto.',
   'rule.shared_expense.amount_too_small': 'L\'importo è troppo piccolo per dare un centesimo a ciascuno.',
+  'rule.shared_expense.shares_sum': 'Le quote sommano €{sum}, non €{amount}.',
+  'rule.shared_expense.payer_not_contact': 'Chi ha pagato, se non sei tu, deve essere uno dei tuoi portafogli Contatto.',
   'rule.wallet.frozen': 'Uno dei portafogli coinvolti è congelato: i portafogli congelati sono in sola lettura.',
 
   // -- Wallets screen --

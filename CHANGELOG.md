@@ -9,6 +9,19 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Shared Expense: Shares typed one by one, and a Contact Wallet that
+  paid** (#154, ADR-0040). "By amount" ("Per importo") lets you type each
+  person's Share, leaving empty whoever it was not for; Save is refused
+  with a Field Error unless they sum exactly to the amount, and the form
+  shows what is left to assign. "Paid by" ("Pagata da") lists you and your
+  active Contact Wallets: with a Contact Wallet as payer the form asks only
+  for your own Share and its Category — no paying Wallet, no list of other
+  people — and Save writes exactly one Expense of your Share on that
+  Contact Wallet, whose Balance goes down by it. Switching "Paid by" back
+  to you finds the full form as you left it. `POST /shared-expenses` takes
+  `my_share` + `contact_shares` (typed) or `paid_by_wallet_id` (a contact
+  paid); new rule codes `shared_expense.shares_sum` and
+  `shared_expense.payer_not_contact`.
 - **Shared Expense is a fourth choice in the Transaction form** (#153,
   ADR-0040): beside Expense, Income and Transfer, "Shared expense" ("Spesa
   condivisa") enters something paid for several people in one go — the
