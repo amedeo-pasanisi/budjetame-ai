@@ -250,12 +250,19 @@ describe('correcting a Shared Expense', () => {
   })
 
   it('keeps the form open with the rule the server refused the correction for', async () => {
-    updateMock.mockRejectedValue(new ApiError('Frozen Wallets are read-only', 422))
+    updateMock.mockRejectedValue(
+      Object.assign(new ApiError('Frozen Wallets are read-only', 422), { code: 'wallet.frozen' }),
+    )
     const dialog = await openEdit('Dinner')
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
-    expect(await within(dialog).findByText('Frozen Wallets are read-only')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText(
+        'One of the wallets involved is frozen: frozen wallets are read-only.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('Frozen Wallets are read-only')).not.toBeInTheDocument()
     expect(within(dialog).getByLabelText('Amount (€)')).toHaveValue('100.00')
   })
 
@@ -303,7 +310,9 @@ describe('deleting a Shared Expense', () => {
   })
 
   it('keeps it, with the rule, when the server refuses', async () => {
-    deleteMock.mockRejectedValue(new ApiError('Frozen Wallets are read-only', 422))
+    deleteMock.mockRejectedValue(
+      Object.assign(new ApiError('Frozen Wallets are read-only', 422), { code: 'wallet.frozen' }),
+    )
     const dialog = await openEdit('Dinner')
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete shared expense' }))
@@ -311,7 +320,12 @@ describe('deleting a Shared Expense', () => {
       within(dialog).getByRole('button', { name: 'Tap again to delete it for everyone' }),
     )
 
-    expect(await within(dialog).findByText('Frozen Wallets are read-only')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText(
+        'One of the wallets involved is frozen: frozen wallets are read-only.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('Frozen Wallets are read-only')).not.toBeInTheDocument()
     expect(within(sharedExpenses()).getByText('Dinner')).toBeInTheDocument()
   })
 })

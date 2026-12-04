@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useIntl } from 'react-intl'
 
 import {
-  ApiError,
   formatLedgerDate,
   type Category,
   type DraftBundleChoices,
@@ -12,6 +11,7 @@ import {
 import { FieldError } from './FieldError'
 import { draftIsMirrorChange, draftSignedAmount } from './draftTransactions'
 import { NON_CONTACT_WALLET_TYPES, descriptionText } from './transactions'
+import { ruleErrorMessage } from './ruleErrors'
 import { fieldErrorProps, type FieldErrors } from './validation'
 
 /** True when the line leaves a Wallet of the Account's own (issue #142):
@@ -58,7 +58,8 @@ export function DraftBundleCard({
   /** Approve the bundle whole; rejects with the ApiError on a refusal. */
   onApprove: (bundleKey: string, choices: DraftBundleChoices) => Promise<void>
 }) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   const first = drafts[0]
   const ownWallets = wallets.filter(
     (wallet) => NON_CONTACT_WALLET_TYPES.includes(wallet.type) && !wallet.frozen,
@@ -75,8 +76,12 @@ export function DraftBundleCard({
   const asksWallet = !ownLines && drafts.some(needsPayingWallet)
   const expense = ownLines ? undefined : drafts.find((draft) => draft.type === 'expense')
 
+  // A replacement keeps the Wallet the Account paid with unless it picks
+  // another: the Transactions it replaces are changed in place (issue
+  // #143). Only a new bundle has to say which Wallet paid.
+  const keepsWallet = purpose === 'replacement'
   const [walletId, setWalletId] = useState(
-    ownWallets.length === 1 ? String(ownWallets[0].id) : '',
+    ownWallets.length === 1 && !keepsWallet ? String(ownWallets[0].id) : '',
   )
   const [categoryId, setCategoryId] = useState(
     expense !== undefined && expense.category_id !== null ? String(expense.category_id) : '',
@@ -119,7 +124,7 @@ export function DraftBundleCard({
 
   const handleApprove = async () => {
     const found: FieldErrors = {}
-    if (asksWallet && walletId === '') {
+    if (asksWallet && !keepsWallet && walletId === '') {
       found[walletField] = formatMessage({ id: 'txForm.validation.walletRequired' })
     }
     setErrors(found)
@@ -128,15 +133,12 @@ export function DraftBundleCard({
     setError(null)
     try {
       await onApprove(bundleKey, {
-        walletId: asksWallet ? Number(walletId) : null,
+        walletId: asksWallet && walletId !== '' ? Number(walletId) : null,
         categoryId: expense !== undefined && categoryId !== '' ? Number(categoryId) : null,
       })
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 422
-          ? err.message
-          : formatMessage({ id: 'drafts.error.approve' }),
-      )
+      // The rule that refused it, from the catalog (issue #138).
+      setError(ruleErrorMessage(intl, err, formatMessage({ id: 'drafts.error.approve' })))
       setApproving(false)
     }
   }
@@ -217,7 +219,9 @@ export function DraftBundleCard({
                 className={controlClass}
               >
                 <option value="">
-                  {formatMessage({ id: 'sharedExpenseForm.wallet.choose' })}
+                  {formatMessage({
+                    id: keepsWallet ? 'drafts.bundle.wallet.same' : 'sharedExpenseForm.wallet.choose',
+                  })}
                 </option>
                 {ownWallets.map((wallet) => (
                   <option key={wallet.id} value={wallet.id}>

@@ -287,14 +287,20 @@ describe('a bundle from a Shared Expense', () => {
   })
 
   it('keeps the card as it was, with the rule, when a line is refused', async () => {
-    approveBundleMock.mockRejectedValue(new ApiError('Frozen Wallets are read-only', 422))
+    approveBundleMock.mockRejectedValue(
+      Object.assign(new ApiError('Frozen Wallets are read-only', 422), { code: 'wallet.frozen' }),
+    )
     const block = await renderBlock()
     const [bundle] = cards(block)
     fireEvent.change(within(bundle).getByLabelText('Paid with'), { target: { value: '1' } })
 
     fireEvent.click(within(bundle).getByRole('button', { name: 'Approve' }))
 
-    expect(await within(bundle).findByText('Frozen Wallets are read-only')).toBeInTheDocument()
+    expect(
+      await within(bundle).findByText(
+        'One of the wallets involved is frozen: frozen wallets are read-only.',
+      ),
+    ).toBeInTheDocument()
     expect(cards(block)).toHaveLength(2)
     expect(lines(bundle)).toHaveLength(3)
     expect(within(bundle).getByLabelText('Paid with')).toHaveValue('1')
@@ -408,6 +414,54 @@ describe('a bundle that follows a correction or a deletion (issue #143)', () => 
         categoryId: 1,
       }),
     )
+  })
+
+  it("a payer's replacement keeps the wallet they paid with unless another is picked", async () => {
+    fetchDraftsMock.mockResolvedValue(
+      payersBundle.map((draft) => ({ ...draft, purpose: 'replacement', changed_by: 'Chiara' })),
+    )
+    approveBundleMock.mockResolvedValue([approved(2)])
+    const block = await renderBlock()
+    const [bundle] = cards(block)
+    const paidWith = within(bundle).getByLabelText('Paid with')
+
+    // Nothing to choose: the Transactions it changes already have a Wallet.
+    expect(paidWith).toHaveValue('')
+    expect(within(paidWith).getByRole('option', { name: 'Same wallet as before' })).toBeInTheDocument()
+    fireEvent.click(within(bundle).getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() =>
+      expect(approveBundleMock).toHaveBeenCalledWith('', 'shared-expense:501', {
+        walletId: null,
+        categoryId: null,
+      }),
+    )
+    expect(within(bundle).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('says the rule in Italian when the server finds no wallet to keep', async () => {
+    fetchDraftsMock.mockResolvedValue(
+      payersBundle.map((draft) => ({ ...draft, purpose: 'replacement', changed_by: 'Chiara' })),
+    )
+    approveBundleMock.mockRejectedValue(
+      Object.assign(new ApiError('Choose the Wallet you paid with', 422), {
+        code: 'paying_wallet.missing',
+      }),
+    )
+    const block = await renderBlock('it')
+    const [bundle] = cards(block)
+    expect(
+      within(within(bundle).getByLabelText('Pagata con')).getByRole('option', {
+        name: 'Stesso portafoglio di prima',
+      }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(within(bundle).getByRole('button', { name: 'Approva' }))
+
+    expect(
+      await within(bundle).findByText('Scegli il portafoglio con cui hai pagato.'),
+    ).toBeInTheDocument()
+    expect(within(bundle).queryByText('Choose the Wallet you paid with')).not.toBeInTheDocument()
   })
 
   it('a removal lists the Transactions it removes and asks for nothing', async () => {

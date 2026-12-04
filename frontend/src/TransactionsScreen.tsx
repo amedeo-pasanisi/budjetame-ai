@@ -40,6 +40,7 @@ import { draftIsForeign, draftIsMirror, draftOwnTransferLeg } from './draftTrans
 import { ImportScreen } from './ImportScreen'
 import type { ImportDraftController } from './importDraft'
 import { RecurringDefinitionModal } from './RecurringDefinitionModal'
+import { ruleErrorMessage } from './ruleErrors'
 import { TransactionModal } from './TransactionModal'
 import type { TransactionFormType, WalletTarget } from './transactionFields'
 import { useUndo } from './undoContext'
@@ -145,7 +146,8 @@ export function TransactionsScreen({
    * applied, so the shell clears it and no later render can reapply it. */
   onConsumeLedgerRequest: () => void
 }) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   const token = localStorage.getItem(TOKEN_KEY) ?? ''
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
   const [categories, setCategories] = useState<Category[] | null>(null)
@@ -772,10 +774,26 @@ export function TransactionsScreen({
           // (issue #146) is the exception: the Wallet of one's own is
           // still to pick, and the form is where.
           if (draftIsForeign(draft) && !draftIsMirror(draft)) {
-            setDraftError(error.message)
+            setDraftError(
+              ruleErrorMessage(intl, error, formatMessage({ id: 'drafts.error.approve' })),
+            )
             return
           }
-          setForm({ kind: 'approve', draft, message: error.message })
+          // A mirrored Draft is said from the catalog (issue #138):
+          // its rule, or what is left to do — pick the Wallet of one's
+          // own. A Draft of one's own Assistant keeps the ledger's
+          // message, as the Transaction form shows its own.
+          setForm({
+            kind: 'approve',
+            draft,
+            message: ruleErrorMessage(
+              intl,
+              error,
+              draftIsMirror(draft)
+                ? formatMessage({ id: 'drafts.mirror.pickWallet' })
+                : error.message,
+            ),
+          })
           return
         }
         setDraftError(formatMessage({ id: 'drafts.error.approve' }))
@@ -834,7 +852,10 @@ export function TransactionsScreen({
       .then(() => handleSharedApproved(draft))
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 422) {
-          setSharedForm({ draft, message: error.message })
+          setSharedForm({
+            draft,
+            message: ruleErrorMessage(intl, error, formatMessage({ id: 'rule.fallback' })),
+          })
           return
         }
         setDraftError(formatMessage({ id: 'drafts.error.approve' }))

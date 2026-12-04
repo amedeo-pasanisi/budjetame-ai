@@ -176,7 +176,11 @@ describe('a Draft that mirrors a Transaction another person recorded', () => {
     fireEvent.click(within(block).getByRole('button', { name: 'Approve' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'New transaction' })
-    expect(within(dialog).getByText('A destination wallet is required')).toBeInTheDocument()
+    // Not the ledger's English: what is left to do, from the catalog.
+    expect(
+      within(dialog).getByText('Choose which of your wallets this moves, then save.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('A destination wallet is required')).not.toBeInTheDocument()
     expect(within(dialog).getByLabelText('Amount (€)')).toBeDisabled()
     expect(within(dialog).getByLabelText('Date')).toBeDisabled()
     expect(within(dialog).getByRole('button', { name: 'Expense' })).toBeDisabled()

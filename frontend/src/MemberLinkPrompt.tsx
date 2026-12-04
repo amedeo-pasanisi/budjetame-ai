@@ -4,7 +4,6 @@ import { useIntl } from 'react-intl'
 import {
   ApiError,
   TOKEN_KEY,
-  apiErrorMessage,
   resolveGroupMember,
   type Group,
   type GroupMember,
@@ -12,9 +11,9 @@ import {
   type Wallet,
 } from './api'
 import { FieldError } from './FieldError'
+import { sameName } from './names'
+import { ruleErrorMessage } from './ruleErrors'
 import { fieldErrorProps, type FieldErrors } from './validation'
-
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /** The question of an unresolved Member, on the Group page under its row
  * (issue #140, ADR-0038). Joining a Group, or someone adding a Member,
@@ -48,7 +47,8 @@ export function MemberLinkPrompt({
   wallets: Wallet[]
   onChanged: (group: Group) => void
 }) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   const match =
     member.match_wallet_id === null
       ? undefined
@@ -88,9 +88,9 @@ export function MemberLinkPrompt({
       onChanged(await resolveGroupMember(token, group.id, member.id, input))
     } catch (err) {
       setError(
-        err instanceof ApiError
-          ? apiErrorMessage(err, formatMessage({ id: 'group.link.validation.taken' }), fallback)
-          : fallback,
+        err instanceof ApiError && err.status === 409
+          ? formatMessage({ id: 'group.link.validation.taken' })
+          : ruleErrorMessage(intl, err, fallback),
       )
     } finally {
       setSubmitting(false)
