@@ -1067,3 +1067,66 @@ describe('TransactionForm submit-and-validate (ADR-0029, issue #103)', () => {
     expect(screen.queryByText('Enter an amount')).not.toBeInTheDocument()
   })
 })
+
+describe('a Transaction that came from a Shared Expense (issue #143)', () => {
+  const fromShare: Transaction = {
+    ...baseTransaction,
+    shared_expense_id: 500,
+    locked_by_shared_expense: true,
+  }
+
+  it('keeps its amount and date and cannot be deleted; the rest stays mine', async () => {
+    renderForm(fromShare)
+
+    expect(screen.getByLabelText('Amount (€)')).toBeDisabled()
+    expect(screen.getByLabelText('Date')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Delete transaction' })).not.toBeInTheDocument()
+    expect(screen.getByText(/came from a shared expense/)).toBeInTheDocument()
+    const description = screen.getByLabelText(/^Description/)
+    expect(description).toBeEnabled()
+    fireEvent.change(description, { target: { value: 'My part' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(updateTransactionMock).toHaveBeenCalled())
+    expect(updateTransactionMock.mock.calls[0][2]).toMatchObject({
+      amount: '4.50',
+      date: '2026-08-01',
+      description: 'My part',
+    })
+  })
+
+  it('says so in Italian under Locale it', () => {
+    renderWithIntl(
+      <TransactionForm
+        wallets={[wallet]}
+        categories={categories}
+        recurringCosts={[]}
+        recurringIncomes={[]}
+        editing={fromShare}
+        onSaved={() => {}}
+        onDeleted={() => {}}
+        onCancel={() => {}}
+        onAddCategory={() => {}}
+        categoryToSelect={null}
+        onAddWallet={() => {}}
+        walletToSelect={null}
+        onAddRecurringCost={() => {}}
+        recurringCostToSelect={null}
+        onAddRecurringIncome={() => {}}
+        recurringIncomeToSelect={null}
+      />,
+      { locale: 'it' },
+    )
+
+    expect(screen.getByText(/viene da una spesa condivisa/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Elimina transazione' })).not.toBeInTheDocument()
+  })
+
+  it('is an ordinary one once nothing locks it', () => {
+    renderForm({ ...fromShare, locked_by_shared_expense: false })
+
+    expect(screen.getByLabelText('Amount (€)')).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Delete transaction' })).toBeInTheDocument()
+  })
+})

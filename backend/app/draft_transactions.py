@@ -72,6 +72,7 @@ def _draft_out(
         group_id=provenance.group_id if provenance is not None else None,
         group_name=provenance.group_name if provenance is not None else None,
         entered_by=entered_by,
+        changed_by=provenance.changed_by if provenance is not None else None,
         contact_member_id=draft.contact_member_id,
         contact_name=provenance.contact_name if provenance is not None else None,
         id=draft.id,
@@ -173,6 +174,9 @@ def approve_draft_bundle(
     bundle stays for completion. A bundle of another Account, a missing
     one and one already Approved answer 403, as does a foreign Wallet or
     Category. Answers the Transactions, in the bundle's order."""
+    shared_expense_id = draft_service.shared_expense_of_bundle(
+        session, account.id, payload.bundle_key
+    )
     try:
         transactions = draft_service.approve_bundle(
             session,
@@ -191,8 +195,9 @@ def approve_draft_bundle(
     ) as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
     # The Account's side of the Shared Expense is now Approved: the Group's
-    # page shows that to everyone else in it (issue #148).
-    signal.shared_expense(transactions[0].shared_expense_id)
+    # page shows that to everyone else in it (issue #148). Read before the
+    # Approve: a removal answers no Transaction to read it from (#143).
+    signal.shared_expense(shared_expense_id)
     return [
         _transaction_out(
             session,

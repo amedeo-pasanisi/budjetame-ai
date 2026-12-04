@@ -30,7 +30,14 @@ function needsPayingWallet(draft: DraftTransaction): boolean {
  * the paying Wallet (when a line leaves one) and the Category of the
  * Expense. Approve sends the bundle whole; the missing paying Wallet is a
  * Field Error on Approve only (ADR-0029), and a line the server refuses
- * leaves the card as it was, with the rule, for completion. */
+ * leaves the card as it was, with the rule, for completion.
+ *
+ * A bundle that follows a correction or a deletion of a Shared Expense the
+ * Account already Approved (issue #143) says so: a replacement lists the
+ * new lines and replaces the Account's Transactions for it on Approve; a
+ * removal lists the Transactions it removes and asks for nothing. Both
+ * name the Member who made the change — whom to talk to — and, like every
+ * bundle, have no Discard. */
 export function DraftBundleCard({
   bundleKey,
   drafts,
@@ -52,8 +59,11 @@ export function DraftBundleCard({
     (wallet) => NON_CONTACT_WALLET_TYPES.includes(wallet.type) && !wallet.frozen,
   )
   const expenseCategories = categories.filter((category) => category.type === 'expense')
-  const asksWallet = drafts.some(needsPayingWallet)
-  const expense = drafts.find((draft) => draft.type === 'expense')
+  const purpose = first.purpose ?? 'new'
+  const isRemoval = purpose === 'removal'
+  // A removal creates nothing: there is no Wallet or Category to choose.
+  const asksWallet = !isRemoval && drafts.some(needsPayingWallet)
+  const expense = isRemoval ? undefined : drafts.find((draft) => draft.type === 'expense')
 
   const [walletId, setWalletId] = useState(
     ownWallets.length === 1 ? String(ownWallets[0].id) : '',
@@ -68,6 +78,12 @@ export function DraftBundleCard({
   const walletField = `bundle-wallet-${bundleKey}`
   const categoryField = `bundle-category-${bundleKey}`
   const enteredBy = first.entered_by ?? null
+  // Whom to talk to: who entered it, or — behind a correction or a
+  // deletion — who made that change.
+  const changed = purpose !== 'new'
+  const who = changed ? (first.changed_by ?? enteredBy) : enteredBy
+  const walletName = (id: number | null) =>
+    wallets.find((wallet) => wallet.id === id)?.name ?? ''
   const description = descriptionText(first.description)
 
   const missing = (
@@ -130,6 +146,12 @@ export function DraftBundleCard({
         </span>
       </div>
 
+      {changed && (
+        <p className="mt-1 text-xs font-medium text-amber-800">
+          {formatMessage({ id: `drafts.bundle.${purpose}` })}
+        </p>
+      )}
+
       <ul
         aria-label={formatMessage({ id: 'drafts.bundle.lines' })}
         className="mt-2 space-y-1 text-sm"
@@ -138,7 +160,14 @@ export function DraftBundleCard({
           <li key={draft.id} className="flex items-center justify-between gap-2">
             <span className="min-w-0 flex-1 truncate text-slate-600">
               {formatMessage({ id: `drafts.type.${draft.type ?? 'expense'}` })}
-              {draft.type === 'transfer' ? (
+              {isRemoval ? (
+                // A Transaction of the Account's own, by its Wallets.
+                draft.type === 'transfer' ? (
+                  ` · ${walletName(draft.source_wallet_id)} → ${walletName(draft.destination_wallet_id)}`
+                ) : (
+                  ` · ${walletName(draft.wallet_id)}`
+                )
+              ) : draft.type === 'transfer' ? (
                 <>
                   {' → '}
                   {contact(draft, draft.destination_wallet_id)}
@@ -216,16 +245,19 @@ export function DraftBundleCard({
         <p className="min-w-0 text-xs text-slate-500">
           <span className="font-medium text-slate-700">
             {formatMessage({ id: 'drafts.fromGroup' }, { group: first.group_name ?? '' })}
-            {enteredBy !== null && (
+            {who !== null && (
               <>
                 {' · '}
-                {formatMessage({ id: 'drafts.enteredBy' }, { name: enteredBy })}
+                {formatMessage(
+                  { id: changed ? 'drafts.changedBy' : 'drafts.enteredBy' },
+                  { name: who },
+                )}
               </>
             )}
           </span>
           <span className="mt-0.5 block">
-            {enteredBy !== null
-              ? formatMessage({ id: 'drafts.noDiscard' }, { name: enteredBy })
+            {who !== null
+              ? formatMessage({ id: 'drafts.noDiscard' }, { name: who })
               : formatMessage({ id: 'drafts.noDiscard.unknown' })}
           </span>
         </p>

@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_account
 from app.change_signal import ChangeSignal
 from app.deps import get_session
-from app.models import Account, Group, GroupMember
+from app.models import Account, Group, GroupMember, SharedExpense
 from app.schemas import (
     GroupCreate,
     GroupOut,
@@ -360,6 +360,101 @@ def create_shared_expense(
         raise HTTPException(status_code=422, detail=str(error)) from None
     signal.group(group)
     return _group_out(session, account, group)
+
+
+def _shared_expense_or_403(
+    session: Session, group: Group, shared_expense_id: int
+) -> SharedExpense:
+    """A Shared Expense of the Group; 403 for one of another Group, a
+    missing one and a deleted one alike."""
+    try:
+        return shared_expense_service.shared_expense_or_raise(
+            session, group, shared_expense_id
+        )
+    except group_service.NotInGroup:
+        raise HTTPException(
+            status_code=403, detail="Shared Expense not found"
+        ) from None
+
+
+@router.patch(
+    "/{group_id}/shared-expenses/{shared_expense_id}", response_model=GroupOut
+)
+def correct_shared_expense(
+    group_id: int,
+    shared_expense_id: int,
+    payload: SharedExpenseCreate,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
+) -> GroupOut:
+    """Correct a Shared Expense, one's own or anyone's (issue #143): the
+    whole of it is sent, as on entering it. The caller's own Transactions
+    for it change at once; a side still pending changes by itself; an
+    Account that already Approved is proposed a replacement — or a removal
+    when it is left with no Share — and nothing in its ledger moves before
+    its own Approve (ADR-0039). `wallet_id` and `category_id` are the
+    caller's own side: the Wallet is needed when the correction makes the
+    caller the payer and there is none to keep. One database transaction;
+    status codes as on entering one. Answers the whole Group."""
+    group = _claimed_group_or_403(session, account, group_id)
+    shared_expense = _shared_expense_or_403(session, group, shared_expense_id)
+    try:
+        shared_expense_service.correct_shared_expense(
+            session,
+            account.id,
+            group,
+            shared_expense,
+            typed_shares=(
+                {share.member_id: share.amount for share in payload.shares}
+                if payload.shares is not None
+                else None
+            ),
+            **payload.model_dump(exclude={"shares"}),
+        )
+    except group_service.NotInGroup:
+        raise HTTPException(status_code=403, detail="Member not found") from None
+    except scoping.NotOwned:
+        raise HTTPException(
+            status_code=403, detail="Wallet or Category not found"
+        ) from None
+    except (
+        shared_expense_service.SharedExpenseRuleError,
+        TransactionRuleError,
+    ) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    signal.group(group)
+    return _group_out(session, account, group)
+
+
+@router.delete("/{group_id}/shared-expenses/{shared_expense_id}", status_code=204)
+def delete_shared_expense(
+    group_id: int,
+    shared_expense_id: int,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
+) -> Response:
+    """Delete a Shared Expense, one's own or anyone's (issue #143). It is
+    listed for nobody from then on. The caller's own Transactions for it
+    are removed at once, pending Drafts go by themselves, and an Account
+    that already Approved is proposed a removal it Approves (ADR-0039).
+    A frozen Wallet under the caller's own Transactions is a 422 and
+    nothing is deleted."""
+    group = _claimed_group_or_403(session, account, group_id)
+    shared_expense = _shared_expense_or_403(session, group, shared_expense_id)
+    try:
+        shared_expense_service.delete_shared_expense(
+            session, account.id, group, shared_expense
+        )
+    except group_service.NotInGroup:
+        raise HTTPException(
+            status_code=403, detail="Shared Expense not found"
+        ) from None
+    except TransactionRuleError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    signal.group(group)
+    return Response(status_code=204)
 
 
 def _invited_group_or_403(session: Session, token: str) -> Group:
