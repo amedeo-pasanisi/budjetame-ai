@@ -38,6 +38,7 @@ from app.models import (
 )
 from app.services import groups as group_service
 from app.services import shared_expenses as shared_expense_service
+from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
 
 # The scalar fields a Draft Shared Expense carries, in the wire's order.
@@ -53,7 +54,7 @@ DRAFT_FIELDS = (
 )
 
 
-class DraftSharedExpenseRuleError(Exception):
+class DraftSharedExpenseRuleError(RuleError):
     """A Draft Shared Expense cannot be written or Approved as it stands;
     the message says what is missing."""
 
@@ -81,12 +82,7 @@ class DraftSharedExpenseView:
 def _members(session: Session, group: Group) -> dict[int, GroupMember]:
     """The Group's Members by id, in Member order."""
     return {
-        member.id: member
-        for member in session.scalars(
-            select(GroupMember)
-            .where(GroupMember.group_id == group.id)
-            .order_by(GroupMember.position)
-        )
+        member.id: member for member in group_service.members_in_order(session, group)
     }
 
 
@@ -252,15 +248,25 @@ def _as_it_stands(
     which is what opens the form pre-filled."""
     view = view_of(session, account_id, draft)
     if view.group is None:
-        raise DraftSharedExpenseRuleError("Choose the Group")
+        raise DraftSharedExpenseRuleError(
+            "Choose the Group", code="draft_shared_expense.no_group"
+        )
     if draft.amount is None:
-        raise DraftSharedExpenseRuleError("Enter the amount")
+        raise DraftSharedExpenseRuleError(
+            "Enter the amount", code="draft_shared_expense.no_amount"
+        )
     if draft.date is None:
-        raise DraftSharedExpenseRuleError("Enter the date")
+        raise DraftSharedExpenseRuleError(
+            "Enter the date", code="draft_shared_expense.no_date"
+        )
     if draft.description is None or draft.description.strip() == "":
-        raise DraftSharedExpenseRuleError("Describe what was paid")
+        raise DraftSharedExpenseRuleError(
+            "Describe what was paid", code="draft_shared_expense.no_description"
+        )
     if view.payer is None:
-        raise DraftSharedExpenseRuleError("Choose who paid")
+        raise DraftSharedExpenseRuleError(
+            "Choose who paid", code="draft_shared_expense.no_payer"
+        )
     fields: dict[str, Any] = {
         "date": draft.date.isoformat(),
         "amount": draft.amount,

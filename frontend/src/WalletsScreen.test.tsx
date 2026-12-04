@@ -789,6 +789,44 @@ describe('WalletsScreen delete with Undo (ADR-0034)', () => {
     expect(within(active).queryByRole('button', { name: 'Delete wallet' })).not.toBeInTheDocument()
   })
 
+  it('a frozen Contact Wallet that stands for a Member offers no Delete and says why', async () => {
+    const linked: Wallet = {
+      ...frozenWallet,
+      name: 'Old Friend',
+      type: 'contact',
+      groups: [
+        { id: 7, name: 'Sardinia' },
+        { id: 8, name: 'Flat' },
+      ],
+    }
+    fetchWalletsMock.mockResolvedValue([...wallets, linked])
+    renderScreen()
+    const dialog = await openFrozenModal('Old Friend')
+
+    expect(within(dialog).getByRole('button', { name: 'Unfreeze wallet' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Delete wallet' })).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent(
+      'This wallet stands for a member of Sardinia, Flat: it cannot be deleted while you are in that group.',
+    )
+  })
+
+  it('says why a linked frozen Contact Wallet has no Delete in Italian under Locale it', async () => {
+    fetchWalletsMock.mockResolvedValue([
+      ...wallets,
+      { ...frozenWallet, type: 'contact', groups: [{ id: 7, name: 'Sardinia' }] },
+    ])
+    renderScreen('it')
+    await screen.findByRole('region', { name: 'Contatti' })
+    fireEvent.click(screen.getByRole('button', { name: /Portafogli congelati \(1\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Modifica Old Card' }))
+    const dialog = await screen.findByRole('dialog')
+
+    expect(within(dialog).queryByRole('button', { name: 'Elimina portafoglio' })).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent(
+      'Questo portafoglio rappresenta un membro di Sardinia: non può essere eliminato finché fai parte di quel gruppo.',
+    )
+  })
+
   it('one tap deletes: the row leaves the Frozen list, the list collapses away, and a toast names the kind and the name', async () => {
     deleteWalletMock.mockResolvedValue(frozenWallet)
     fetchWalletsMock.mockResolvedValue([...wallets, frozenWallet])

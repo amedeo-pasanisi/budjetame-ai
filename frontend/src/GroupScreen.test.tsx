@@ -15,6 +15,7 @@ import {
   fetchGroup,
   fetchWallets,
   removeGroupMember,
+  renameGroup,
   renameGroupMember,
   resolveGroupMember,
   revokeGroupInvitation,
@@ -38,6 +39,7 @@ vi.mock('./api', () => {
     fetchCategories: vi.fn(async () => []),
     fetchGroup: vi.fn(),
     addGroupMember: vi.fn(),
+    renameGroup: vi.fn(),
     renameGroupMember: vi.fn(),
     removeGroupMember: vi.fn(),
     resolveGroupMember: vi.fn(),
@@ -52,6 +54,7 @@ const fetchWalletsMock = vi.mocked(fetchWallets)
 const fetchGroupMock = vi.mocked(fetchGroup)
 const addGroupMemberMock = vi.mocked(addGroupMember)
 const renameGroupMemberMock = vi.mocked(renameGroupMember)
+const renameGroupMock = vi.mocked(renameGroup)
 const removeGroupMemberMock = vi.mocked(removeGroupMember)
 
 const createdAt = '2026-08-01T10:00:00Z'
@@ -244,6 +247,53 @@ describe('Group page (issue #139)', () => {
       ),
     ).toBeInTheDocument()
     expect(memberRows()).toHaveLength(3)
+  })
+
+  it('renames the Group, for everyone in it', async () => {
+    renameGroupMock.mockResolvedValue({ ...group, name: 'Sardinia 2026' })
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename group' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rename group' })
+    const name = within(dialog).getByLabelText('Group name')
+    expect(name).toHaveValue('Sardinia')
+    // The name is all a Group has to change: my own name in it is not asked.
+    expect(within(dialog).queryByLabelText('Your name in the group')).not.toBeInTheDocument()
+    fireEvent.change(name, { target: { value: ' Sardinia 2026 ' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(renameGroupMock).toHaveBeenCalledWith('', 7, 'Sardinia 2026'))
+    expect(await screen.findByRole('heading', { name: 'Sardinia 2026' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('refuses an empty Group name on Save and says so when the rename fails', async () => {
+    renameGroupMock.mockRejectedValue(new Error('boom'))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename group' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rename group' })
+    const name = within(dialog).getByLabelText('Group name')
+
+    fireEvent.change(name, { target: { value: '  ' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toBeInTheDocument()
+    expect(renameGroupMock).not.toHaveBeenCalled()
+
+    fireEvent.change(name, { target: { value: 'Trip' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await within(dialog).findByText('Could not rename the group.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sardinia' })).toBeInTheDocument()
+  })
+
+  it('renames the Group in Italian under Locale it', async () => {
+    renameGroupMock.mockRejectedValue(new Error('boom'))
+    renderWithIntl(<GroupScreen groupId={7} onBack={() => {}} />, { locale: 'it' })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rinomina gruppo' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rinomina gruppo' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salva' }))
+
+    expect(await within(dialog).findByText('Impossibile rinominare il gruppo.')).toBeInTheDocument()
   })
 
   it('renames a Member', async () => {

@@ -5,7 +5,6 @@ import {
   ApiError,
   TOKEN_KEY,
   addGroupMember,
-  apiErrorMessage,
   removeGroupMember,
   renameGroupMember,
   type Group,
@@ -13,6 +12,8 @@ import {
   type Wallet,
 } from './api'
 import { FieldError } from './FieldError'
+import { sameName } from './names'
+import { ruleErrorMessage } from './ruleErrors'
 import { fieldErrorProps, type FieldErrors } from './validation'
 
 type MemberFormProps = {
@@ -23,8 +24,6 @@ type MemberFormProps = {
   onRemoved: (memberId: number) => void
   onCancel: () => void
 }
-
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /** The add / edit form for a Member, hosted in MemberModal (issue #139).
  *
@@ -52,7 +51,8 @@ export function MemberForm({
   onRemoved,
   onCancel,
 }: MemberFormProps) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   const editing = member !== undefined
   const contacts = wallets.filter((wallet) => wallet.type === 'contact' && !wallet.frozen)
   // A Contact Wallet stands for one Member of a Group: the ones already
@@ -125,10 +125,12 @@ export function MemberForm({
           )
       onChanged(changed)
     } catch (err) {
+      // A taken name is the 409; a broken rule (422) is said from the
+      // catalog, never in the server's English (issue #138).
       setError(
-        err instanceof ApiError
-          ? apiErrorMessage(err, formatMessage({ id: 'memberForm.error.conflict' }), fallback)
-          : fallback,
+        err instanceof ApiError && err.status === 409
+          ? formatMessage({ id: 'memberForm.error.conflict' })
+          : ruleErrorMessage(intl, err, fallback),
       )
     } finally {
       setSubmitting(false)

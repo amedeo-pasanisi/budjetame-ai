@@ -169,7 +169,10 @@ async function renderBlock(locale?: 'it') {
   return screen.findByRole('region', { name: locale === 'it' ? 'Bozze' : 'Drafts' })
 }
 
-const refusal = (message: string) => new ApiError(message, 422)
+// A refusal as the server sends it: the English detail and the rule's
+// code, which is what the app says from its catalog (issue #138).
+const refusal = (message: string, code: string) =>
+  Object.assign(new ApiError(message, 422), { code })
 
 beforeEach(() => {
   vi.mocked(fetchWallets).mockResolvedValue(wallets)
@@ -266,14 +269,14 @@ describe('a Draft Shared Expense in the pinned Drafts block', () => {
   })
 
   it('a refused Approve opens the Shared Expense form pre-filled, and Save approves', async () => {
-    approveMock.mockRejectedValueOnce(refusal('Choose the Wallet you paid with'))
+    approveMock.mockRejectedValueOnce(refusal('Choose the Wallet you paid with', 'paying_wallet.missing'))
     const block = await renderBlock()
 
     fireEvent.click(within(block).getByRole('button', { name: 'Approve' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'New shared expense' })
     await within(dialog).findByLabelText('Amount (€)')
-    expect(within(dialog).getByText('Choose the Wallet you paid with')).toBeInTheDocument()
+    expect(within(dialog).getByText('Choose the wallet you paid with.')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Amount (€)')).toHaveValue('60.00')
     expect(within(dialog).getByLabelText('Date')).toHaveValue('2026-12-01')
     expect(within(dialog).getByLabelText('Description')).toHaveValue('Dinner')
@@ -342,13 +345,13 @@ describe('a Draft Shared Expense in the pinned Drafts block', () => {
     fetchSharedMock.mockResolvedValue([
       { ...dinner, group_id: null, group_name: null, payer_member_id: null, payer_name: null },
     ])
-    approveMock.mockRejectedValueOnce(refusal('Choose the Group'))
+    approveMock.mockRejectedValueOnce(refusal('Choose the Group', 'draft_shared_expense.no_group'))
     const block = await renderBlock()
 
     fireEvent.click(within(block).getByRole('button', { name: 'Approve' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'New shared expense' })
-    expect(within(dialog).getByText('Choose the Group')).toBeInTheDocument()
+    expect(within(dialog).getByText('Choose the group.')).toBeInTheDocument()
     const select = await within(dialog).findByLabelText('Group')
     expect(within(dialog).queryByLabelText('Amount (€)')).not.toBeInTheDocument()
     await within(dialog).findByRole('option', { name: 'Sardinia' })
@@ -400,7 +403,7 @@ describe('a Draft Shared Expense in the pinned Drafts block', () => {
       dinner,
       { ...dinner, id: 45, group_id: null, group_name: null, payer_member_id: null, payer_name: null },
     ])
-    approveMock.mockRejectedValueOnce(refusal('Choose the Group'))
+    approveMock.mockRejectedValueOnce(refusal('Choose the Group', 'draft_shared_expense.no_group'))
     const block = await renderBlock('it')
 
     const [caught, empty] = cards(block)

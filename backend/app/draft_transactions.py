@@ -21,6 +21,7 @@ from app.models import (
     DraftTransaction,
     TransactionType,
 )
+from app.rule_errors import rule_violation
 from app.schemas import (
     DraftBundleApprove,
     DraftTransactionOut,
@@ -133,7 +134,7 @@ def update_draft_transaction(
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
     except draft_service.DraftRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     return _draft_out(
         draft,
         draft_provenance(session, [draft]).get(draft.id),
@@ -153,7 +154,7 @@ def discard_draft_transaction(
     try:
         draft_service.delete_draft(session, draft)
     except draft_service.DraftRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     return Response(status_code=204)
 
 
@@ -198,7 +199,7 @@ def approve_draft_bundle(
         transaction_service.TransactionRuleError,
         draft_service.DraftRuleError,
     ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     # The Account's side of the Shared Expense is now Approved: the Group's
     # page shows that to everyone else in it (issue #148). Read before the
     # Approve: a removal answers no Transaction to read it from (#143).
@@ -249,7 +250,7 @@ def approve_draft_transaction(
         transaction_service.TransactionRuleError,
         draft_service.DraftRuleError,
     ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     # A Draft that came from a Shared Expense: this Account's side of it is
     # now Approved, which its Group sees (issue #148). Any other Draft is
     # the Account's own business and signals nobody.

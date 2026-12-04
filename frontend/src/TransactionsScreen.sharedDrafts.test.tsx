@@ -201,9 +201,12 @@ describe('a Draft that came from a Shared Expense', () => {
 
   it('shows a refused Approve in the block: the form could not fix it', async () => {
     approveMock.mockRejectedValue(
-      new ApiError(
-        'Open the Group and say which of your Contact Wallets Ame is, then Approve',
-        422,
+      Object.assign(
+        new ApiError(
+          'Open the Group and say which of your Contact Wallets Ame is, then Approve',
+          422,
+        ),
+        { code: 'draft.contact_unresolved', params: { name: 'Ame' } },
       ),
     )
     renderWithIntl(<Harness />)
@@ -215,7 +218,7 @@ describe('a Draft that came from a Shared Expense', () => {
 
     expect(
       await within(block).findByText(
-        'Open the Group and say which of your Contact Wallets Ame is, then Approve',
+        'Open the group and say which of your Contact wallets Ame is, then approve.',
       ),
     ).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

@@ -27,7 +27,7 @@ given a Wallet silently.
 import secrets
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -42,8 +42,8 @@ from app.models import (
     Wallet,
     WalletType,
 )
-from app.services import mirrors as mirror_service
 from app.services import scoping
+from app.services.rules import RuleError
 
 
 class NotInGroup(Exception):
@@ -67,7 +67,7 @@ class WalletNameTaken(Exception):
     Wallet can be created under it."""
 
 
-class GroupRuleError(Exception):
+class GroupRuleError(RuleError):
     """A Group rule was broken; the message says which."""
 
 
@@ -96,14 +96,31 @@ def claimed_group_or_raise(session: Session, account_id: int, group_id: int) -> 
     return group
 
 
+def groups_of(account_id: int) -> Select[tuple[int]]:
+    """The ids of the Groups an Account currently claims a Member in, as a
+    subquery: the one definition of "the Groups it is in"."""
+    return select(GroupMember.group_id).where(GroupMember.account_id == account_id)
+
+
+def members_in_order(session: Session, group: Group) -> list[GroupMember]:
+    """The Group's Members in Member order — the order every list shows
+    them in and the leftover cents of an equal split follow."""
+    return list(
+        session.scalars(
+            select(GroupMember)
+            .where(GroupMember.group_id == group.id)
+            .order_by(GroupMember.position)
+        )
+    )
+
+
 def list_groups(session: Session, account_id: int) -> list[tuple[Group, int]]:
     """The Groups the Account has a claim in, oldest first, each with its
     Member count."""
-    mine = select(GroupMember.group_id).where(GroupMember.account_id == account_id)
     rows = session.execute(
         select(Group, func.count(GroupMember.id))
         .join(GroupMember, GroupMember.group_id == Group.id)
-        .where(Group.id.in_(mine))
+        .where(Group.id.in_(groups_of(account_id)))
         .group_by(Group.id)
         .order_by(Group.id)
     ).all()
@@ -180,13 +197,14 @@ def group_id_of_shared_expense(session: Session, shared_expense_id: int) -> int 
 
 def accounts_sharing_a_group(session: Session, account_id: int) -> set[int]:
     """Every other Account that claims a Member in any Group `account_id`
-    is in: who sees it when the Account's claims all change at once — it is
-    deleted (issue #148)."""
-    mine = select(GroupMember.group_id).where(GroupMember.account_id == account_id)
+    is in — the one definition of "the two share a Group". It is who sees
+    it when the Account's claims or sides all change at once (its
+    deletion, a Restore: issue #148), and who its hand-recorded
+    Transactions are mirrored to (issue #146)."""
     return set(
         session.scalars(
             select(GroupMember.account_id).where(
-                GroupMember.group_id.in_(mine),
+                GroupMember.group_id.in_(groups_of(account_id)),
                 GroupMember.account_id.is_not(None),
                 GroupMember.account_id != account_id,
             )
@@ -209,6 +227,15 @@ def create_group(
     )
     session.commit()
     session.refresh(group)
+    return group
+
+
+def rename_group(session: Session, group: Group, new_name: str) -> Group:
+    """Rename the Group for everyone in it (issue #138). Group names are
+    not unique — two Accounts may each be in a "Flat" — so there is no
+    name to collide with."""
+    group.name = new_name
+    session.commit()
     return group
 
 
@@ -300,12 +327,13 @@ def _link(
 def _give_wallet_to_waiting_drafts(
     session: Session, account_id: int, member_id: int, wallet_id: int
 ) -> None:
-    """Fill in the Contact Wallet of the Account's Drafts that came from a
-    Shared Expense, touch the Member's Contact Wallet and had none: the
-    Account had not named that Wallet yet, or a Restore replaced it (issues
-    #141, #150). It is the Wallet of an Expense the Member paid and the
-    destination of a Transfer for the Member's Share in a bundle the
-    Account paid (issue #142)."""
+    """The one place a Contact Wallet reaches the Account's Drafts that
+    were waiting for it, whatever they came from: the Account had not named
+    that Wallet yet, or a Restore replaced it (issues #141, #150). For a
+    Draft from a Shared Expense it is the Wallet of an Expense the Member
+    paid and the destination of a Transfer for the Member's Share in a
+    bundle the Account paid (issue #142); a mirrored Draft has its own
+    slot for it (`mirrors.give_wallet_to_waiting_mirrors`)."""
     waiting = (
         DraftTransaction.account_id == account_id,
         DraftTransaction.origin == DraftOrigin.SHARED_EXPENSE.value,
@@ -329,10 +357,11 @@ def _give_wallet_to_waiting_drafts(
         )
         .values(destination_wallet_id=wallet_id)
     )
-    # A mirrored Draft waits for the same answer (issue #146).
-    mirror_service.give_wallet_to_waiting_drafts(
-        session, account_id, member_id, wallet_id
-    )
+    # A mirrored Draft waits for the same answer (issue #146). Imported
+    # here: the mirroring rules are built on this module.
+    from app.services import mirrors
+
+    mirrors.give_wallet_to_waiting_mirrors(session, account_id, member_id, wallet_id)
 
 
 def link_new_members(session: Session, account_id: int, group: Group) -> None:
@@ -406,9 +435,12 @@ def _pickable_wallet(
     one person. Takes the Group lock."""
     wallet = scoping.owned_or_raise(session, Wallet, account_id, wallet_id)
     if wallet.type != WalletType.CONTACT.value:
-        raise GroupRuleError("Only a Contact Wallet can stand for a Member")
+        raise GroupRuleError(
+            "Only a Contact Wallet can stand for a Member",
+            code="member.wallet_not_contact",
+        )
     if wallet.frozen:
-        raise GroupRuleError("Frozen Wallets are read-only")
+        raise GroupRuleError("Frozen Wallets are read-only", code="wallet.frozen")
     lock_group(session, group)
     already = session.scalar(
         select(MemberLink.id)
@@ -420,7 +452,10 @@ def _pickable_wallet(
         )
     )
     if already is not None:
-        raise GroupRuleError("This Contact Wallet is already a Member of the Group")
+        raise GroupRuleError(
+            "This Contact Wallet is already a Member of the Group",
+            code="member.wallet_taken",
+        )
     return wallet
 
 
@@ -479,11 +514,16 @@ def join_group(
     concerns its Member (issue #145)."""
     lock_group(session, group)
     if claims_member(session, account_id, group):
-        raise GroupRuleError("You are already a Member of this Group")
+        raise GroupRuleError(
+            "You are already a Member of this Group", code="group.already_member"
+        )
     if member_id is not None:
         member = member_or_raise(session, group, member_id)
         if member.account_id is not None:
-            raise GroupRuleError("This Member is already claimed by an Account")
+            raise GroupRuleError(
+                "This Member is already claimed by an Account",
+                code="member.already_claimed",
+            )
         member.account_id = account_id
         # One's own Member has no Contact Wallet: a link kept from an
         # earlier stay in the Group ends with the claim.
@@ -537,7 +577,9 @@ def _release_claim(session: Session, account_id: int, group_id: int) -> None:
     # those this was the last one shared, it has stopped: the mirrors still
     # pending between them go, both ways — they have no Discard, and their
     # author could no longer be asked to withdraw them.
-    mirror_service.drop_pending_between(
+    from app.services import mirrors  # built on this module
+
+    mirrors.drop_pending_between(
         session, account_id, others - accounts_sharing_a_group(session, account_id)
     )
     still_claimed = session.scalar(
@@ -588,14 +630,16 @@ def resolve_member_link(
     it is), or someone else, who gets a new Contact Wallet under `name`.
     The Member keeps its name in the Group either way."""
     if member.account_id == account_id:
-        raise GroupRuleError("Your own Member has no Contact Wallet")
+        raise GroupRuleError("Your own Member has no Contact Wallet", code="member.own")
     link = session.scalar(
         select(MemberLink).where(
             MemberLink.account_id == account_id, MemberLink.member_id == member.id
         )
     )
     if link is not None and link.wallet_id is not None:
-        raise GroupRuleError("This Member already has a Contact Wallet")
+        raise GroupRuleError(
+            "This Member already has a Contact Wallet", code="member.resolved"
+        )
     if wallet_id is not None:
         wallet = _pickable_wallet(session, account_id, group, wallet_id)
     else:
@@ -628,10 +672,9 @@ def relink_after_restore(
     and no Wallet is created for it silently. Links in a Group the Account
     is no longer in are dropped. The caller commits, with the Restore."""
     session.execute(delete(MemberLink).where(MemberLink.account_id == account_id))
-    mine = select(GroupMember.group_id).where(GroupMember.account_id == account_id)
     others = session.scalars(
         select(GroupMember).where(
-            GroupMember.group_id.in_(mine),
+            GroupMember.group_id.in_(groups_of(account_id)),
             GroupMember.account_id.is_distinct_from(account_id),
         )
     )
@@ -651,7 +694,6 @@ def groups_by_wallet(session: Session, account_id: int) -> dict[int, list[Group]
     """For each of the Account's Contact Wallets that stands for a Member,
     the Groups its person is in — only Groups the Account itself is in, so
     a Group it left says nothing. Oldest Group first."""
-    mine = select(GroupMember.group_id).where(GroupMember.account_id == account_id)
     rows = session.execute(
         select(MemberLink.wallet_id, Group)
         .join(GroupMember, GroupMember.id == MemberLink.member_id)
@@ -659,7 +701,7 @@ def groups_by_wallet(session: Session, account_id: int) -> dict[int, list[Group]
         .where(
             MemberLink.account_id == account_id,
             MemberLink.wallet_id.is_not(None),
-            Group.id.in_(mine),
+            Group.id.in_(groups_of(account_id)),
         )
         .order_by(Group.id)
     ).all()
@@ -696,29 +738,48 @@ def remove_member(session: Session, group: Group, member: GroupMember) -> None:
     stay (ADR-0038: nothing removes them). A claimed Member is not removed:
     an Account leaves by releasing its claim, and a Group must keep a
     claimer to exist for anyone. Neither is a Member with a Share or a
-    payment in any Shared Expense, deleted ones included: the Group's
-    history never loses a person (issue #141). The remaining positions are
-    left as they are — the Member order is stable."""
+    payment in a Shared Expense: what the Group shows never loses a person
+    (issue #141). A deleted Shared Expense appears in the Group for nobody
+    and so holds nobody (issue #143): its row only stays for the Accounts
+    that still have its Transactions to remove, and forgets the Member. The
+    remaining positions are left as they are — the Member order is
+    stable."""
     if member.account_id is not None:
         raise GroupRuleError(
-            "A Member claimed by an Account cannot be removed"
+            "A Member claimed by an Account cannot be removed", code="member.claimed"
         )
     lock_group(session, group)
+    named = or_(SharedExpense.payer_member_id == member.id, Share.member_id == member.id)
     in_history = session.scalar(
         select(SharedExpense.id)
         .outerjoin(Share, Share.shared_expense_id == SharedExpense.id)
         .where(
             SharedExpense.group_id == group.id,
-            or_(
-                SharedExpense.payer_member_id == member.id,
-                Share.member_id == member.id,
-            ),
+            SharedExpense.deleted_at.is_(None),
+            named,
         )
         .limit(1)
     )
     if in_history is not None:
         raise GroupRuleError(
-            "A Member with a Share or a payment in a Shared Expense cannot be removed"
+            "A Member with a Share or a payment in a Shared Expense cannot be removed",
+            code="member.in_history",
         )
+    deleted = select(SharedExpense.id).where(
+        SharedExpense.group_id == group.id, SharedExpense.deleted_at.is_not(None)
+    )
+    session.execute(
+        delete(Share).where(
+            Share.member_id == member.id, Share.shared_expense_id.in_(deleted)
+        )
+    )
+    session.execute(
+        update(SharedExpense)
+        .where(
+            SharedExpense.payer_member_id == member.id,
+            SharedExpense.deleted_at.is_not(None),
+        )
+        .values(payer_member_id=None)
+    )
     session.delete(member)
     session.commit()

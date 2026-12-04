@@ -109,6 +109,7 @@ export function WalletForm({
   const typeLabel = (type: WalletType) => formatMessage({ id: TYPE_MESSAGE_IDS[type] })
   const editing = wallet !== undefined
   const readOnly = wallet?.frozen === true
+  const standsForMember = (wallet?.groups ?? []).length > 0
   const [name, setName] = useState(wallet?.name ?? prefillName ?? '')
   const [type, setType] = useState<WalletType>(
     wallet?.type ?? (allowedTypes !== undefined && !allowedTypes.includes('checking')
@@ -398,10 +399,21 @@ export function WalletForm({
               {formatMessage({ id: 'txForm.cancel' })}
             </button>
           </div>
+          {/* A Contact Wallet that stands for a Member of a Group the
+              Account is in is never Deleted (issue #140): the reason is
+              said here, in place of a button that could only be refused. */}
+          {onDeleted !== undefined && standsForMember && (
+          <p className="border-t border-slate-100 pt-4 text-xs text-slate-500">
+            {formatMessage(
+              { id: 'walletForm.delete.member' },
+              { groups: (wallet?.groups ?? []).map((group) => group.name).join(', ') },
+            )}
+          </p>
+          )}
           {/* Delete (ADR-0034), below Unfreeze: always tappable — the
               backend says why when it refuses, instead of a greyed-out
               button leaving the user guessing. */}
-          {onDeleted !== undefined && (
+          {onDeleted !== undefined && !standsForMember && (
           <div className="border-t border-slate-100 pt-4">
             <p className="text-xs text-slate-500">
               {formatMessage({ id: 'walletForm.delete.hint' })}

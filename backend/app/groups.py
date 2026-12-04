@@ -1,5 +1,5 @@
 """Groups endpoints (issue #139, ADR-0037/0038): the Groups an Account has a
-claim in, a Group's page, and its Members — add by picking a Contact Wallet
+claim in, a Group's page and its name, and its Members — add by picking a Contact Wallet
 or by typing a name, rename, remove. Since issue #140 also the Group's
 invitation link (revoke here, preview and join under `/invitations`) and
 the answer to an unresolved Member.
@@ -16,7 +16,10 @@ are told that something changed and re-read. Creating a Group, answering
 "same person?" and opening a Group touch only the caller's own data and
 signal nobody."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.exc import IntegrityError
@@ -26,10 +29,12 @@ from app.auth import get_current_account
 from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import Account, Group, GroupMember, SharedExpense
+from app.rule_errors import rule_violation
 from app.schemas import (
     GroupCreate,
     GroupOut,
     GroupSummaryOut,
+    GroupUpdate,
     InvitationJoin,
     InvitationMemberOut,
     InvitationOut,
@@ -47,6 +52,7 @@ from app.services import groups as group_service
 from app.services import scoping
 from app.services import shared_expenses as shared_expense_service
 from app.services import wallets as wallet_service
+from app.services.rules import RuleError
 from app.services.transactions import TransactionRuleError
 
 router = APIRouter(prefix="/groups", tags=["groups"])
@@ -76,7 +82,7 @@ def _member_or_403(session: Session, group: Group, member_id: int) -> GroupMembe
         raise HTTPException(status_code=403, detail="Member not found") from None
 
 
-def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
+def group_out(session: Session, account: Account, group: Group) -> GroupOut:
     """The Group as the caller sees it. `claimed` and `is_me` are all that
     is said about who claimed a Member: the claimer's id never leaves.
     Beside each other Member goes the Balance of the caller's own Contact
@@ -112,7 +118,7 @@ def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
                 date=view.shared_expense.date.isoformat(),
                 amount=view.shared_expense.amount,
                 description=view.shared_expense.description,
-                payer_member_id=view.shared_expense.payer_member_id,
+                payer_member_id=view.payer_member_id,
                 entered_by_member_id=view.shared_expense.entered_by_member_id,
                 changed_by_member_id=view.shared_expense.changed_by_member_id,
                 shares=[
@@ -135,6 +141,40 @@ def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
             for row in shared_expense_service.group_tally(session, group, shared_expenses)
         ],
     )
+
+
+def shared_expense_fields(payload: SharedExpenseCreate) -> dict[str, Any]:
+    """What the Shared Expense form sent, as the keyword arguments of the
+    service that enters or corrects one: typed Shares become `typed_shares`,
+    Member id to Share."""
+    fields = payload.model_dump(exclude={"shares"})
+    fields["typed_shares"] = (
+        {share.member_id: share.amount for share in payload.shares}
+        if payload.shares is not None
+        else None
+    )
+    return fields
+
+
+@contextmanager
+def shared_expense_errors(
+    *,
+    member_not_found: str = "Member not found",
+    reference_not_found: str = "Wallet or Category not found",
+) -> Iterator[None]:
+    """The answers to what entering or correcting a Shared Expense may
+    raise, in one place for every handler that does (the Group's own, and
+    the Approve of a Draft Shared Expense): 403 for a Member of another
+    Group and for a foreign Wallet or Category, 422 for a broken rule —
+    with its code, when the rule names itself (issue #138)."""
+    try:
+        yield
+    except group_service.NotInGroup:
+        raise HTTPException(status_code=403, detail=member_not_found) from None
+    except scoping.NotOwned:
+        raise HTTPException(status_code=403, detail=reference_not_found) from None
+    except RuleError as error:
+        raise rule_violation(error) from None
 
 
 def _conflict(session: Session, detail: str, cause: Exception) -> None:
@@ -166,7 +206,7 @@ def create_group(
     group = group_service.create_group(
         session, account.id, name=payload.name, member_name=payload.member_name
     )
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
 
 
 @router.get("/{group_id}", response_model=GroupOut)
@@ -186,7 +226,23 @@ def read_group(
         # A Wallet took one of the names in the same instant: that Member
         # simply stays unresolved until the next read.
         session.rollback()
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
+
+
+@router.patch("/{group_id}", response_model=GroupOut)
+def rename_group(
+    group_id: int,
+    payload: GroupUpdate,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
+) -> GroupOut:
+    """Rename the Group (issue #138). Any Account in it may, and everyone
+    in it reads the new name."""
+    group = _claimed_group_or_403(session, account, group_id)
+    group_service.rename_group(session, group, payload.name)
+    signal.group(group)
+    return group_out(session, account, group)
 
 
 @router.post("/{group_id}/members", response_model=GroupOut, status_code=201)
@@ -214,7 +270,7 @@ def add_member(
         raise HTTPException(status_code=403, detail="Wallet not found") from None
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     except group_service.ContactWalletExists as cause:
         _conflict(
             session,
@@ -227,7 +283,7 @@ def add_member(
     except (group_service.MemberNameTaken, IntegrityError) as cause:
         _conflict(session, _MEMBER_NAME_TAKEN, cause)
     signal.group(group)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
 
 
 @router.patch("/{group_id}/members/{member_id}", response_model=GroupOut)
@@ -246,7 +302,7 @@ def rename_member(
     except (group_service.MemberNameTaken, IntegrityError) as cause:
         _conflict(session, _MEMBER_NAME_TAKEN, cause)
     signal.group(group)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
 
 
 @router.delete("/{group_id}/members/{member_id}", status_code=204)
@@ -264,7 +320,7 @@ def remove_member(
         group_service.remove_member(session, group, member)
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     signal.group(group)
     return Response(status_code=204)
 
@@ -295,10 +351,10 @@ def resolve_member_link(
         raise HTTPException(status_code=403, detail="Wallet not found") from None
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     except (group_service.WalletNameTaken, IntegrityError) as cause:
         _conflict(session, "A Wallet with this name already exists", cause)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
 
 
 @router.post("/{group_id}/invitation/revoke", response_model=GroupOut)
@@ -313,7 +369,7 @@ def revoke_invitation(
     group = _claimed_group_or_403(session, account, group_id)
     group_service.revoke_invitation(session, group)
     signal.group(group)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
 
 
 @router.post("/{group_id}/leave", status_code=204)
@@ -356,31 +412,12 @@ def create_shared_expense(
     foreign Wallet or Category (403) writes nothing. Answers the whole
     Group."""
     group = _claimed_group_or_403(session, account, group_id)
-    try:
+    with shared_expense_errors():
         shared_expense_service.create_shared_expense(
-            session,
-            account.id,
-            group,
-            typed_shares=(
-                {share.member_id: share.amount for share in payload.shares}
-                if payload.shares is not None
-                else None
-            ),
-            **payload.model_dump(exclude={"shares"}),
+            session, account.id, group, **shared_expense_fields(payload)
         )
-    except group_service.NotInGroup:
-        raise HTTPException(status_code=403, detail="Member not found") from None
-    except scoping.NotOwned:
-        raise HTTPException(
-            status_code=403, detail="Wallet or Category not found"
-        ) from None
-    except (
-        shared_expense_service.SharedExpenseRuleError,
-        TransactionRuleError,
-    ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
     signal.group(group)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
 
 
 def _shared_expense_or_403(
@@ -420,32 +457,12 @@ def correct_shared_expense(
     status codes as on entering one. Answers the whole Group."""
     group = _claimed_group_or_403(session, account, group_id)
     shared_expense = _shared_expense_or_403(session, group, shared_expense_id)
-    try:
+    with shared_expense_errors():
         shared_expense_service.correct_shared_expense(
-            session,
-            account.id,
-            group,
-            shared_expense,
-            typed_shares=(
-                {share.member_id: share.amount for share in payload.shares}
-                if payload.shares is not None
-                else None
-            ),
-            **payload.model_dump(exclude={"shares"}),
+            session, account.id, group, shared_expense, **shared_expense_fields(payload)
         )
-    except group_service.NotInGroup:
-        raise HTTPException(status_code=403, detail="Member not found") from None
-    except scoping.NotOwned:
-        raise HTTPException(
-            status_code=403, detail="Wallet or Category not found"
-        ) from None
-    except (
-        shared_expense_service.SharedExpenseRuleError,
-        TransactionRuleError,
-    ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
     signal.group(group)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)
 
 
 @router.delete("/{group_id}/shared-expenses/{shared_expense_id}", status_code=204)
@@ -473,7 +490,7 @@ def delete_shared_expense(
             status_code=403, detail="Shared Expense not found"
         ) from None
     except TransactionRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     signal.group(group)
     return Response(status_code=204)
 
@@ -535,8 +552,8 @@ def join_group(
         raise HTTPException(status_code=403, detail="Member not found") from None
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     except (group_service.MemberNameTaken, IntegrityError) as cause:
         _conflict(session, _MEMBER_NAME_TAKEN, cause)
     signal.group(group)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)

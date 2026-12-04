@@ -56,6 +56,7 @@ export {
   joinGroup,
   leaveGroup,
   removeGroupMember,
+  renameGroup,
   renameGroupMember,
   resolveGroupMember,
   revokeGroupInvitation,

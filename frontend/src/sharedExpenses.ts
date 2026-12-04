@@ -9,7 +9,7 @@ import type { SharedExpense } from './api/groups'
  * stays one when the amount is corrected. The Wallet and Category are the
  * Account's own and are not in a Shared Expense. */
 export function sharedExpenseAsInput(sharedExpense: SharedExpense) {
-  const toCents = (amount: string) => Math.round(Number(amount) * 100)
+  const toCents = (amount: string) => eurosToCents(Number(amount))
   const memberIds = sharedExpense.shares.map((share) => share.member_id)
   const equal = splitEqually(toCents(sharedExpense.amount), memberIds)
   const isEqual = sharedExpense.shares.every(
@@ -40,6 +40,12 @@ export function splitEqually(cents: number, memberIds: number[]): Map<number, nu
   const base = Math.floor(cents / memberIds.length)
   const rest = cents - base * memberIds.length
   return new Map(memberIds.map((id, index) => [id, base + (index < rest ? 1 : 0)]))
+}
+
+/** Euros as integer cents (`33.34` → `3334`): the one place the form and
+ * the split round, so they cannot disagree by a cent. */
+export function eurosToCents(euros: number): number {
+  return Math.round(euros * 100)
 }
 
 /** Integer cents as the wire's euro string (`3334` → `"33.34"`). */

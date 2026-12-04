@@ -227,7 +227,9 @@ export function JoinScreen({
   return (
     <Screen>
       <Card>
-        <h1 className="text-2xl font-semibold text-slate-900">Budjetame</h1>
+        <h1 className="text-2xl font-semibold text-slate-900">
+          {formatMessage({ id: 'app.brand' })}
+        </h1>
         <p className="mt-1 text-sm text-slate-500">{formatMessage({ id: 'join.title' })}</p>
         {body}
       </Card>

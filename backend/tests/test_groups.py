@@ -7,27 +7,19 @@ prefixed `groups-` and unique per test: the database is shared for the
 whole session.
 """
 
+from functools import partial
+
 from httpx import AsyncClient
 
-
-async def _register(client: AsyncClient, name: str) -> dict[str, str]:
-    """A fresh Account, as its Authorization header."""
-    response = await client.post(
-        "/auth/register",
-        json={"email": f"groups-{name}@example.com", "password": "hunter2-hunter2"},
-    )
-    assert response.status_code == 200
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+from group_helpers import (
+    add_member as _add_member,
+    join as _join,
+    create_group as _create_group,
+    register,
+)
 
 
-async def _create_group(
-    client: AsyncClient, auth: dict[str, str], name: str = "Sardinia", me: str = "Ame"
-) -> dict:
-    response = await client.post(
-        "/groups", json={"name": name, "member_name": me}, headers=auth
-    )
-    assert response.status_code == 201
-    return response.json()
+_register = partial(register, prefix="groups")
 
 
 async def _contact_wallet(client: AsyncClient, auth: dict[str, str], name: str) -> int:
@@ -417,6 +409,39 @@ async def test_an_account_with_no_claim_gets_403_on_every_group_endpoint(
         "Elsewhere"
     ]
     assert await _wallet_names(client, outsider) == ["Marco"]
+
+
+async def test_any_account_in_a_group_renames_it_for_everyone(
+    client: AsyncClient,
+) -> None:
+    ame = await _register(client, "rename-group-ame")
+    marco = await _register(client, "rename-group-marco")
+    outsider = await _register(client, "rename-group-outsider")
+    group = await _create_group(client, ame, name="Sardinia")
+    group = await _add_member(client, ame, group["id"], "Marco")
+    await _join(client, marco, group, "Marco")
+    url = f"/groups/{group['id']}"
+
+    renamed = await client.patch(url, json={"name": "  Sardinia 2026 "}, headers=marco)
+
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Sardinia 2026"
+    # Nothing else of the Group changed, and everyone in it reads the new name.
+    assert [m["name"] for m in renamed.json()["members"]] == ["Ame", "Marco"]
+    assert renamed.json()["invitation_token"] == group["invitation_token"]
+    assert (await client.get(url, headers=ame)).json()["name"] == "Sardinia 2026"
+    assert [g["name"] for g in (await client.get("/groups", headers=ame)).json()] == [
+        "Sardinia 2026"
+    ]
+
+    # An Account outside the Group cannot, and a Group needs a name.
+    assert (
+        await client.patch(url, json={"name": "Hacked"}, headers=outsider)
+    ).status_code == 403
+    assert (await client.patch(url, json={"name": "  "}, headers=ame)).status_code == 422
+    assert (await client.patch(url, json={"name": "x" * 81}, headers=ame)).status_code == 422
+    assert (await client.patch("/groups/999999999", json={"name": "No"}, headers=ame)).status_code == 403
+    assert (await client.get(url, headers=ame)).json()["name"] == "Sardinia 2026"
 
 
 async def test_no_group_response_exposes_an_account_email_or_id(

@@ -5,6 +5,7 @@ from datetime import date, datetime
 # annotation uses this alias so the class body doesn't shadow the import.
 OccurrenceDate = date
 from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import (
     Boolean,
@@ -100,6 +101,22 @@ class DraftPurpose(str, enum.Enum):
     NEW = "new"
     REPLACEMENT = "replacement"
     REMOVAL = "removal"
+
+
+# The purposes that change what the Account already has — its Transactions
+# for the same origin — rather than add to it: Approved only as a whole,
+# never Approved alone, and dropped when a Restore replaces what they would
+# change.
+DRAFT_CHANGE_PURPOSES = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
+
+# What the other side of a mirrored Transaction looks like to the Account
+# that sees it: the one fact of another ledger it may see (ADR-0037).
+# `change_pending`: a change this Account made to its half waits for the
+# other Account's Approve (issue #147).
+MirrorState = Literal["pending", "approved", "change_pending"]
+# The two Wallet fields of a mirrored Draft: one is the receiver's Contact
+# Wallet for the other person, the other its own Wallet to pick.
+MirrorWalletField = Literal["source_wallet_id", "destination_wallet_id"]
 
 
 class Account(Base):
@@ -652,9 +669,17 @@ class SharedExpense(Base):
 
     Deleting is soft (`deleted_at`): an Account that already Approved keeps
     Transactions pointing here until it Approves their removal, so the row
-    must outlive the deletion."""
+    must outlive the deletion. A deleted one holds nobody in the Group: a
+    Member it named can be removed, and it then forgets who paid — the only
+    way `payer_member_id` is ever empty (issue #143)."""
 
     __tablename__ = "shared_expenses"
+    __table_args__ = (
+        CheckConstraint(
+            "payer_member_id IS NOT NULL OR deleted_at IS NOT NULL",
+            name="ck_shared_expenses_live_has_payer",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     group_id: Mapped[int] = mapped_column(
@@ -663,7 +688,7 @@ class SharedExpense(Base):
     date: Mapped[OccurrenceDate] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     description: Mapped[str] = mapped_column(Text)
-    payer_member_id: Mapped[int] = mapped_column(
+    payer_member_id: Mapped[int | None] = mapped_column(
         ForeignKey("group_members.id"), index=True
     )
     entered_by_member_id: Mapped[int | None] = mapped_column(

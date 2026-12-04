@@ -224,12 +224,18 @@ describe('a change the other person made to a mirrored Transaction', () => {
   })
 
   it('keeps the card, with the rule, when the ledger refuses', async () => {
-    approveBundleMock.mockRejectedValue(new ApiError('This wallet is frozen', 422))
+    approveBundleMock.mockRejectedValue(
+      Object.assign(new ApiError('Frozen Wallets are read-only', 422), { code: 'wallet.frozen' }),
+    )
     const bundle = await card()
 
     fireEvent.click(within(bundle).getByRole('button', { name: 'Approve' }))
 
-    expect(await within(bundle).findByText('This wallet is frozen')).toBeInTheDocument()
+    expect(
+      await within(bundle).findByText(
+        'One of the wallets involved is frozen: frozen wallets are read-only.',
+      ),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 

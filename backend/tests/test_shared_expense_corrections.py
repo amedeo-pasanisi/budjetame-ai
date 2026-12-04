@@ -15,6 +15,7 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
+from test_mirrors import _backup_and_restore
 from test_shared_expense_bundles import _approve_bundle
 from test_shared_expenses import (
     Auth,
@@ -388,8 +389,8 @@ async def test_a_replacement_keeps_the_category_i_had_chosen(client: AsyncClient
 async def test_a_replacement_that_cannot_be_saved_writes_nothing_and_keeps_the_old_transactions(
     client: AsyncClient,
 ) -> None:
-    """Marco paid and Approved; after a correction his replacement needs
-    the paying Wallet again. Without it nothing is removed."""
+    """Marco paid and Approved; after a correction his replacement is
+    refused on a Wallet that cannot pay. Nothing of his changes by that."""
     ame, marco, group = await _trio(client, "correct-replace-refused")
     response = await client.post(
         f"/groups/{group['id']}/shared-expenses",
@@ -415,7 +416,10 @@ async def test_a_replacement_that_cannot_be_saved_writes_nothing_and_keeps_the_o
         ("transfer", "30.00", "replacement"),
     ]
 
-    refused = await _approve_bundle(client, marco, drafts)
+    marcos_group = await _read_group(client, marco, group["id"])
+    not_his_own = _member(marcos_group, "Ame")["wallet_id"]
+
+    refused = await _approve_bundle(client, marco, drafts, wallet_id=not_his_own)
 
     assert refused.status_code == 422
     assert len(await _drafts(client, marco)) == 3
@@ -604,3 +608,275 @@ async def test_a_transaction_from_a_shared_expense_keeps_its_amount_and_date_and
         "My part of the dinner",
     )
     assert (await _balances(client, ame))["Bank"] == Decimal("440.00")
+
+
+# --- A correction changes lines in place: what is mine on them stays ------------
+
+
+def _mine(transaction: dict) -> tuple:
+    """What an Account may set on a Transaction that came from a Shared
+    Expense: its Category, Description and Geographic Location."""
+    return (
+        transaction["category_id"],
+        transaction["description"],
+        transaction["latitude"],
+        transaction["longitude"],
+        transaction["place_name"],
+    )
+
+
+async def _make_it_mine(
+    client: AsyncClient, auth: Auth, transaction: dict, food: int
+) -> tuple:
+    """Set all of `_mine` on a Transaction; answers it as the ledger has it."""
+    response = await client.patch(
+        f"/transactions/{transaction['id']}",
+        json={
+            "category_id": food,
+            "description": "My part of the dinner",
+            "latitude": "39.2238",
+            "longitude": "9.1217",
+            "place_name": "Cagliari",
+        },
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    mine = _mine(response.json())
+    assert mine[:2] == (food, "My part of the dinner") and None not in mine
+    return mine
+
+
+async def test_correcting_keeps_what_i_set_on_my_own_transactions(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group, entry, bank = await _ame_paid(client, "inplace-own")
+    food = await _category(client, ame, "In place own food")
+    before = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+    (expense,) = [t for t in before.values() if t["type"] == "expense"]
+    mine = await _make_it_mine(client, ame, expense, food)
+
+    response = await _correct(client, ame, group, entry, amount="90.00")
+
+    assert response.status_code == 200, response.text
+    after = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+    # The same Transactions with the new amounts: nothing was created anew.
+    assert after.keys() == before.keys()
+    assert {t["amount"] for t in after.values() if t["type"] != "opening_balance"} == {
+        "30.00"
+    }
+    assert _mine(after[expense["id"]]) == mine
+
+
+async def test_a_correction_that_leaves_one_of_my_lines_as_it_was_does_not_touch_it(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group, entry, bank = await _ame_paid(client, "inplace-untouched")
+    before = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+
+    # Only Marco's and Chiara's Shares change: my own Expense is as it was.
+    response = await _correct(
+        client,
+        ame,
+        group,
+        entry,
+        shares={"Ame": "20.00", "Marco": "30.00", "Chiara": "10.00"},
+    )
+
+    assert response.status_code == 200, response.text
+    after = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+    assert after.keys() == before.keys()
+    (expense,) = [t for t in after.values() if t["type"] == "expense"]
+    assert expense == before[expense["id"]]
+    assert sorted(t["amount"] for t in after.values() if t["type"] == "transfer") == [
+        "10.00",
+        "30.00",
+    ]
+
+
+async def test_a_corrected_description_reaches_my_transactions_unless_i_wrote_my_own(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group, entry, bank = await _ame_paid(client, "inplace-description")
+    (expense,) = [
+        t for t in await _transactions_on(client, ame, bank) if t["type"] == "expense"
+    ]
+    renamed = await client.patch(
+        f"/transactions/{expense['id']}",
+        json={"description": "My part of the dinner"},
+        headers=ame,
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    response = await _correct(client, ame, group, entry, description="Dinner at the port")
+
+    assert response.status_code == 200, response.text
+    assert _ledger(await _transactions_on(client, ame, bank)) == [
+        ("expense", "20.00", "2026-12-01", "My part of the dinner"),
+        ("transfer", "20.00", "2026-12-01", "Dinner at the port"),
+        ("transfer", "20.00", "2026-12-01", "Dinner at the port"),
+    ]
+
+
+async def test_approving_a_replacement_keeps_what_i_set_on_the_transaction_it_replaces(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group, entry, _bank = await _ame_paid(client, "inplace-replace")
+    await _marco_approves(client, marco)
+    marcos_group = await _read_group(client, marco, group["id"])
+    ames_wallet = _member(marcos_group, "Ame")["wallet_id"]
+    food = await _category(client, marco, "In place replace food")
+    (before,) = await _transactions_on(client, marco, ames_wallet)
+    mine = await _make_it_mine(client, marco, before, food)
+
+    corrected = await _correct(client, ame, group, entry, amount="90.00")
+    assert corrected.status_code == 200, corrected.text
+    response = await _approve_bundle(client, marco, await _drafts(client, marco))
+
+    assert response.status_code == 201, response.text
+    (after,) = await _transactions_on(client, marco, ames_wallet)
+    assert (after["id"], after["amount"]) == (before["id"], "30.00")
+    assert _mine(after) == mine
+    assert [t["id"] for t in response.json()] == [before["id"]]
+
+
+async def test_a_payer_approving_a_replacement_keeps_the_wallet_they_paid_with(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group = await _trio(client, "correct-inplace-payer")
+    bank = await _wallet(client, marco, "Marco Bank", opening="300.00")
+    entered = await _enter(
+        client,
+        ame,
+        group,
+        amount="60.00",
+        payer="Marco",
+        members=["Ame", "Marco", "Chiara"],
+        wallet_id=None,
+    )
+    assert entered.status_code == 201, entered.text
+    (entry,) = entered.json()["shared_expenses"]
+    approved = await _approve_bundle(
+        client, marco, await _drafts(client, marco), wallet_id=bank
+    )
+    assert approved.status_code == 201, approved.text
+    before = sorted(t["id"] for t in approved.json())
+
+    corrected = await _correct(client, ame, group, entry, amount="90.00")
+    assert corrected.status_code == 200, corrected.text
+    # No Wallet is sent: the one Marco paid with is kept.
+    response = await _approve_bundle(client, marco, await _drafts(client, marco))
+
+    assert response.status_code == 201, response.text
+    assert sorted(t["id"] for t in response.json()) == before
+    assert _ledger(await _transactions_on(client, marco, bank)) == [
+        ("expense", "30.00", "2026-12-01", "Dinner"),
+        ("transfer", "30.00", "2026-12-01", "Dinner"),
+        ("transfer", "30.00", "2026-12-01", "Dinner"),
+    ]
+    assert (await _balances(client, marco))["Marco Bank"] == Decimal("210.00")
+
+# --- A deleted Shared Expense holds nobody in the Group --------------------------
+
+
+async def test_a_member_named_only_in_deleted_shared_expenses_can_be_removed(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group, dinner, _bank = await _ame_paid(client, "remove-deleted")
+    # Chiara, whom nobody claims, paid a taxi for Ame and Marco.
+    entered = await _enter(
+        client,
+        ame,
+        group,
+        amount="30.00",
+        payer="Chiara",
+        members=["Ame", "Marco"],
+        wallet_id=None,
+    )
+    assert entered.status_code == 201, entered.text
+    taxi = next(e for e in entered.json()["shared_expenses"] if e["id"] != dinner["id"])
+
+    async def _marco_approves_every_bundle() -> int:
+        drafts = await _drafts(client, marco)
+        keys = sorted({draft["bundle_key"] for draft in drafts})
+        for key in keys:
+            bundle = [draft for draft in drafts if draft["bundle_key"] == key]
+            response = await _approve_bundle(client, marco, bundle)
+            assert response.status_code == 201, response.text
+        return len(keys)
+
+    assert await _marco_approves_every_bundle() == 2
+    url = f"/groups/{group['id']}/members/{_member(group, 'Chiara')['id']}"
+    assert (await client.delete(url, headers=ame)).status_code == 422
+
+    assert (await _delete(client, ame, group, dinner)).status_code == 204
+    assert (await _delete(client, ame, group, taxi)).status_code == 204
+    removed = await client.delete(url, headers=ame)
+
+    assert removed.status_code == 204, removed.text
+    for auth in (ame, marco):
+        page = await _read_group(client, auth, group["id"])
+        assert [member["name"] for member in page["members"]] == ["Ame", "Marco"]
+        assert page["shared_expenses"] == []
+        assert [
+            (row["member_id"], row["other_member_id"], row["amount"])
+            for row in page["tally"]
+        ] == [(_member(group, "Ame")["id"], _member(group, "Marco")["id"], "0.00")]
+    # The removals Marco had not Approved yet are still his to Approve.
+    waiting = await _drafts(client, marco)
+    assert {draft["purpose"] for draft in waiting} == {"removal"}
+    assert await _marco_approves_every_bundle() == 2
+    assert await _drafts(client, marco) == []
+    marcos_group = await _read_group(client, marco, group["id"])
+    assert (
+        await _transactions_on(client, marco, _member(marcos_group, "Ame")["wallet_id"])
+        == []
+    )
+
+
+# --- A Restore: what was to change or go is no longer there ---------------------
+
+
+async def test_a_restore_drops_the_replacements_and_removals_proposed_to_me_and_keeps_what_is_new(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group, dinner, bank = await _ame_paid(client, "restore")
+    await _marco_approves(client, marco)
+    coffee = await _enter(
+        client, ame, group, amount="10.00", members=["Ame", "Marco"], wallet_id=bank,
+        description="Coffee",
+    )
+    assert coffee.status_code == 201, coffee.text
+    coffee = next(e for e in coffee.json()["shared_expenses"] if e["description"] == "Coffee")
+    await _marco_approves(client, marco)
+    taxi = await _enter(
+        client, ame, group, amount="30.00", members=["Ame", "Marco"], wallet_id=bank,
+        description="Taxi",
+    )
+    assert taxi.status_code == 201, taxi.text
+    # Marco Approved the dinner and the coffee; the taxi still waits. Then
+    # the dinner is corrected and the coffee deleted.
+    assert (await _correct(client, ame, group, dinner, amount="90.00")).status_code == 200
+    assert (await _delete(client, ame, group, coffee)).status_code == 204
+    assert sorted(
+        (draft["description"], draft["purpose"]) for draft in await _drafts(client, marco)
+    ) == [("Coffee", "removal"), ("Dinner", "replacement"), ("Taxi", "new")]
+    marcos_group = await _read_group(client, marco, group["id"])
+    owed = (await _balances(client, marco))["Ame"]
+    assert owed == Decimal("-25.00")
+
+    await _backup_and_restore(client, marco)
+
+    # The restored Transactions remember no Shared Expense: nothing is left
+    # for a replacement to replace or a removal to remove. What is new stays.
+    (kept,) = await _drafts(client, marco)
+    assert (kept["description"], kept["purpose"], kept["amount"]) == ("Taxi", "new", "15.00")
+    restored_group = await _read_group(client, marco, group["id"])
+    ames_wallet = _member(restored_group, "Ame")["wallet_id"]
+    assert kept["wallet_id"] == ames_wallet != _member(marcos_group, "Ame")["wallet_id"]
+    assert (await _balances(client, marco))["Ame"] == owed
+    approved = await _approve_bundle(client, marco, [kept])
+    assert approved.status_code == 201, approved.text
+    # Counted once each: the dinner and the coffee he had, and the taxi.
+    assert (await _balances(client, marco))["Ame"] == Decimal("-40.00")
+    assert await _drafts(client, marco) == []
+

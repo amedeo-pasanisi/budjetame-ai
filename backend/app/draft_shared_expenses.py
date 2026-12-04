@@ -16,8 +16,9 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_account
 from app.change_signal import ChangeSignal
 from app.deps import get_session
-from app.groups import _group_out
+from app.groups import group_out, shared_expense_errors, shared_expense_fields
 from app.models import Account, DraftSharedExpense
+from app.rule_errors import rule_violation
 from app.schemas import (
     DraftSharedExpenseApprove,
     DraftSharedExpenseOut,
@@ -28,8 +29,6 @@ from app.schemas import (
 from app.services import draft_shared_expenses as draft_service
 from app.services import groups as group_service
 from app.services import scoping
-from app.services.shared_expenses import SharedExpenseRuleError
-from app.services.transactions import TransactionRuleError
 
 router = APIRouter(prefix="/draft-shared-expenses", tags=["draft-shared-expenses"])
 
@@ -108,7 +107,7 @@ def update_draft_shared_expense(
     except (group_service.NotInGroup, scoping.NotOwned):
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
     except draft_service.DraftSharedExpenseRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     return _draft_out(draft_service.view_of(session, account.id, draft))
 
 
@@ -147,26 +146,15 @@ def approve_draft_shared_expense(
     draft = _owned_draft_or_403(session, account, draft_id)
     override = None
     if payload is not None:
-        fields = payload.model_dump(exclude={"group_id", "shares"})
-        fields["typed_shares"] = (
-            {share.member_id: share.amount for share in payload.shares}
-            if payload.shares is not None
-            else None
-        )
-        override = (payload.group_id, fields)
-    try:
+        fields = shared_expense_fields(payload)
+        override = (fields.pop("group_id"), fields)
+    with shared_expense_errors(
+        member_not_found=_REFERENCE_NOT_FOUND, reference_not_found=_REFERENCE_NOT_FOUND
+    ):
         group = draft_service.approve_draft(
             session, account.id, draft, override=override
         )
-    except (group_service.NotInGroup, scoping.NotOwned):
-        raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
-    except (
-        draft_service.DraftSharedExpenseRuleError,
-        SharedExpenseRuleError,
-        TransactionRuleError,
-    ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
     # From here on it is a Shared Expense on the Group's page of everyone
     # in it (issue #148). Until this line nobody was told anything.
     signal.group(group)
-    return _group_out(session, account, group)
+    return group_out(session, account, group)

@@ -8,28 +8,20 @@ are prefixed `tally-` and unique per test: the database is shared for the
 whole session.
 """
 
+from functools import partial
+
 from httpx import AsyncClient
+
+from group_helpers import (
+    member as _member,
+    read_group as _read_group,
+    register,
+)
 
 Auth = dict[str, str]
 
 
-async def _register(client: AsyncClient, name: str) -> Auth:
-    response = await client.post(
-        "/auth/register",
-        json={"email": f"tally-{name}@example.com", "password": "hunter2-hunter2"},
-    )
-    assert response.status_code == 200
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
-
-
-async def _read_group(client: AsyncClient, auth: Auth, group_id: int) -> dict:
-    response = await client.get(f"/groups/{group_id}", headers=auth)
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def _member(group: dict, name: str) -> dict:
-    return next(member for member in group["members"] if member["name"] == name)
+_register = partial(register, prefix="tally")
 
 
 async def _wallet(client: AsyncClient, auth: Auth, name: str) -> int:

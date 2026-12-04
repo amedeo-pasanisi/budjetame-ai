@@ -21,6 +21,7 @@ from app.models import (
     WalletType,
 )
 from app.services import scoping
+from app.services.rules import RuleError
 
 
 class WalletNameTaken(Exception):
@@ -39,7 +40,7 @@ class ContactWalletOpeningBalance(Exception):
     """Contact Wallets start at €0: money moves in and out only via Transfers."""
 
 
-class WalletNotDeletable(Exception):
+class WalletNotDeletable(RuleError):
     """A delete was refused (ADR-0034): the Wallet is active (freeze first) or
     has history — a Transaction references it. The message says which."""
 
@@ -186,7 +187,10 @@ def delete_wallet(session: Session, wallet: Wallet) -> None:
             "Only a frozen wallet can be deleted — freeze it first"
         )
     if stands_for_a_member(session, wallet):
-        raise WalletNotDeletable("This wallet stands for a Member of a Group")
+        raise WalletNotDeletable(
+            "This wallet stands for a Member of a Group",
+            code="wallet.stands_for_member",
+        )
     count = transaction_count(session, wallet)
     if count > 0:
         raise WalletNotDeletable(

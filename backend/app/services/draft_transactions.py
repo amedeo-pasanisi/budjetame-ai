@@ -22,10 +22,11 @@ from datetime import date as DateObj
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    DRAFT_CHANGE_PURPOSES,
     Category,
     DraftOrigin,
     DraftPurpose,
@@ -39,6 +40,8 @@ from app.models import (
     WalletType,
 )
 from app.services import mirrors as mirror_service
+from app.services import shared_expenses as shared_expense_service
+from app.services.rules import RuleError
 from app.services.scoping import NotOwned, owned_or_raise
 from app.services.transactions import (
     TransactionRuleError,
@@ -73,7 +76,7 @@ _REFERENCES: dict[str, Any] = {
 }
 
 
-class DraftRuleError(Exception):
+class DraftRuleError(RuleError):
     """A rule of Drafts that came from another person was broken (ADR-0039);
     the message says which."""
 
@@ -120,10 +123,10 @@ def _check_fixed_fields(
     theirs, since none travelled."""
     if mirror_service.is_mirror(draft):
         fixed: tuple[str, ...] = mirror_service.fixed_fields(session, draft)
-        message = _MIRROR_FIXED_MESSAGE
+        message, code = _MIRROR_FIXED_MESSAGE, "draft.fixed_by_mirror"
     else:
         fixed = (*_FIXED_BY_A_SHARED_EXPENSE, *also)
-        message = _FIXED_MESSAGE
+        message, code = _FIXED_MESSAGE, "draft.fixed_by_shared_expense"
     for field in fixed:
         if field not in fields:
             continue
@@ -132,7 +135,7 @@ def _check_fixed_fields(
         if field == "date":
             value = _as_day(value)
         if value != current:
-            raise DraftRuleError(message)
+            raise DraftRuleError(message, code=code)
 
 
 def _check_references(session: Session, account_id: int, fields: dict[str, Any]) -> None:
@@ -234,7 +237,8 @@ def delete_draft(session: Session, draft: DraftTransaction) -> None:
     if _is_foreign(draft):
         raise DraftRuleError(
             "A Draft that came from another person cannot be discarded: "
-            "ask them to correct or delete what they entered"
+            "ask them to correct or delete what they entered",
+            code="draft.no_discard",
         )
     session.delete(draft)
     session.commit()
@@ -280,6 +284,24 @@ def _needs_paying_wallet(draft: DraftTransaction) -> bool:
     )
 
 
+def contact_unresolved(name: str | None) -> TransactionRuleError:
+    """The refusal of an Approve that waits for the Account to say which of
+    its Contact Wallets a person is: named when the person's name is
+    known."""
+    if name is None:
+        return TransactionRuleError(
+            "Open the Group and say which of your Contact Wallets that Member "
+            "is, then Approve",
+            code="draft.contact_unresolved_unnamed",
+        )
+    return TransactionRuleError(
+        f"Open the Group and say which of your Contact Wallets {name} is, "
+        "then Approve",
+        code="draft.contact_unresolved",
+        name=name,
+    )
+
+
 def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
     """The Contact Wallet a line of a bundle touches, or
     `TransactionRuleError` while the Account has not said which of its
@@ -293,16 +315,26 @@ def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
         name = session.scalar(
             select(GroupMember.name).where(GroupMember.id == draft.contact_member_id)
         )
-        raise TransactionRuleError(
-            "Open the Group and say which of your Contact Wallets "
-            f"{name if name is not None else 'that Member'} is, then Approve"
-        )
+        raise contact_unresolved(name)
     return wallet_id
 
 
-# The purposes whose Approve removes the Transactions the Account already
-# has for the Shared Expense (issue #143).
-_TAKES_BACK = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
+def forget_changes_after_restore(session: Session, account_id: int) -> None:
+    """Drop the replacements and removals proposed to an Account whose
+    Transactions a Restore has just replaced, whatever they came from — a
+    Shared Expense or a mirrored Transaction (issues #147, #150). The
+    restored Transactions carry no tie to either (ADR-0039), so nothing is
+    left for a replacement to replace or a removal to remove: Approved, a
+    replacement would add its Transactions on top of the restored ones.
+    And a Draft with no Discard would otherwise stay for ever. What is
+    proposed as new stays: it never depended on what the ledger held. The
+    caller commits."""
+    session.execute(
+        delete(DraftTransaction).where(
+            DraftTransaction.account_id == account_id,
+            DraftTransaction.purpose.in_(DRAFT_CHANGE_PURPOSES),
+        )
+    )
 
 
 def shared_expense_of_bundle(
@@ -331,20 +363,24 @@ def approve_bundle(
 ) -> list[Transaction]:
     """Approve every Draft of one bundle — what one Shared Expense means
     for the Account — whole, in one database transaction (issue #142,
-    ADR-0039). A replacement first removes the Transactions the Account
-    already has for that Shared Expense, in the same transaction, so the
-    old and the new never stand together and a refused line removes
+    ADR-0039). A replacement changes the Transactions the Account already
+    has for that Shared Expense in place (`bring_in_line`): each keeps what
+    the Account set on it — Geographic Location, Recurring link,
+    Description, Category — a line with nothing to replace is added and a
+    Transaction no line replaces is removed, all in the same transaction,
+    so the old and the new never stand together and a refused line changes
     nothing; a removal only removes them and answers no Transaction
     (issue #143). `wallet_id` is the paying Wallet, chosen once: the Wallet of
     the payer's own Expense and the source of every Transfer; it must be
-    one of the Account's own, not a Contact Wallet. `category_id`, chosen
-    once too, goes on every Expense line (a Transfer carries none); left
-    out, each line keeps the Category set on its Draft. Every line goes
-    through the ledger's own `create_transaction`; if any is refused —
-    paying Wallet not chosen, a frozen Wallet, a Member whose Contact
-    Wallet the Account has not named — `TransactionRuleError`, nothing is
-    written and every Draft stays. A bundle that is not the Account's, or
-    already Approved, is `NotOwned`."""
+    one of the Account's own, not a Contact Wallet; a replacement sent
+    without one keeps the Wallet the Account paid with before. `category_id`,
+    chosen once too, goes on every Expense line (a Transfer carries none);
+    left out, each line keeps the Category set on its Draft. Every line is
+    judged by the ledger's own rules; if any is refused — paying Wallet not
+    chosen, a frozen Wallet, a Member whose Contact Wallet the Account has
+    not named — `TransactionRuleError`, nothing is written and every Draft
+    stays. A bundle that is not the Account's, or already Approved, is
+    `NotOwned`."""
     drafts = list(
         session.scalars(
             select(DraftTransaction)
@@ -362,22 +398,17 @@ def approve_bundle(
         # pair (issue #147): its own Transaction changes or goes.
         return mirror_service.approve_change(session, account_id, drafts)
     purpose = drafts[0].purpose
+    shared_expense_id = drafts[0].shared_expense_id
     try:
-        if purpose in _TAKES_BACK and drafts[0].shared_expense_id is not None:
-            # What the Account Approved before goes in the same step as
-            # what replaces it, or as the whole of a removal (issue #143).
-            for previous in session.scalars(
-                select(Transaction)
-                .where(
-                    Transaction.account_id == account_id,
-                    Transaction.shared_expense_id == drafts[0].shared_expense_id,
-                )
-                .order_by(Transaction.id)
-            ):
-                remove_transaction(session, previous)
-            session.flush()
+        previous: list[Transaction] = []
+        if purpose in DRAFT_CHANGE_PURPOSES and shared_expense_id is not None:
+            previous = shared_expense_service.transactions_from(
+                session, account_id, shared_expense_id
+            )
         if purpose == DraftPurpose.REMOVAL.value:
             # Its Drafts only say what is removed: nothing is created.
+            for transaction in previous:
+                remove_transaction(session, transaction)
             for draft in drafts:
                 session.delete(draft)
             session.commit()
@@ -385,11 +416,19 @@ def approve_bundle(
         paying: Wallet | None = None
         if any(_needs_paying_wallet(draft) for draft in drafts):
             if wallet_id is None:
-                raise TransactionRuleError(_PAYING_WALLET_MISSING)
+                # What the Account paid with before is its own choice, and
+                # stays (issue #143).
+                wallet_id = shared_expense_service.paying_wallet_of(session, previous)
+            if wallet_id is None:
+                raise TransactionRuleError(
+                    _PAYING_WALLET_MISSING, code="paying_wallet.missing"
+                )
             paying = owned_or_raise(session, Wallet, account_id, wallet_id)
             if paying.type == WalletType.CONTACT.value:
-                raise TransactionRuleError(_PAYING_WALLET_IS_A_CONTACT)
-        transactions = []
+                raise TransactionRuleError(
+                    _PAYING_WALLET_IS_A_CONTACT, code="paying_wallet.contact"
+                )
+        lines = []
         for draft in drafts:
             fields = _draft_as_create(draft)
             if draft.type == TransactionType.TRANSFER.value:
@@ -406,16 +445,23 @@ def approve_bundle(
                     fields["wallet_id"] = paying.id
                 if category_id is not None:
                     fields["category_id"] = category_id
-            transactions.append(
-                create_transaction(
-                    session,
-                    account_id,
-                    commit=False,
-                    shared_expense_id=draft.shared_expense_id,
-                    **fields,
+            lines.append(
+                shared_expense_service.LedgerLine(
+                    type=fields["type"],
+                    amount=fields["amount"],
+                    day=fields["date"],
+                    wallet_id=fields["wallet_id"],
+                    source_wallet_id=fields["source_wallet_id"],
+                    destination_wallet_id=fields["destination_wallet_id"],
+                    category_id=fields["category_id"],
+                    description=fields["description"],
                 )
             )
             session.delete(draft)
+        assert shared_expense_id is not None  # only a Shared Expense has bundles
+        transactions = shared_expense_service.bring_in_line(
+            session, account_id, shared_expense_id, previous, lines
+        )
         session.commit()
     except Exception:
         session.rollback()
@@ -454,17 +500,19 @@ def approve_draft(
     bundle is Approved whole, through `approve_bundle`."""
     mirrored = mirror_service.is_mirror(draft)
     if _is_foreign(draft):
-        if draft.purpose in _TAKES_BACK:
+        if draft.purpose in DRAFT_CHANGE_PURPOSES:
             # Approved alone it would add to what it is meant to replace,
             # or create what it is meant to remove (issue #143; the same
             # for a mirrored pair, issue #147).
             raise DraftRuleError(
-                "A correction or a removal is Approved as a whole, from its card"
+                "A correction or a removal is Approved as a whole, from its card",
+                code="draft.approved_whole",
             )
         if draft.shared_expense_id is not None and _needs_paying_wallet(draft):
             raise DraftRuleError(
                 "A bundle is Approved whole: choose the Wallet you paid with "
-                "and Approve it in one go"
+                "and Approve it in one go",
+                code="draft.approved_whole",
             )
         if override is not None:
             _check_fixed_fields(session, draft, override)
@@ -472,11 +520,7 @@ def approve_draft(
             # The receiver has not said yet which of its Contact Wallets
             # the person who recorded the Transaction is (issue #146).
             if getattr(draft, mirror_service.contact_slot(session, draft)) is None:
-                who = mirror_service.origin_name(session, draft) or "this person"
-                raise TransactionRuleError(
-                    "Open the Group and say which of your Contact Wallets "
-                    f"{who} is, then Approve"
-                )
+                raise contact_unresolved(mirror_service.origin_name(session, draft))
         elif draft.shared_expense_id is not None:
             _contact_wallet_or_raise(session, draft)
     fields = dict(override) if override is not None else _draft_as_create(draft)

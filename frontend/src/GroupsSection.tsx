@@ -84,7 +84,7 @@ export function GroupsSection({ onOpen }: { onOpen: (groupId: number) => void })
 
       {creating && (
         <GroupModal
-          onCreated={(group) => {
+          onSaved={(group) => {
             setCreating(false)
             onOpen(group.id)
           }}

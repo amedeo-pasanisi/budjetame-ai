@@ -15,6 +15,7 @@ database is shared for the whole session.
 import asyncio
 import itertools
 from collections.abc import AsyncIterator, Iterable
+from functools import partial
 from typing import Any
 
 import pytest
@@ -24,6 +25,15 @@ from httpx import ASGITransport, AsyncClient
 from app.main import create_app
 
 from conftest import SEED_EMAIL, SEED_PASSWORD
+
+from group_helpers import (
+    Person,
+    add_member as _add_member,
+    create_group as _create_group,
+    join as _join,
+    member as _member,
+    register_person,
+)
 
 Auth = dict[str, str]
 
@@ -79,58 +89,7 @@ async def recorded(
     app.state.engine.dispose()
 
 
-class Person:
-    """A registered Account: its Authorization header and its id — the id
-    only to compare with what the recording notifier was told."""
-
-    def __init__(self, auth: Auth, account_id: int) -> None:
-        self.auth = auth
-        self.id = account_id
-
-
-async def _register(client: AsyncClient, name: str) -> Person:
-    response = await client.post(
-        "/auth/register",
-        json={
-            "email": f"signal-{name}-{next(_UNIQUE)}@example.com",
-            "password": "hunter2-hunter2",
-        },
-    )
-    assert response.status_code == 200, response.text
-    auth = {"Authorization": f"Bearer {response.json()['access_token']}"}
-    me = await client.get("/auth/me", headers=auth)
-    return Person(auth, me.json()["id"])
-
-
-async def _create_group(client: AsyncClient, who: Person, me: str = "Ame") -> dict:
-    response = await client.post(
-        "/groups", json={"name": "Sardinia", "member_name": me}, headers=who.auth
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def _add_member(client: AsyncClient, who: Person, group_id: int, name: str) -> dict:
-    response = await client.post(
-        f"/groups/{group_id}/members", json={"name": name}, headers=who.auth
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def _member(group: dict, name: str) -> dict:
-    return next(member for member in group["members"] if member["name"] == name)
-
-
-async def _join(client: AsyncClient, who: Person, group: dict, name: str) -> dict:
-    """Join by claiming the unclaimed Member `name`."""
-    response = await client.post(
-        f"/invitations/{group['invitation_token']}/join",
-        json={"member_id": _member(group, name)["id"]},
-        headers=who.auth,
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
+_register = partial(register_person, prefix="signal")
 
 
 async def _wallet(client: AsyncClient, who: Person, name: str) -> int:
@@ -337,6 +296,28 @@ async def test_member_writes_signal_the_other_accounts_of_the_group(
     )
     assert removed.status_code == 204, removed.text
     assert notifier.take() == [{bea.id, cleo.id}]
+
+
+async def test_renaming_a_group_signals_the_other_accounts_of_the_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    await _register(client, "outsider")
+    notifier.take()
+
+    renamed = await client.patch(
+        f"/groups/{group['id']}", json={"name": "Sardinia 2026"}, headers=bea.auth
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+    # A refused rename tells nobody.
+    refused = await client.patch(
+        f"/groups/{group['id']}", json={"name": ""}, headers=bea.auth
+    )
+    assert refused.status_code == 422
+    assert notifier.take() == []
 
 
 async def test_adding_a_member_by_picking_a_contact_wallet_signals_the_others(
@@ -863,36 +844,44 @@ async def test_editing_and_undoing_a_mirrored_transaction_signal_the_other_accou
     assert notifier.take() == [{ame.id}]
 
 
-async def test_a_restore_signals_the_accounts_holding_a_mirror_of_what_it_replaced(
+async def test_a_restore_signals_the_accounts_of_its_groups_and_those_holding_a_mirror(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
+    """A Restore replaces the Account's Transactions and drops the changes
+    proposed to it: its side of every Shared Expense reads differently on
+    the Group's page of the others, and a mirror of what it replaced goes."""
     client, notifier = recorded
-    group, ame, bea, cleo = await _group_of_three(client)
-    backup = await client.get("/backup/export", headers=cleo.auth)
     xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    notifier.take()
 
-    # Cleo has mirrored nothing: her Restore is her own business.
-    restored = await client.post(
-        "/backup/restore",
-        files={"file": ("backup.xlsx", backup.content, xlsx)},
-        headers=cleo.auth,
-    )
-    assert restored.status_code == 200, restored.text
+    async def restore(who: Person) -> None:
+        backup = await client.get("/backup/export", headers=who.auth)
+        notifier.take()
+        restored = await client.post(
+            "/backup/restore",
+            files={"file": ("backup.xlsx", backup.content, xlsx)},
+            headers=who.auth,
+        )
+        assert restored.status_code == 200, restored.text
+
+    # In no Group and with nothing mirrored, a Restore is one's own business.
+    alone = await _register(client, "alone")
+    await restore(alone)
     assert notifier.take() == []
 
-    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
-    await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
-    backup = await client.get("/backup/export", headers=ame.auth)
-    notifier.take()
+    group, ame, bea, cleo = await _group_of_three(client)
+    await restore(cleo)
+    assert notifier.take() == [{ame.id, bea.id}]
 
-    restored = await client.post(
-        "/backup/restore",
-        files={"file": ("backup.xlsx", backup.content, xlsx)},
-        headers=ame.auth,
-    )
-    assert restored.status_code == 200, restored.text
-    assert notifier.take() == [{bea.id}]
+    # Ame is in a second Group too, with Dana, who also holds the pending
+    # mirror of a Transaction of hers: every one of them is told, once.
+    dana = await _register(client, "dana")
+    other = await _create_group(client, dana, me="Dana", name="Flat")
+    other = await _add_member(client, dana, other["id"], "Ame")
+    joined = await _join(client, ame, other, "Ame")
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    await _pay(client, ame, bank, _member(joined, "Dana")["wallet_id"])
+    await restore(ame)
+    assert notifier.take() == [{bea.id, cleo.id, dana.id}]
 
 
 async def test_deleting_an_account_signals_whoever_held_a_mirror_with_it(
@@ -922,6 +911,7 @@ async def test_deleting_an_account_signals_whoever_held_a_mirror_with_it(
 # Routes whose write another Account sees. Each has a test above asserting
 # exactly who it signals.
 SIGNALLING = {
+    ("PATCH", "/groups/{group_id}"),
     ("POST", "/groups/{group_id}/members"),
     ("PATCH", "/groups/{group_id}/members/{member_id}"),
     ("DELETE", "/groups/{group_id}/members/{member_id}"),

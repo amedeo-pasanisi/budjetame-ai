@@ -18,6 +18,8 @@ from app.models import (
     DraftOrigin,
     DraftPurpose,
     MirrorRole,
+    MirrorState,
+    MirrorWalletField,
     IntervalUnit,
     TransactionType,
     WalletType,
@@ -232,6 +234,15 @@ class GroupCreate(BaseModel):
 
     name: str = Field(min_length=1, max_length=80)
     member_name: str = Field(min_length=1, max_length=80)
+
+
+class GroupUpdate(BaseModel):
+    """Rename a Group (issue #138): its name is all a Group has of its own,
+    and any Account in it may change it."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
 
 
 class MemberAdd(BaseModel):
@@ -1023,7 +1034,7 @@ class TransactionOut(BaseModel):
     # key, which the client sends back when it undoes a deletion so that
     # the pair or the pending mirror is restored.
     mirror_role: MirrorRole | None = None
-    mirror_state: Literal["pending", "approved", "change_pending"] | None = None
+    mirror_state: MirrorState | None = None
     mirror_key: str | None = None
     warning: bool
     created_at: datetime
@@ -1385,7 +1396,7 @@ class DraftTransactionOut(BaseModel):
     # own to pick — the other is its Contact Wallet for that person. A
     # replacement or a removal of a mirrored Transaction (issue #147) is
     # the Account's own Transaction as it would become: nothing to pick.
-    own_wallet_field: Literal["source_wallet_id", "destination_wallet_id"] | None = None
+    own_wallet_field: MirrorWalletField | None = None
     contact_member_id: int | None = None
     contact_name: str | None = None
     created_at: datetime

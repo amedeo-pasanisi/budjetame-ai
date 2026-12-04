@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
 import {
-  ApiError,
   TOKEN_KEY,
   createSharedExpense,
   deleteSharedExpense,
@@ -15,7 +14,13 @@ import {
   type Wallet,
 } from './api'
 import { FieldError } from './FieldError'
-import { centsToAmount, sharedExpenseAsInput, splitEqually } from './sharedExpenses'
+import { ruleErrorMessage } from './ruleErrors'
+import {
+  centsToAmount,
+  eurosToCents,
+  sharedExpenseAsInput,
+  splitEqually,
+} from './sharedExpenses'
 import { NON_CONTACT_WALLET_TYPES, todayInRome } from './transactions'
 import { fieldErrorProps, parseAmount, type FieldErrors } from './validation'
 
@@ -81,7 +86,8 @@ export function SharedExpenseForm({
   onSaved,
   onCancel,
 }: SharedExpenseFormProps) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   const me = group.members.find((member) => member.is_me)
   const ownWallets = wallets.filter(
     (wallet) => NON_CONTACT_WALLET_TYPES.includes(wallet.type) && !wallet.frozen,
@@ -137,7 +143,7 @@ export function SharedExpenseForm({
   const iPaid = me !== undefined && payer?.id === me.id
   const toCents = (text: string): number | null => {
     const parsed = parseAmount(text)
-    return parsed === null ? null : Math.round(parsed * 100)
+    return parsed === null ? null : eurosToCents(parsed)
   }
   const cents = toCents(amount)
   // The Members it was for, in the Group's Member order whatever the order
@@ -261,11 +267,9 @@ export function SharedExpenseForm({
             : await createSharedExpense(token, group.id, input),
       )
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 422
-          ? err.message
-          : formatMessage({ id: 'sharedExpenseForm.error.save' }),
-      )
+      // A broken rule is said from the catalog, never in the server's
+      // English (issue #138).
+      setError(ruleErrorMessage(intl, err, formatMessage({ id: 'sharedExpenseForm.error.save' })))
     } finally {
       setSubmitting(false)
     }
@@ -285,9 +289,7 @@ export function SharedExpenseForm({
       onDeleted?.(editing.id)
     } catch (err) {
       setDeleteError(
-        err instanceof ApiError && err.status === 422
-          ? err.message
-          : formatMessage({ id: 'sharedExpenseForm.delete.error' }),
+        ruleErrorMessage(intl, err, formatMessage({ id: 'sharedExpenseForm.delete.error' })),
       )
       setSubmitting(false)
     }

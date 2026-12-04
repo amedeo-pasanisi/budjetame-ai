@@ -25,6 +25,7 @@ from app.models import (
     TransactionType,
     Wallet,
 )
+from app.services import groups as group_service
 from app.services import mirrors as mirror_service
 from app.services.backup import (
     BackupCategory,
@@ -216,14 +217,19 @@ def restore_backup(
 
     The Account's Transactions are replaced, so the mirrors of them still
     pending in other Accounts' Drafts go, and the other halves of its pairs
-    lose their counterpart (issue #146): those Accounts are read before
-    the Restore and signalled after it (issue #148)."""
+    lose their counterpart (issue #146); and its side of every Shared
+    Expense reads differently on the Group's page of everyone else in its
+    Groups — what it had Approved is no longer tied to it, the changes
+    proposed to it are dropped. All those Accounts are read before the
+    Restore and signalled after it (issue #148)."""
     content = file.file.read()
-    mirrored_to = mirror_service.counterparts(session, account.id, inbox=False)
+    affected = mirror_service.counterparts(
+        session, account.id, inbox=False
+    ) | group_service.accounts_sharing_a_group(session, account.id)
     result = restore_from_backup(
         session,
         account=account,
         content=content,
     )
-    signal.accounts(mirrored_to)
+    signal.accounts(affected)
     return result

@@ -269,7 +269,9 @@ describe('the Shared Expense form', () => {
   })
 
   it('shows the rule the server refused with in the banner, not on a field', async () => {
-    createSharedExpenseMock.mockRejectedValue(new ApiError('Frozen Wallets are read-only', 422))
+    createSharedExpenseMock.mockRejectedValue(
+      Object.assign(new ApiError('Frozen Wallets are read-only', 422), { code: 'wallet.frozen' }),
+    )
     const dialog = await openForm()
     fill(dialog, 'Amount (€)', '40')
     fill(dialog, 'Description', 'Taxi')
@@ -277,7 +279,11 @@ describe('the Shared Expense form', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
-    expect(await within(dialog).findByText('Frozen Wallets are read-only')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText(
+        'One of the wallets involved is frozen: frozen wallets are read-only.',
+      ),
+    ).toBeInTheDocument()
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
