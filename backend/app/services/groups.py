@@ -474,7 +474,9 @@ def join_group(
     `name`. An Account that already claims a Member of the Group is
     refused — it is never two people in one Group. In the same database
     transaction the Account gets a Contact Wallet for every other Member
-    whose name is free; the rest wait for its answer (ADR-0038)."""
+    whose name is free; the rest wait for its answer (ADR-0038). Then it
+    is proposed a bundle of Drafts for every Shared Expense that already
+    concerns its Member (issue #145)."""
     lock_group(session, group)
     if claims_member(session, account_id, group):
         raise GroupRuleError("You are already a Member of this Group")
@@ -495,8 +497,81 @@ def join_group(
         assert name is not None
         member = _new_member(session, group, name, account_id=account_id)
     _link_unmatched_members(session, account_id, group)
+    # A late claim (issue #145): the Shared Expenses that already name the
+    # Member reach the Account as Drafts, after its Contact Wallets exist.
+    # Imported here: the Shared Expense rules are built on this module.
+    from app.services import shared_expenses
+
+    shared_expenses.propose_history(session, group, member)
     session.commit()
     return member
+
+
+def _release_claim(session: Session, account_id: int, group_id: int) -> None:
+    """Release the Account's claim in one Group (issue #145, ADR-0037).
+    The Member stays, unclaimed, with its Shares and payments. The Account
+    loses its pending Drafts that came from the Group — a proposal it can
+    no longer see the source of — and nothing else: its Wallets and
+    Transactions are its own, and its links are kept, so that the same
+    Contact Wallets stand for the same people if it comes back. A link in
+    a Group the Account is not in says nothing by itself; it still names
+    the person while the two share another Group (`mirrors`). A Group nobody
+    claims a Member of any more is removed: that is the only way a Group
+    ends, and no Wallet or Transaction goes with it. The caller commits."""
+    session.scalar(select(Group.id).where(Group.id == group_id).with_for_update())
+    others = set(others_in_group(session, group_id, account_id))
+    session.execute(
+        update(GroupMember)
+        .where(GroupMember.group_id == group_id, GroupMember.account_id == account_id)
+        .values(account_id=None)
+    )
+    session.execute(
+        delete(DraftTransaction).where(
+            DraftTransaction.account_id == account_id,
+            DraftTransaction.shared_expense_id.in_(
+                select(SharedExpense.id).where(SharedExpense.group_id == group_id)
+            ),
+        )
+    )
+    # Mirroring lasts while two Accounts share a Group (issue #146). With
+    # those this was the last one shared, it has stopped: the mirrors still
+    # pending between them go, both ways — they have no Discard, and their
+    # author could no longer be asked to withdraw them.
+    mirror_service.drop_pending_between(
+        session, account_id, others - accounts_sharing_a_group(session, account_id)
+    )
+    still_claimed = session.scalar(
+        select(GroupMember.id)
+        .where(GroupMember.group_id == group_id, GroupMember.account_id.is_not(None))
+        .limit(1)
+    )
+    if still_claimed is None:
+        # The Shared Expenses go first: they and their Shares hold the
+        # Members with a key that refuses a Member's delete. The rest of
+        # the Group goes by the schema's cascades; Transactions that came
+        # from its Shared Expenses stay and forget them.
+        session.execute(delete(SharedExpense).where(SharedExpense.group_id == group_id))
+        session.execute(delete(Group).where(Group.id == group_id))
+
+
+def leave_group(session: Session, account_id: int, group: Group) -> None:
+    """Leave the Group by releasing one's claim (issue #145): from here on
+    the Group is as foreign to the Account as any other."""
+    _release_claim(session, account_id, group.id)
+    session.commit()
+
+
+def release_all_claims(session: Session, account_id: int) -> None:
+    """What deleting an Account means for its Groups (issue #145): every
+    claim is released as by leaving, so a Group it was the last Account of
+    is removed with it. The caller deletes the Account and commits."""
+    group_ids = session.scalars(
+        select(GroupMember.group_id)
+        .where(GroupMember.account_id == account_id)
+        .order_by(GroupMember.group_id)
+    ).all()
+    for group_id in group_ids:
+        _release_claim(session, account_id, group_id)
 
 
 def resolve_member_link(

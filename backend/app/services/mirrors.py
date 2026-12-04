@@ -38,7 +38,7 @@ from datetime import date as DateObj
 from typing import Any, Literal
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.dates import to_rome_day
@@ -106,12 +106,23 @@ def _groups_of(account_id: int) -> Any:
     return select(GroupMember.group_id).where(GroupMember.account_id == account_id)
 
 
+def _sharing_a_group_with(account_id: int) -> Any:
+    """The Accounts that currently claim a Member in a Group `account_id`
+    is in, as a subquery: who it shares a Group with (itself included)."""
+    return select(GroupMember.account_id).where(
+        GroupMember.account_id.is_not(None),
+        GroupMember.group_id.in_(_groups_of(account_id)),
+    )
+
+
 def _account_behind(session: Session, account_id: int, wallet_id: int) -> int | None:
     """The other Account a Contact Wallet stands for: the claimer of a
-    Member the Wallet is linked to, in a Group the Account itself is in —
-    which is what "the two share a Group" means here. None for a Wallet
-    that stands for nobody, for an unclaimed Member, and once the Account
-    is no longer in that Group."""
+    Member the Wallet is linked to, while the two Accounts share a Group.
+    Which Group does not matter (issue #145): the link may live in a Group
+    the Account has left — it keeps its links — as long as the two still
+    share another one, since one Wallet is one person wherever they meet
+    (ADR-0038). None for a Wallet that stands for nobody, for an unclaimed
+    Member, and once the two share no Group at all."""
     return session.scalar(
         select(GroupMember.account_id)
         .join(MemberLink, MemberLink.member_id == GroupMember.id)
@@ -120,7 +131,7 @@ def _account_behind(session: Session, account_id: int, wallet_id: int) -> int | 
             MemberLink.wallet_id == wallet_id,
             GroupMember.account_id.is_not(None),
             GroupMember.account_id != account_id,
-            GroupMember.group_id.in_(_groups_of(account_id)),
+            GroupMember.account_id.in_(_sharing_a_group_with(account_id)),
         )
         .order_by(GroupMember.id)
         .limit(1)
@@ -128,9 +139,10 @@ def _account_behind(session: Session, account_id: int, wallet_id: int) -> int | 
 
 
 def _contact_wallet_for(session: Session, account_id: int, other_account_id: int) -> int | None:
-    """The Contact Wallet that stands, for `account_id`, for the Member the
-    other Account claims in a Group they share; None while it has not said
-    which Wallet that is."""
+    """The Contact Wallet that stands, for `account_id`, for a Member the
+    other Account claims; None while it has not said which Wallet that is.
+    A link in a Group both are in comes first; failing that, one kept from
+    a Group `account_id` has left (the caller knows the two share one)."""
     return session.scalar(
         select(MemberLink.wallet_id)
         .join(GroupMember, GroupMember.id == MemberLink.member_id)
@@ -138,11 +150,44 @@ def _contact_wallet_for(session: Session, account_id: int, other_account_id: int
             MemberLink.account_id == account_id,
             MemberLink.wallet_id.is_not(None),
             GroupMember.account_id == other_account_id,
-            GroupMember.group_id.in_(_groups_of(account_id)),
         )
-        .order_by(GroupMember.id)
+        .order_by(
+            GroupMember.group_id.in_(_groups_of(account_id)).desc(), GroupMember.id
+        )
         .limit(1)
     )
+
+
+def drop_pending_between(
+    session: Session, account_id: int, other_account_ids: set[int]
+) -> None:
+    """Remove the mirrors still pending between an Account and each of the
+    others, in both directions (issue #145): the two no longer share any
+    Group, so mirroring between them has stopped, and a Draft that has no
+    Discard would be left with nobody able to correct or withdraw it
+    (ADR-0039). Approved halves stay where they are, in each one's own
+    ledger. The caller commits."""
+    if not other_account_ids:
+        return
+    pending = session.scalars(
+        select(DraftTransaction)
+        .join(Transaction, Transaction.id == DraftTransaction.mirror_transaction_id)
+        .where(
+            DraftTransaction.origin == DraftOrigin.MIRROR.value,
+            or_(
+                and_(
+                    DraftTransaction.account_id == account_id,
+                    Transaction.account_id.in_(other_account_ids),
+                ),
+                and_(
+                    DraftTransaction.account_id.in_(other_account_ids),
+                    Transaction.account_id == account_id,
+                ),
+            ),
+        )
+    ).all()
+    for draft in pending:
+        session.delete(draft)
 
 
 def _contact_slot(they_received: bool) -> WalletField:

@@ -18,6 +18,7 @@ import {
 } from './api'
 import { useDataVersion } from './api/dataVersion'
 import { GroupInvitationSection } from './GroupInvitationSection'
+import { GroupLeaveSection } from './GroupLeaveSection'
 import { MemberLinkPrompt } from './MemberLinkPrompt'
 import { MemberModal } from './MemberModal'
 import { SharedExpenseModal } from './SharedExpenseModal'
@@ -61,7 +62,11 @@ type ModalDraft = { kind: 'add' } | { kind: 'edit'; member: GroupMember }
  *
  * Since issue #143 every Shared Expense has an Edit button, whoever
  * entered it: the same modal corrects it or deletes it, and the row says
- * who last changed it when that is not who entered it. */
+ * who last changed it when that is not who entered it.
+ *
+ * Since issue #145 the page ends with Leave: the Account releases its
+ * claim and is taken back to its Wallets, where the Group is no longer
+ * listed. A Group has no Delete. */
 export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () => void }) {
   const { formatMessage } = useIntl()
   const token = localStorage.getItem(TOKEN_KEY) ?? ''
@@ -382,6 +387,8 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
           )}
 
           <GroupInvitationSection group={group} onChanged={handleChanged} />
+
+          <GroupLeaveSection group={group} onLeft={onBack} />
 
           {expenseModal !== null && (
             <SharedExpenseModal

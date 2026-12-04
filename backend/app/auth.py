@@ -200,6 +200,10 @@ def delete_me(
     the schema cascades every owned row (ondelete=CASCADE), and the JWT dies
     with the Account — a deleted Account's token and credentials stop working.
 
+    Its claims are released as by leaving each Group (issue #145): its
+    Members stay as names with their Shares and payments, and a Group it
+    was the last Account of is removed, in the same database transaction.
+
     Its Members go back to unclaimed, which the other Accounts of its Groups
     see: they are collected before the delete — afterwards nothing says
     which Groups it was in — and signalled after the commit (issue #148).
@@ -208,6 +212,7 @@ def delete_me(
     # The mirrors of its Transactions still pending elsewhere go with it,
     # and so does its half of every pair (issue #146).
     affected |= mirror_service.counterparts(session, account.id, inbox=True)
+    group_service.release_all_claims(session, account.id)
     session.delete(account)
     session.commit()
     if affected:

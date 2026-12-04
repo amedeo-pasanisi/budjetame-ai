@@ -307,6 +307,18 @@ export async function revokeGroupInvitation(token: string, groupId: number): Pro
   return (await response.json()) as Group
 }
 
+/** Leave the Group by releasing one's claim (issue #145, ADR-0037): the
+ * Member stays in the Group as a name, the caller keeps its Wallets and
+ * Transactions, loses the pending Drafts that came from the Group and gets
+ * a 403 for it from now on. The last Account to leave ends the Group. */
+export async function leaveGroup(token: string, groupId: number): Promise<void> {
+  await request(`/groups/${groupId}/leave`, {
+    method: 'POST',
+    token,
+    errorMessage: 'Could not leave group',
+  })
+}
+
 /** What the invitation link leads to. A revoked or unknown link is a 403. */
 export async function fetchGroupInvitation(
   token: string,
