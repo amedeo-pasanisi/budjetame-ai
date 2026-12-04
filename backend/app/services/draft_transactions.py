@@ -33,6 +33,7 @@ from app.models import (
     Transaction,
     Wallet,
 )
+from app.services import bundle_keys
 from app.services import mirrors as mirror_service
 from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
@@ -89,6 +90,16 @@ def _check_fixed_fields(
                 "Contact Wallet: only the Wallet of your own can be chosen",
                 code="draft.fixed_by_mirror",
             )
+
+
+def _refuse_bundle_line(draft: DraftTransaction) -> None:
+    """A line of a Shared Expense the Assistant wrote (issue #161) is
+    Approved and Discarded with its bundle, never alone."""
+    if bundle_keys.is_shared_expense(draft.bundle_key):
+        raise DraftRuleError(
+            "This Draft is part of a Shared Expense: Approve or Discard it whole",
+            code="draft.in_bundle",
+        )
 
 
 def _check_references(session: Session, account_id: int, fields: dict[str, Any]) -> None:
@@ -192,6 +203,7 @@ def delete_draft(session: Session, draft: DraftTransaction) -> None:
             "ask them to correct or delete what they entered",
             code="draft.no_discard",
         )
+    _refuse_bundle_line(draft)
     session.delete(draft)
     session.commit()
 
@@ -246,6 +258,7 @@ def approve_draft(
     other half of the one it mirrors, never mirrored back. Approving what
     one's own Assistant wrote is one's own hand, like the form: on a linked
     Contact Wallet it is mirrored, and only then."""
+    _refuse_bundle_line(draft)
     if mirror_service.is_change(draft):
         raise DraftRuleError(
             "A correction or a removal from another person is Approved as it "

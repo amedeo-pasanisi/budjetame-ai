@@ -128,12 +128,15 @@ export {
 } from './assistant'
 
 export {
+  type DraftBundleApproval,
   type DraftTransaction,
   type DraftTransactionInput,
   type DraftTransactionType,
+  approveDraftBundle,
   approveDraftChange,
   approveDraftTransaction,
   createDraftTransaction,
+  discardDraftBundle,
   discardDraftTransaction,
   fetchDraftTransactions,
   updateDraftTransaction,

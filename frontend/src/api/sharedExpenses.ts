@@ -59,7 +59,7 @@ export async function saveSharedExpense(
 
 /** The wire body: a Contact Wallet that paid carries only the user's own
  * Share and its Category; the server refuses anything more beside it. */
-function sharedExpenseBody(input: SharedExpenseInput): Record<string, unknown> {
+export function sharedExpenseBody(input: SharedExpenseInput): Record<string, unknown> {
   const common = {
     date: input.date,
     amount: input.amount,

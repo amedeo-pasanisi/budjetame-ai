@@ -163,6 +163,15 @@ export const enMessages = {
   'transactions.mirror.change_pending': 'Your change: pending on their side',
   'rule.draft.is_change': 'This is a correction or a removal: approve it as it stands from its card.',
   'rule.draft.not_a_change': 'Only a correction or a removal from another person is approved as a change.',
+  'drafts.bundle.title': 'Shared expense',
+  'drafts.bundle.lines': 'Lines',
+  'drafts.bundle.ownShare': 'your share',
+  'drafts.bundle.paidBy': 'Paid by {name}',
+  'drafts.bundle.personMissing': 'Person to choose',
+  'drafts.bundle.hint': 'Approved or discarded whole: nothing reaches anyone before Approve.',
+  'drafts.bundle.complete': 'Complete this shared expense, then save.',
+  'rule.draft.bundle_incomplete': 'This shared expense is missing an amount, a date or a person: complete it in the form.',
+  'rule.draft.in_bundle': 'This draft is part of a shared expense: approve or discard it whole.',
 
   // -- Transaction form --
   'txForm.title.edit': 'Edit transaction',
@@ -854,6 +863,15 @@ export const itMessages: Record<string, string> = {
   'transactions.mirror.change_pending': 'La tua modifica: in attesa dall\'altra parte',
   'rule.draft.is_change': 'Questa è una correzione o un\'eliminazione: approvala così com\'è dalla sua scheda.',
   'rule.draft.not_a_change': 'Solo una correzione o un\'eliminazione di un\'altra persona si approva come modifica.',
+  'drafts.bundle.title': 'Spesa condivisa',
+  'drafts.bundle.lines': 'Righe',
+  'drafts.bundle.ownShare': 'la tua quota',
+  'drafts.bundle.paidBy': 'Pagata da {name}',
+  'drafts.bundle.personMissing': 'Persona da scegliere',
+  'drafts.bundle.hint': 'Si approva o si scarta tutta insieme: nulla arriva a nessuno prima di Approva.',
+  'drafts.bundle.complete': 'Completa questa spesa condivisa, poi salva.',
+  'rule.draft.bundle_incomplete': 'A questa spesa condivisa manca un importo, una data o una persona: completala nel modulo.',
+  'rule.draft.in_bundle': 'Questa bozza fa parte di una spesa condivisa: approvala o scartala tutta insieme.',
 
   // -- Transaction form --
   'txForm.title.edit': 'Modifica transazione',

@@ -321,6 +321,7 @@ SIGNALLING: set[tuple[str, str]] = {
     ("POST", "/transactions"),
     ("DELETE", "/transactions/{transaction_id}"),
     ("POST", "/draft-transactions/{draft_id}/approve"),
+    ("POST", "/draft-transactions/bundles/{bundle_key}/approve"),
     # Edits, deletions and Undo (issue #158): cases at the bottom of
     # test_mirror_changes.py.
     ("PATCH", "/transactions/{transaction_id}"),
@@ -352,6 +353,7 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/categories/{category_id}/merge"),
     ("POST", "/draft-transactions"),
     ("DELETE", "/draft-transactions/{draft_id}"),
+    ("DELETE", "/draft-transactions/bundles/{bundle_key}"),
     ("PATCH", "/draft-transactions/{draft_id}"),
     ("POST", "/import/confirm"),
     ("POST", "/import/preview"),

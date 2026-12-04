@@ -599,6 +599,8 @@ async def test_system_prompt_carries_date_locale_and_active_names_only(
         "create_draft_transaction",
         "update_draft_transaction",
         "discard_draft_transaction",
+        "write_shared_expense_drafts",
+        "discard_shared_expense_drafts",
     ]
     assert fake.calls[0].tool_choice == "auto"
 

@@ -44,3 +44,40 @@ export function draftIsTransfer(draft: DraftTransaction): boolean {
   if (draft.type !== null) return draft.type === 'transfer'
   return draft.source_wallet_id !== null || draft.destination_wallet_id !== null
 }
+
+/** The key of the Shared Expense the Assistant wrote that the Draft is a
+ * line of (issue #161), or null: such lines are Approved and Discarded
+ * together, from one card. A mirrored Draft's key pairs it with the other
+ * person's Transaction instead and never makes a card. */
+export function draftSharedExpenseKey(draft: DraftTransaction): string | null {
+  if (draftIsMirror(draft)) return null
+  const key = draft.bundle_key ?? null
+  return key !== null && key.startsWith('shared-expense:') ? key : null
+}
+
+/** What the Drafts block lists, in the order the Drafts came: a row per
+ * Draft, but one card per Shared Expense, where its first line was. */
+export type DraftItem =
+  | { kind: 'draft'; draft: DraftTransaction }
+  | { kind: 'bundle'; key: string; drafts: DraftTransaction[] }
+
+export function draftItems(drafts: DraftTransaction[]): DraftItem[] {
+  const items: DraftItem[] = []
+  const bundles = new Map<string, DraftTransaction[]>()
+  for (const draft of drafts) {
+    const key = draftSharedExpenseKey(draft)
+    if (key === null) {
+      items.push({ kind: 'draft', draft })
+      continue
+    }
+    const lines = bundles.get(key)
+    if (lines !== undefined) {
+      lines.push(draft)
+      continue
+    }
+    const fresh = [draft]
+    bundles.set(key, fresh)
+    items.push({ kind: 'bundle', key, drafts: fresh })
+  }
+  return items
+}

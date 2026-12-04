@@ -3,8 +3,10 @@ import { useIntl } from 'react-intl'
 
 import {
   PAGE_LIMIT,
+  approveDraftBundle,
   approveDraftChange,
   approveDraftTransaction,
+  discardDraftBundle,
   discardDraftTransaction,
   exportTransactions,
   fetchCategories,
@@ -21,6 +23,7 @@ import {
   type DraftTransaction,
   type RecurringCost,
   type RecurringIncome,
+  type SharedExpenseResult,
   type Transaction,
   type TransactionFilters,
   type TransactionType,
@@ -29,8 +32,15 @@ import {
 import { useDataVersion, getDataVersion } from './api/dataVersion'
 import type { LedgerFilterRequest } from './App'
 import { CategoryModal } from './CategoryModal'
+import type { DraftBundleChoices } from './DraftBundleCard'
+import { DraftBundleModal } from './DraftBundleModal'
 import { DraftTransactionsBlock } from './DraftTransactionsBlock'
-import { draftIsChange, draftIsMirror, draftOwnTransferLeg } from './draftTransactions'
+import {
+  draftIsChange,
+  draftIsMirror,
+  draftOwnTransferLeg,
+  draftSharedExpenseKey,
+} from './draftTransactions'
 import { ImportScreen } from './ImportScreen'
 import type { ImportDraftController } from './importDraft'
 import { RecurringDefinitionModal } from './RecurringDefinitionModal'
@@ -157,6 +167,14 @@ export function TransactionsScreen({
   // stays hidden until the next reload. Empty hides the block.
   const [drafts, setDrafts] = useState<DraftTransaction[]>([])
   const [draftError, setDraftError] = useState<string | null>(null)
+  // A Shared Expense bundle whose one-tap Approve was refused (issue #161),
+  // open in the Shared Expense form.
+  const [bundleForm, setBundleForm] = useState<{
+    key: string
+    drafts: DraftTransaction[]
+    choices: DraftBundleChoices
+    message: string | null
+  } | null>(null)
   const [transactions, setTransactions] = useState<Transaction[] | null>(null)
   // The accumulated list pages one at a time: the sentinel at the bottom of
   // the list (IntersectionObserver) fetches the next page while scrolling.
@@ -840,6 +858,52 @@ export function TransactionsScreen({
     })
   }
 
+  // A Shared Expense the Assistant wrote (issue #161) is Approved whole
+  // from its card: what it wrote is in the ledger after the same reload as
+  // a Save. A 422 opens the Shared Expense form pre-filled from the lines
+  // and the card's choices, the rule in its banner, its Save going back
+  // through this Approve with the form's payload. Any other refusal stays
+  // on the card (the promise rejects).
+  const bundleLines = (key: string) =>
+    drafts.filter((draft) => draftSharedExpenseKey(draft) === key)
+  const handleBundleWritten = (key: string, result: SharedExpenseResult) => {
+    setBundleForm(null)
+    setDrafts((current) => current.filter((draft) => draftSharedExpenseKey(draft) !== key))
+    handleWritten(result.warning)
+  }
+  const handleApproveBundle = async (key: string, choices: DraftBundleChoices) => {
+    setDraftError(null)
+    try {
+      handleBundleWritten(key, await approveDraftBundle(token, key, choices))
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 422) {
+        setBundleForm({
+          key,
+          drafts: bundleLines(key),
+          choices,
+          message: ruleErrorMessage(intl, error, formatMessage({ id: 'drafts.bundle.complete' })),
+        })
+        return
+      }
+      throw error
+    }
+  }
+
+  // Discard of a bundle: every line goes at once, as a row's Discard.
+  const handleDiscardBundle = (key: string) => {
+    setDraftError(null)
+    const lines = bundleLines(key)
+    setDrafts((current) => current.filter((draft) => draftSharedExpenseKey(draft) !== key))
+    discardDraftBundle(token, key).catch(() => {
+      setDrafts((current) =>
+        [...current.filter((draft) => draftSharedExpenseKey(draft) !== key), ...lines].sort(
+          (a, b) => a.id - b.id,
+        ),
+      )
+      setDraftError(formatMessage({ id: 'drafts.error.discard' }))
+    })
+  }
+
   // An Undo brought a Transaction back (ADR-0031): the ledger reloads so
   // it shows under its original date. `reload` is read through a ref so
   // only a new restore — never a re-render — triggers the reload.
@@ -1223,6 +1287,8 @@ export function TransactionsScreen({
               onApprove={handleApproveDraft}
               onEdit={handleEditDraft}
               onDiscard={handleDiscardDraft}
+              onApproveBundle={handleApproveBundle}
+              onDiscardBundle={handleDiscardBundle}
             />
           )}
 
@@ -1364,6 +1430,20 @@ export function TransactionsScreen({
           recurringCostToSelect={recurringCostToSelect}
           onAddRecurringIncome={() => setRecurringIncomeModalOpen(true)}
           recurringIncomeToSelect={recurringIncomeToSelect}
+        />
+      )}
+
+      {bundleForm !== null && wallets !== null && categories !== null && (
+        <DraftBundleModal
+          key={bundleForm.key}
+          drafts={bundleForm.drafts}
+          wallets={wallets}
+          categories={categories}
+          message={bundleForm.message}
+          choices={bundleForm.choices}
+          save={(input) => approveDraftBundle(token, bundleForm.key, { sharedExpense: input })}
+          onSaved={(result) => handleBundleWritten(bundleForm.key, result)}
+          onClose={() => setBundleForm(null)}
         />
       )}
 

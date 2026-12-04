@@ -21,6 +21,7 @@ from app.config import settings
 from app.contact_links import invitations_router as contact_invitations_router
 from app.contact_links import router as contact_links_router
 from app.dashboard import router as dashboard_router
+from app.draft_bundles import router as draft_bundles_router
 from app.draft_transactions import router as draft_transactions_router
 from app.db import check_connection, create_db_engine
 from app.google_auth import GoogleIdTokenVerifier, GoogleVerifier
@@ -123,6 +124,7 @@ def create_app(
     app.include_router(recurring_incomes_router)
     app.include_router(backup_router)
     app.include_router(assistant_settings_router)
+    app.include_router(draft_bundles_router)
     app.include_router(draft_transactions_router)
     app.include_router(assistant_models_router)
     app.include_router(assistant_router)

@@ -9,6 +9,25 @@ here and on GitHub Releases.
 
 ### Added
 
+- **The Assistant records a Shared Expense** (#161, ADR-0040). "I paid 60
+  for dinner with Chicca and Marco" becomes the Draft Transactions the
+  Shared Expense form would write — your Share as an Expense and a
+  Transfer to each Contact Wallet, split equally unless you say amounts,
+  or, when a contact paid, one Expense of your Share on their Contact
+  Wallet — pinned as one card ("Shared expense" / "Spesa condivisa") that
+  lists the lines and asks once for the Wallet you paid with and the
+  Category of your Share, with one Approve and one Discard for the whole.
+  Approve writes every Transaction or none, through the form's own Save,
+  and only then mirrors the lines on linked Contact Wallets; a card that
+  cannot be saved (a person still to choose, a frozen Wallet) opens the
+  Shared Expense form pre-filled. A name on more than one Contact Wallet
+  leaves that person open and makes the Assistant ask its one question;
+  a correction rewrites the whole Shared Expense. New Assistant tools
+  `write_shared_expense_drafts` / `discard_shared_expense_drafts`; new
+  routes `POST /draft-transactions/bundles/{key}/approve` (answers like
+  `POST /shared-expenses`) and `DELETE /draft-transactions/bundles/{key}`;
+  a line of such a bundle is refused alone by the single Draft Approve and
+  Discard (`draft.in_bundle`).
 - **Correcting or deleting a mirrored Transaction reaches the other side**
   (#158, ADR-0039). While the other person's mirror is still a Draft, an
   edit of the amount, the date or — when it travelled — the Description

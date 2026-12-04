@@ -15,6 +15,14 @@ it (the ids its earlier `create_draft_transaction` results carry, plus the
 ones created this turn). Update and discard refuse any other id with a tool
 error pointing at the Transactions tab.
 
+Something paid for several people (issue #161) is written by two more
+tools as one bundle of Draft Transactions — what the Shared Expense form
+would write, sharing one `bundle_key` (`app.services.draft_bundles`) — and
+rewritten or discarded whole; the bundles the conversation may change are
+read off the transcript the same way, by their key. The people are the
+Account's own Contact Wallets: nothing about the Accounts behind them is
+in the prompt.
+
 Tool-input hygiene, learned from the prototype (#122): a model without
 strict schemas sends ids as strings, "None" for null, "1,20" for an amount
 and omits keys, so every input is normalised before validation; and a
@@ -87,9 +95,11 @@ from app.models import (
     RecurringIncome,
     Wallet,
 )
+from app.services import draft_bundles as bundle_service
 from app.services import draft_transactions as draft_service
 from app.services.assistant_settings import assistant_key_for
 from app.services.scoping import NotOwned
+from app.services.shared_expenses import SharedExpenseRuleError
 
 # What the server itself answers, keyed by the Account's Locale (CONTEXT.md:
 # every client formats and speaks in the Locale; a server-written reply too).
@@ -331,7 +341,15 @@ Rules:
 - Paying a recurring cost (e.g. rent) is an expense linked to that recurring cost, with its amount when the user gives none. Receiving a recurring income (e.g. salary) is an income linked to that recurring income.
 - Corrections ("no, it was 35", "the lunch was 14") update the matching Draft of this conversation; "forget it", "lascia stare", "scrap that" discard it. Never touch Drafts you did not create in this conversation.
 - Keep the description short: what the user said the movement was (shop, thing), in the user's words.
-- Your written reply lists each Draft you created or changed as one line: type, amount, date, wallet, category, link; mark missing fields as missing."""
+- Your written reply lists each Draft you created or changed as one line: type, amount, date, wallet, category, link; mark missing fields as missing.
+
+Shared expenses (something paid for several people, e.g. "I paid 60 for dinner with Chicca and Marco", "Marco paid the pizza for the three of us"):
+- Write it with write_shared_expense_drafts, never with create_draft_transaction. The people are contact wallets (type contact); "me", "I", "us" includes the user.
+- When the user paid: amount is the total, wallet_id the user's own wallet it was paid with (null unless named), contact_wallet_ids the contact wallets it was also for, include_me false only when the user says it was not for them. When a contact paid: paid_by_wallet_id is that contact wallet, amount the total, contact_wallet_ids everyone else it was for (the payer too when they shared it), wallet_id null.
+- Split equally unless the user says amounts: then my_share is the user's own amount (null when not for the user) and contact_shares one amount per contact_wallet_ids entry, in the same order.
+- category_id is the category of the user's own share. If a person's name matches more than one contact wallet, still write it with that entry null in contact_wallet_ids, then ask one short question to pick.
+- Corrections rewrite the whole shared expense: call write_shared_expense_drafts again with its bundle and every field; "scrap that" calls discard_shared_expense_drafts.
+- Your reply sums it up in one line: who paid, the total, who it was for and each share."""
 
 
 # --- The tools ----------------------------------------------------------------
@@ -375,6 +393,39 @@ LIST_TOOL = "list_draft_transactions"
 CREATE_TOOL = "create_draft_transaction"
 UPDATE_TOOL = "update_draft_transaction"
 DISCARD_TOOL = "discard_draft_transaction"
+WRITE_SHARED_TOOL = "write_shared_expense_drafts"
+DISCARD_SHARED_TOOL = "discard_shared_expense_drafts"
+
+# A Shared Expense (issue #161): what the Shared Expense form asks, every
+# field required and nullable like the Draft fields.
+_SHARED_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
+    "bundle": _nullable(
+        "string", "The bundle of a shared expense of this conversation to rewrite; null for a new one"
+    ),
+    "amount": _nullable("number", "The total paid, in EUR"),
+    "date": _nullable("string", "YYYY-MM-DD"),
+    "description": _nullable("string", "Short free text"),
+    "paid_by_wallet_id": _nullable(
+        "integer", "The contact wallet that paid; null when the user paid"
+    ),
+    "wallet_id": _nullable("integer", "The user's own wallet it was paid with, when the user paid"),
+    "category_id": _nullable("integer", "Expense category of the user's own share"),
+    "contact_wallet_ids": {
+        "type": "array",
+        "items": {"type": ["integer", "null"]},
+        "description": "Contact wallets it was also for; null for a person not yet resolved",
+    },
+    "include_me": {
+        "type": ["boolean", "null"],
+        "description": "Whether it was also for the user (default true)",
+    },
+    "my_share": _nullable("number", "The user's own typed share; null for an equal split"),
+    "contact_shares": {
+        "type": ["array", "null"],
+        "items": {"type": "number"},
+        "description": "Typed shares, one per contact_wallet_ids entry; null for an equal split",
+    },
+}
 
 TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
@@ -406,6 +457,23 @@ TOOLS: tuple[ToolSpec, ...] = (
         name=DISCARD_TOOL,
         description="Remove a Draft of this conversation.",
         input_schema=_object_schema({"id": {"type": "integer", "description": "Draft id"}}),
+    ),
+    ToolSpec(
+        name=WRITE_SHARED_TOOL,
+        description=(
+            "Write a shared expense as the Drafts the Shared Expense form would write, one "
+            "bundle approved whole: the user's own share as an expense and a transfer to each "
+            "contact wallet, or one expense on the contact wallet that paid. With bundle, "
+            "rewrites that shared expense of this conversation."
+        ),
+        input_schema=_object_schema(_SHARED_FIELD_SCHEMAS),
+    ),
+    ToolSpec(
+        name=DISCARD_SHARED_TOOL,
+        description="Remove a shared expense of this conversation, all its Drafts at once.",
+        input_schema=_object_schema(
+            {"bundle": {"type": "string", "description": "The shared expense's bundle"}}
+        ),
     ),
 )
 
@@ -572,7 +640,153 @@ def validate_draft(
     return out
 
 
+def _shared_id(catalog: Catalog, name: str, value: object, *, contact: bool) -> int | None:
+    """One Wallet id of a shared expense, checked against the catalogue: a
+    Contact Wallet where a person is meant, one of the user's own where
+    the paying Wallet is."""
+    value = None if _is_nullish(value) else _as_id(value)
+    if value is None:
+        return None
+    wallet_id = _require_int(name, value)
+    wallet = catalog.wallet(wallet_id)
+    if wallet is None:
+        raise ToolError(
+            f"{name} {wallet_id} is not one of the user's active wallets listed in the "
+            f"prompt; use a listed id or null"
+        )
+    if contact and wallet.type != "contact":
+        raise ToolError(
+            f'{name} {wallet_id} ("{wallet.name}") is not a contact wallet: people are '
+            "contact wallets; use a contact wallet id or null"
+        )
+    if not contact and wallet.type == "contact":
+        raise ToolError(
+            f'{name} {wallet_id} ("{wallet.name}") is a contact wallet: the user pays with '
+            "one of their own wallets; use paid_by_wallet_id when the contact paid, or null"
+        )
+    return wallet_id
+
+
+def validate_shared(catalog: Catalog, raw: dict[str, Any]) -> dict[str, Any]:
+    """A shared expense's tool input, cleaned and checked against the
+    catalogue and itself, as `draft_bundles.write_bundle` keyword
+    arguments (but `bundle_key`). Every message names what to change, as
+    for a Draft (#122). Raises `ToolError`."""
+    def money(value: object) -> Decimal:
+        # "1,20" as for a Draft's amount (#122).
+        if isinstance(value, str):
+            value = value.strip().replace(",", ".")
+        return _parse_amount(value)
+
+    amount = raw.get("amount")
+    out: dict[str, Any] = {
+        "amount": None if _is_nullish(amount) else money(amount),
+        "date": None if _is_nullish(raw.get("date")) else _parse_day(raw.get("date")),
+        "description": None,
+        "paid_by_wallet_id": _shared_id(
+            catalog, "paid_by_wallet_id", raw.get("paid_by_wallet_id"), contact=True
+        ),
+        "wallet_id": _shared_id(catalog, "wallet_id", raw.get("wallet_id"), contact=False),
+        "category_id": None,
+        "include_me": raw.get("include_me") is not False,
+        "my_share": None,
+        "contact_shares": None,
+    }
+    description = raw.get("description")
+    if not _is_nullish(description):
+        out["description"] = str(description).strip()[:_MAX_DESCRIPTION] or None
+    category_id = raw.get("category_id")
+    category_id = None if _is_nullish(category_id) else _as_id(category_id)
+    if category_id is not None:
+        category = catalog.category(_require_int("category_id", category_id))
+        if category is None or category.type != "expense":
+            raise ToolError(
+                f"category_id {category_id} is not one of the user's expense categories "
+                "listed in the prompt; use a listed expense category or null"
+            )
+        out["category_id"] = category.id
+
+    people = raw.get("contact_wallet_ids")
+    if people is None:
+        people = []
+    if not isinstance(people, list):
+        raise ToolError("contact_wallet_ids must be a list of contact wallet ids (null entries allowed)")
+    contacts = [
+        _shared_id(catalog, "contact_wallet_ids entry", person, contact=True) for person in people
+    ]
+    known = [c for c in contacts if c is not None]
+    if len(known) != len(set(known)):
+        raise ToolError("a contact wallet appears twice in contact_wallet_ids; list each once")
+    out["contact_wallet_ids"] = contacts
+
+    if out["paid_by_wallet_id"] is not None:
+        if out["wallet_id"] is not None:
+            raise ToolError(
+                "when a contact paid, the user paid with no wallet of theirs; leave wallet_id null"
+            )
+    elif not contacts:
+        raise ToolError(
+            "a shared expense the user paid is also for at least one contact wallet; "
+            "list them in contact_wallet_ids"
+        )
+
+    shares = raw.get("contact_shares")
+    my_share = raw.get("my_share")
+    if out["paid_by_wallet_id"] is not None:
+        if not _is_nullish(my_share):
+            out["my_share"] = money(my_share)
+        elif out["amount"] is not None and out["amount"] * 100 < 1 + len(contacts):
+            raise ToolError("the amount is too small to give everyone a cent")
+        return out
+    if _is_nullish(shares):
+        if not _is_nullish(my_share):
+            raise ToolError(
+                "my_share goes with contact_shares (typed shares); leave my_share null for an "
+                "equal split"
+            )
+        people_count = len(contacts) + (1 if out["include_me"] else 0)
+        if out["amount"] is not None and out["amount"] * 100 < people_count:
+            raise ToolError("the amount is too small to give everyone a cent")
+        return out
+    if not isinstance(shares, list) or len(shares) != len(contacts):
+        raise ToolError(
+            "contact_shares has one amount per contact_wallet_ids entry, in the same order; "
+            "leave it null for an equal split"
+        )
+    out["contact_shares"] = [money(share) for share in shares]
+    out["my_share"] = None if _is_nullish(my_share) else money(my_share)
+    total = sum(out["contact_shares"], out["my_share"] or Decimal("0.00"))
+    if out["amount"] is None:
+        out["amount"] = total
+    elif total != out["amount"]:
+        raise ToolError(
+            f"the shares sum to {total} but the amount is {out['amount']}; make them sum "
+            "exactly, or leave contact_shares and my_share null for an equal split"
+        )
+    return out
+
+
 # --- The conversation: which Drafts this transcript may change -----------------
+
+
+def _results_of(transcript: Sequence[Message], tool: str, key: str) -> list[object]:
+    """The `key` of every successful result of `tool` in the transcript."""
+    calls: dict[str, str] = {}
+    found: list[object] = []
+    for message in transcript:
+        for block in message.content:
+            if isinstance(block, ToolCallBlock):
+                calls[block.id] = block.name
+            elif isinstance(block, ToolResultBlock) and not block.is_error:
+                if calls.get(block.tool_call_id) != tool:
+                    continue
+                try:
+                    payload = json.loads(block.content)
+                except ValueError:
+                    continue
+                if isinstance(payload, dict):
+                    found.append(payload.get(key))
+    return found
 
 
 def draft_ids_in_transcript(transcript: Sequence[Message]) -> set[int]:
@@ -580,22 +794,22 @@ def draft_ids_in_transcript(transcript: Sequence[Message]) -> set[int]:
     the `id` of every successful `create_draft_transaction` result. The
     transcript is the client's, so a forged id can only ever name one of
     the Account's own Drafts (ownership is checked at use)."""
-    calls: dict[str, str] = {}
-    ids: set[int] = set()
-    for message in transcript:
-        for block in message.content:
-            if isinstance(block, ToolCallBlock):
-                calls[block.id] = block.name
-            elif isinstance(block, ToolResultBlock) and not block.is_error:
-                if calls.get(block.tool_call_id) != CREATE_TOOL:
-                    continue
-                try:
-                    payload = json.loads(block.content)
-                except ValueError:
-                    continue
-                if isinstance(payload, dict) and isinstance(payload.get("id"), int):
-                    ids.add(payload["id"])
-    return ids
+    return {
+        value
+        for value in _results_of(transcript, CREATE_TOOL, "id")
+        if isinstance(value, int) and not isinstance(value, bool)
+    }
+
+
+def bundle_keys_in_transcript(transcript: Sequence[Message]) -> set[str]:
+    """The shared expenses the open conversation wrote (issue #161): the
+    `bundle` of every successful `write_shared_expense_drafts` result. A
+    forged key can only name one of the Account's own bundles."""
+    return {
+        value
+        for value in _results_of(transcript, WRITE_SHARED_TOOL, "bundle")
+        if isinstance(value, str)
+    }
 
 
 def _draft_payload(draft: DraftTransaction) -> dict[str, Any]:
@@ -647,6 +861,7 @@ class AccountTools:
     account_id: int
     catalog: Catalog
     conversation_ids: set[int] = field(default_factory=set)
+    conversation_bundles: set[str] = field(default_factory=set)
 
     def call(self, name: str, raw_input: dict[str, Any]) -> Any:
         if INVALID_TOOL_INPUT_KEY in raw_input:
@@ -665,6 +880,10 @@ class AccountTools:
             return self._update(raw_input)
         if name == DISCARD_TOOL:
             return self._discard(raw_input)
+        if name == WRITE_SHARED_TOOL:
+            return self._write_shared(raw_input)
+        if name == DISCARD_SHARED_TOOL:
+            return self._discard_shared(raw_input)
         raise ToolError(f"unknown tool {name!r}; the tools are {', '.join(t.name for t in TOOLS)}")
 
     def _list(self) -> list[dict[str, Any]]:
@@ -733,6 +952,46 @@ class AccountTools:
         self.conversation_ids.discard(draft.id)
         return {"discarded": draft.id}
 
+    def _conversation_bundle(self, raw: object) -> str:
+        if _is_nullish(raw) or not isinstance(raw, str):
+            raise ToolError("bundle is required: the bundle of a shared expense of this conversation")
+        if raw not in self.conversation_bundles:
+            raise ToolError(
+                f"bundle {raw!r} is not a shared expense of this conversation; it can only be "
+                "changed from the Transactions tab"
+            )
+        return raw
+
+    def _write_shared(self, raw_input: dict[str, Any]) -> dict[str, Any]:
+        """A shared expense as one bundle of Drafts (issue #161); with
+        `bundle`, the conversation's earlier one rewritten whole."""
+        raw_bundle = raw_input.get("bundle")
+        key = None if _is_nullish(raw_bundle) else self._conversation_bundle(raw_bundle)
+        fields = validate_shared(self.catalog, raw_input)
+        try:
+            key, drafts = bundle_service.write_bundle(
+                self.session, self.account_id, bundle_key=key, **fields
+            )
+        except NotOwned:
+            raise ToolError(
+                "that shared expense no longer exists; it was discarded or approved"
+            ) from None
+        except SharedExpenseRuleError as error:
+            raise ToolError(str(error)) from None
+        self.conversation_bundles.add(key)
+        return {"bundle": key, "drafts": [_draft_payload(draft) for draft in drafts]}
+
+    def _discard_shared(self, raw_input: dict[str, Any]) -> dict[str, Any]:
+        key = self._conversation_bundle(raw_input.get("bundle"))
+        try:
+            bundle_service.discard_bundle(self.session, self.account_id, key)
+        except NotOwned:
+            raise ToolError(
+                "that shared expense no longer exists; it was discarded or approved"
+            ) from None
+        self.conversation_bundles.discard(key)
+        return {"discarded": key}
+
 
 # --- The turn -------------------------------------------------------------------
 
@@ -781,6 +1040,7 @@ def run_turn(
         account_id=account.id,
         catalog=catalog,
         conversation_ids=draft_ids_in_transcript(transcript),
+        conversation_bundles=bundle_keys_in_transcript(transcript),
     )
     messages: list[Message] = list(transcript)
     tail: list[Message] = []
