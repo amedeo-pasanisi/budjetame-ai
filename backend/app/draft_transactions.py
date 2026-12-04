@@ -185,3 +185,38 @@ def approve_draft_transaction(
         transaction,
         warning=_write_warning(session, account, transaction),
     )
+
+
+@router.post("/{draft_id}/approve-change", response_model=list[TransactionOut])
+def approve_draft_change(
+    draft_id: int,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
+) -> list[TransactionOut]:
+    """Approve a replacement or a removal (issue #158): another Account
+    corrected or deleted its half of a mirrored pair, and this one's half
+    is changed in place — keeping its Category, Geographic Location,
+    Recurring link and Description — or removed, as the Draft stands; it
+    takes no body. Answers the changed Transaction, or an empty list after
+    a removal. Any other Draft is refused with the rule's code (it is
+    Approved through `/approve`), as is a change on a frozen Wallet; the
+    Draft then stays. The Account that proposed it is told (issue #159):
+    its side reads Approved again."""
+    draft = _owned_draft_or_403(session, account, draft_id)
+    proposer = mirror_service.proposer_of(session, draft)
+    try:
+        changed = draft_service.approve_change(session, account.id, draft)
+    except (
+        transaction_service.TransactionRuleError,
+        draft_service.DraftRuleError,
+    ) as error:
+        raise rule_violation(error) from None
+    signal.accounts(proposer)
+    if changed is None:
+        return []
+    return [
+        _transaction_out(
+            session, account, changed, warning=_write_warning(session, account, changed)
+        )
+    ]

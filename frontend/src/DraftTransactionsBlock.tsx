@@ -6,7 +6,12 @@ import {
   type DraftTransaction,
   type Wallet,
 } from './api'
-import { draftIsMirror, draftIsTransfer, draftSignedAmount } from './draftTransactions'
+import {
+  draftIsChange,
+  draftIsMirror,
+  draftIsTransfer,
+  draftSignedAmount,
+} from './draftTransactions'
 import { descriptionText } from './transactions'
 
 /** The pinned Drafts block (ADR-0036, issues #122/#123/#125): the Account's
@@ -24,7 +29,10 @@ import { descriptionText } from './transactions'
  * Account (issue #156, ADR-0039) is pinned among them and says who it
  * came from; it has no Discard — it is Approved or it stays, and whoever
  * disagrees talks to that person. Its Edit opens the form to pick the
- * Wallet that is the Account's own. */
+ * Wallet that is the Account's own. A replacement or a removal — that
+ * person corrected or deleted their half of a pair (issue #158) — says
+ * what Approving does to the Account's own Transaction and has no Edit:
+ * there is nothing to complete on it. */
 export function DraftTransactionsBlock({
   drafts,
   wallets,
@@ -92,6 +100,7 @@ export function DraftTransactionsBlock({
         {drafts.map((draft) => {
           const amount = draftSignedAmount(draft)
           const mirror = draftIsMirror(draft)
+          const change = draftIsChange(draft)
           const from = { name: draft.entered_by ?? '' }
           return (
             <li
@@ -129,13 +138,15 @@ export function DraftTransactionsBlock({
                 >
                   {formatMessage({ id: 'drafts.approve' })}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onEdit(draft)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-                >
-                  {formatMessage({ id: 'drafts.edit' })}
-                </button>
+                {!change && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(draft)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  >
+                    {formatMessage({ id: 'drafts.edit' })}
+                  </button>
+                )}
                 {!mirror && (
                   <button
                     type="button"
@@ -150,7 +161,10 @@ export function DraftTransactionsBlock({
               {mirror && (
                 <p className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-500">
                   <span className="font-medium text-slate-700">
-                    {formatMessage({ id: 'drafts.mirror' }, from)}
+                    {formatMessage(
+                      { id: change ? `drafts.change.${draft.purpose}` : 'drafts.mirror' },
+                      from,
+                    )}
                   </span>
                   <span className="mt-0.5 block">
                     {formatMessage({ id: 'drafts.noDiscard' }, from)}

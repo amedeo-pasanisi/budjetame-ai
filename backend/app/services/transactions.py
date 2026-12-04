@@ -447,12 +447,19 @@ def create_transaction(
 
 
 def update_transaction(
-    session: Session, account_id: int, transaction: Transaction, *, changes: dict
+    session: Session,
+    account_id: int,
+    transaction: Transaction,
+    *,
+    changes: dict,
+    commit: bool = True,
 ) -> Transaction:
     """Apply the provided changes. `changes` comes from the schema's
     `model_dump(exclude_unset=True)`: a field present in the payload is applied
     even when its value is null (clearing the optional field); a field absent
-    from the payload is untouched."""
+    from the payload is untouched. With `commit=False` the caller commits: an
+    edit carried to the other side of a mirror, or the Approve of a
+    replacement, is one database transaction (issue #158)."""
     if transaction.type == TransactionType.OPENING_BALANCE.value:
         raise TransactionRuleError("Opening Balance Transactions are read-only")
 
@@ -593,17 +600,24 @@ def update_transaction(
     if "place_id" in changes:
         transaction.place_id = changes["place_id"]
 
-    session.commit()
-    session.refresh(transaction)
+    if commit:
+        session.commit()
+        session.refresh(transaction)
     return transaction
 
 
-def delete_transaction(session: Session, transaction: Transaction) -> None:
+def delete_transaction(
+    session: Session, transaction: Transaction, *, commit: bool = True
+) -> None:
+    """Delete a Transaction under the frozen-Wallet rule. With `commit=False`
+    the caller commits: a deletion carried to the other side of a mirror, or
+    the Approve of a removal, is one database transaction (issue #158)."""
     if transaction.type == TransactionType.OPENING_BALANCE.value:
         raise TransactionRuleError("Opening Balance Transactions are read-only")
     _ensure_transaction_wallets_writable(session, transaction)
     session.delete(transaction)
-    session.commit()
+    if commit:
+        session.commit()
 
 
 def undo_transaction(
@@ -627,8 +641,11 @@ def undo_transaction(
     place_name: str | None = None,
     place_id: str | None = None,
     is_share: bool = False,
+    commit: bool = True,
 ) -> Transaction:
     """Re-insert a deleted Transaction with its original id (ADR-0031).
+    With `commit=False` the caller commits (issue #158: the undo of a
+    mirrored Transaction also restores its pair or its pending mirror).
 
     `is_share` is the mark of a Transfer the Shared Expense form wrote
     (issue #153): the client sends it back as it got it, so the Transfer
@@ -784,7 +801,8 @@ def undo_transaction(
         )
     )
 
-    session.commit()
+    if commit:
+        session.commit()
 
     restored = session.get(Transaction, transaction_id)
     assert restored is not None

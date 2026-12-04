@@ -246,6 +246,12 @@ def approve_draft(
     other half of the one it mirrors, never mirrored back. Approving what
     one's own Assistant wrote is one's own hand, like the form: on a linked
     Contact Wallet it is mirrored, and only then."""
+    if mirror_service.is_change(draft):
+        raise DraftRuleError(
+            "A correction or a removal from another person is Approved as it "
+            "stands, as a change to your own Transaction",
+            code="draft.is_change",
+        )
     mirrored = mirror_service.is_mirror(draft)
     if mirrored and override is not None:
         _check_fixed_fields(session, draft, override)
@@ -263,3 +269,31 @@ def approve_draft(
         raise
     session.refresh(transaction)
     return transaction
+
+
+def approve_change(
+    session: Session, account_id: int, draft: DraftTransaction
+) -> Transaction | None:
+    """Approve a replacement or a removal another Account proposed for the
+    Account's half of a mirrored pair (issue #158): the half is changed in
+    place or removed, and the Draft goes, in one database transaction.
+    Answers the changed Transaction, or None after a removal (or when the
+    half is already gone). Any other Draft is Approved with `approve_draft`
+    (`DraftRuleError`); a rule of the ledger the change breaks — a frozen
+    Wallet — raises `TransactionRuleError` and the Draft stays."""
+    if not mirror_service.is_change(draft):
+        raise DraftRuleError(
+            "Only a correction or a removal from another person is Approved "
+            "as a change",
+            code="draft.not_a_change",
+        )
+    try:
+        changed = mirror_service.apply_change(session, account_id, draft)
+        session.delete(draft)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    if changed is not None:
+        session.refresh(changed)
+    return changed
