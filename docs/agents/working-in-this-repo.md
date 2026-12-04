@@ -59,6 +59,26 @@ handler says so:
   renders `AppShell` or `App` lists it in its `vi.mock('./api')`
   (`openChangeStream: vi.fn(() => () => {})`).
 
+## A rule a Groups screen can show names itself (issue #138)
+
+The server's `detail` is English and the Groups screens never show it:
+
+- The service raises its rule error with a code and the names the sentence
+  needs: `GroupRuleError("…", code="member.claimed")`,
+  `…(f"… {name} …", code="draft.contact_unresolved", name=name)`. Every
+  such class extends `app/services/rules.py::RuleError`.
+- The handler answers with `raise rule_violation(error) from None`
+  (`app/rule_errors.py`), not a bare 422: the body is
+  `{"detail", "code", "params"}`.
+- `frontend/src/i18n/catalogs.ts` has `rule.<code>` in both catalogs, with
+  the params as `{name}` placeholders.
+- The screen shows `ruleErrorMessage(intl, error, fallback)`
+  (`frontend/src/ruleErrors.ts`), never `error.message`; `fallback` is a
+  catalog string. In a test, give the rejected `ApiError` its code:
+  `Object.assign(new ApiError('…', 422), { code: 'wallet.frozen' })`.
+
+A rule with no code still works: the screen says its fallback.
+
 ## Backend tests
 
 - The seam is HTTP: tests call the app through `httpx`; `app.services` is
@@ -70,6 +90,10 @@ handler says so:
 - The ledger list is paginated (default page size in
   `backend/app/transactions.py`); read a Transaction back through a filter
   (`?wallet_id=`) rather than scanning the first page.
+- Registering an Account, creating a Group, adding a Member, joining and
+  reading the Group back live in `backend/tests/group_helpers.py`; a test
+  file binds its own email prefix (`_register = partial(register,
+  prefix="…")`) and does not copy them.
 - Per-file suites take 25–45 s, the whole suite about 4 min; run files while
   iterating and the whole suite once at the end, in the background.
 

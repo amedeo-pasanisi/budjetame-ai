@@ -9,6 +9,11 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Groups: rename a Group** (#138). The Group's page has an Edit button
+  beside its name: any Account in the Group renames it for everyone, and
+  the others' open apps show the new name at once. Served by the new
+  `PATCH /groups/{id}`. English and Italian.
+
 - **Groups: edits and deletions of a mirrored Transaction** (#147,
   ADR-0039). Editing the amount or date of a Transaction you recorded on a
   Member's Contact Wallet updates their mirrored Draft in place while it
@@ -243,6 +248,45 @@ here and on GitHub Releases.
   rebuilds Transactions without one; a mirror still pending goes with the
   Transaction a Restore replaced. Editing or deleting either half is not
   proposed yet (#147).
+
+### Changed
+
+- **Groups: a correction keeps what is yours on your Transactions** (#143,
+  #138). Correcting a Shared Expense — and Approving the correction of one
+  you had Approved — now changes your Transactions for it in place instead
+  of replacing them: only the amount, date and Wallets follow the Shared
+  Expense, and a line that did not change is not touched. The Geographic
+  Location, Recurring link, Category and Description you set stay, and so
+  does the Wallet you paid with: the correction card offers "Same wallet
+  as before" and asks for a Wallet only when there is none to keep. A
+  corrected Description reaches the corrector's own Transactions that
+  still carried the old one.
+- **Groups: a Restore drops the changes proposed to you** (#150, #138).
+  Restored Transactions remember neither the Shared Expense nor the
+  mirrored Transaction they came from, so a pending correction or
+  withdrawal — of either kind — had nothing left to change, and Approving
+  a correction would have counted the same expense twice. A Restore now
+  removes them and keeps the Drafts proposed as new; the other Accounts of
+  your Groups see your sides change at once. What you had Approved reads
+  as pending on the Group's page afterwards, with nothing proposed: your
+  restored ledger may already hold it.
+- **Groups: refusals are said in your Language** (#138). Every rule a
+  Groups screen can meet — the Shared Expense form, the bundle and
+  correction cards, the Member forms, a Draft Shared Expense — is shown
+  from the catalog in English or Italian instead of the server's English
+  sentence. The API names the rule: a 422 now carries a stable `code` and
+  `params` beside `detail`, which is unchanged.
+
+### Fixed
+
+- **Groups: a Member named only in deleted Shared Expenses can be
+  removed** (#143, #138). A deleted Shared Expense appears in the Group
+  for nobody and no longer holds its payer and Members there; removals
+  still waiting for an Approve are unaffected (migration 0030).
+- A frozen Contact Wallet that stands for a Member of a Group no longer
+  offers a Delete that could only be refused: its form says which Group
+  keeps it (#140, #138).
+- The join step shows the app's name from the catalog (#140).
 
 ## [v1.14.0] — 2026-12-03
 
