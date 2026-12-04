@@ -38,10 +38,11 @@ from app.models import (
 )
 from app.services.occurrences import timeline_for
 from app.services.recurring import Definition, kind_of
+from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
 
 
-class TransactionRuleError(Exception):
+class TransactionRuleError(RuleError):
     """A CONTEXT.md rule rejects the write; maps to 422 with the message."""
 
 
@@ -98,7 +99,7 @@ def _ensure_wallet_writable(wallet: Wallet) -> None:
     created on it and its existing Transactions can neither be edited nor
     deleted."""
     if wallet.frozen:
-        raise TransactionRuleError("Frozen Wallets are read-only")
+        raise TransactionRuleError("Frozen Wallets are read-only", code="wallet.frozen")
 
 
 def _locked_wallet(session: Session, wallet_id: int) -> Wallet:
@@ -195,7 +196,8 @@ def _check_category_matches(session: Session, account_id: int, category_id: int,
     category = owned_or_raise(session, Category, account_id, category_id)
     if category.type != type:
         raise TransactionRuleError(
-            "A Category attaches only to Transactions of its Type"
+            "A Category attaches only to Transactions of its Type",
+            code="category.wrong_type",
         )
 
 

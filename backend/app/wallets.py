@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_account
 from app.deps import get_session
 from app.models import Account, Group, Wallet, WalletType
+from app.rule_errors import rule_violation
 from app.schemas import (
     WalletCreate,
     WalletGroupOut,
@@ -191,7 +192,7 @@ def delete_wallet(
     try:
         wallet_service.delete_wallet(session, wallet)
     except wallet_service.WalletNotDeletable as error:
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     return out
 
 

@@ -811,7 +811,8 @@ def approve_change(
     if not is_change(draft):
         raise TransactionRuleError(
             "A Draft that mirrors a Transaction is Approved on its own, "
-            "with the Wallet of yours it moves"
+            "with the Wallet of yours it moves",
+            code="draft.mirror_alone",
         )
     key = _key_of(draft)
     try:

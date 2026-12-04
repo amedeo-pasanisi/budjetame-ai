@@ -18,6 +18,7 @@ from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.groups import _group_out
 from app.models import Account, DraftSharedExpense
+from app.rule_errors import rule_violation
 from app.schemas import (
     DraftSharedExpenseApprove,
     DraftSharedExpenseOut,
@@ -108,7 +109,7 @@ def update_draft_shared_expense(
     except (group_service.NotInGroup, scoping.NotOwned):
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
     except draft_service.DraftSharedExpenseRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     return _draft_out(draft_service.view_of(session, account.id, draft))
 
 
@@ -165,7 +166,7 @@ def approve_draft_shared_expense(
         SharedExpenseRuleError,
         TransactionRuleError,
     ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     # From here on it is a Shared Expense on the Group's page of everyone
     # in it (issue #148). Until this line nobody was told anything.
     signal.group(group)

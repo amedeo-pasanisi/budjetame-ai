@@ -40,6 +40,7 @@ from app.models import (
 )
 from app.services import mirrors as mirror_service
 from app.services import shared_expenses as shared_expense_service
+from app.services.rules import RuleError
 from app.services.scoping import NotOwned, owned_or_raise
 from app.services.transactions import (
     TransactionRuleError,
@@ -74,7 +75,7 @@ _REFERENCES: dict[str, Any] = {
 }
 
 
-class DraftRuleError(Exception):
+class DraftRuleError(RuleError):
     """A rule of Drafts that came from another person was broken (ADR-0039);
     the message says which."""
 
@@ -121,10 +122,10 @@ def _check_fixed_fields(
     theirs, since none travelled."""
     if mirror_service.is_mirror(draft):
         fixed: tuple[str, ...] = mirror_service.fixed_fields(session, draft)
-        message = _MIRROR_FIXED_MESSAGE
+        message, code = _MIRROR_FIXED_MESSAGE, "draft.fixed_by_mirror"
     else:
         fixed = (*_FIXED_BY_A_SHARED_EXPENSE, *also)
-        message = _FIXED_MESSAGE
+        message, code = _FIXED_MESSAGE, "draft.fixed_by_shared_expense"
     for field in fixed:
         if field not in fields:
             continue
@@ -133,7 +134,7 @@ def _check_fixed_fields(
         if field == "date":
             value = _as_day(value)
         if value != current:
-            raise DraftRuleError(message)
+            raise DraftRuleError(message, code=code)
 
 
 def _check_references(session: Session, account_id: int, fields: dict[str, Any]) -> None:
@@ -235,7 +236,8 @@ def delete_draft(session: Session, draft: DraftTransaction) -> None:
     if _is_foreign(draft):
         raise DraftRuleError(
             "A Draft that came from another person cannot be discarded: "
-            "ask them to correct or delete what they entered"
+            "ask them to correct or delete what they entered",
+            code="draft.no_discard",
         )
     session.delete(draft)
     session.commit()
@@ -281,6 +283,24 @@ def _needs_paying_wallet(draft: DraftTransaction) -> bool:
     )
 
 
+def contact_unresolved(name: str | None) -> TransactionRuleError:
+    """The refusal of an Approve that waits for the Account to say which of
+    its Contact Wallets a person is: named when the person's name is
+    known."""
+    if name is None:
+        return TransactionRuleError(
+            "Open the Group and say which of your Contact Wallets that Member "
+            "is, then Approve",
+            code="draft.contact_unresolved_unnamed",
+        )
+    return TransactionRuleError(
+        f"Open the Group and say which of your Contact Wallets {name} is, "
+        "then Approve",
+        code="draft.contact_unresolved",
+        name=name,
+    )
+
+
 def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
     """The Contact Wallet a line of a bundle touches, or
     `TransactionRuleError` while the Account has not said which of its
@@ -294,10 +314,7 @@ def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
         name = session.scalar(
             select(GroupMember.name).where(GroupMember.id == draft.contact_member_id)
         )
-        raise TransactionRuleError(
-            "Open the Group and say which of your Contact Wallets "
-            f"{name if name is not None else 'that Member'} is, then Approve"
-        )
+        raise contact_unresolved(name)
     return wallet_id
 
 
@@ -407,10 +424,14 @@ def approve_bundle(
                 # stays (issue #143).
                 wallet_id = shared_expense_service.paying_wallet_of(session, previous)
             if wallet_id is None:
-                raise TransactionRuleError(_PAYING_WALLET_MISSING)
+                raise TransactionRuleError(
+                    _PAYING_WALLET_MISSING, code="paying_wallet.missing"
+                )
             paying = owned_or_raise(session, Wallet, account_id, wallet_id)
             if paying.type == WalletType.CONTACT.value:
-                raise TransactionRuleError(_PAYING_WALLET_IS_A_CONTACT)
+                raise TransactionRuleError(
+                    _PAYING_WALLET_IS_A_CONTACT, code="paying_wallet.contact"
+                )
         lines = []
         for draft in drafts:
             fields = _draft_as_create(draft)
@@ -488,12 +509,14 @@ def approve_draft(
             # or create what it is meant to remove (issue #143; the same
             # for a mirrored pair, issue #147).
             raise DraftRuleError(
-                "A correction or a removal is Approved as a whole, from its card"
+                "A correction or a removal is Approved as a whole, from its card",
+                code="draft.approved_whole",
             )
         if draft.shared_expense_id is not None and _needs_paying_wallet(draft):
             raise DraftRuleError(
                 "A bundle is Approved whole: choose the Wallet you paid with "
-                "and Approve it in one go"
+                "and Approve it in one go",
+                code="draft.approved_whole",
             )
         if override is not None:
             _check_fixed_fields(session, draft, override)
@@ -501,11 +524,7 @@ def approve_draft(
             # The receiver has not said yet which of its Contact Wallets
             # the person who recorded the Transaction is (issue #146).
             if getattr(draft, mirror_service.contact_slot(session, draft)) is None:
-                who = mirror_service.origin_name(session, draft) or "this person"
-                raise TransactionRuleError(
-                    "Open the Group and say which of your Contact Wallets "
-                    f"{who} is, then Approve"
-                )
+                raise contact_unresolved(mirror_service.origin_name(session, draft))
         elif draft.shared_expense_id is not None:
             _contact_wallet_or_raise(session, draft)
     fields = dict(override) if override is not None else _draft_as_create(draft)

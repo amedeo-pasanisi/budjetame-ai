@@ -26,6 +26,7 @@ from app.auth import get_current_account
 from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import Account, Group, GroupMember, SharedExpense
+from app.rule_errors import rule_violation
 from app.schemas import (
     GroupCreate,
     GroupOut,
@@ -231,7 +232,7 @@ def add_member(
         raise HTTPException(status_code=403, detail="Wallet not found") from None
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     except group_service.ContactWalletExists as cause:
         _conflict(
             session,
@@ -281,7 +282,7 @@ def remove_member(
         group_service.remove_member(session, group, member)
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     signal.group(group)
     return Response(status_code=204)
 
@@ -312,7 +313,7 @@ def resolve_member_link(
         raise HTTPException(status_code=403, detail="Wallet not found") from None
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     except (group_service.WalletNameTaken, IntegrityError) as cause:
         _conflict(session, "A Wallet with this name already exists", cause)
     return _group_out(session, account, group)
@@ -395,7 +396,7 @@ def create_shared_expense(
         shared_expense_service.SharedExpenseRuleError,
         TransactionRuleError,
     ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     signal.group(group)
     return _group_out(session, account, group)
 
@@ -460,7 +461,7 @@ def correct_shared_expense(
         shared_expense_service.SharedExpenseRuleError,
         TransactionRuleError,
     ) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     signal.group(group)
     return _group_out(session, account, group)
 
@@ -490,7 +491,7 @@ def delete_shared_expense(
             status_code=403, detail="Shared Expense not found"
         ) from None
     except TransactionRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise rule_violation(error) from None
     signal.group(group)
     return Response(status_code=204)
 
@@ -552,7 +553,7 @@ def join_group(
         raise HTTPException(status_code=403, detail="Member not found") from None
     except group_service.GroupRuleError as error:
         session.rollback()
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     except (group_service.MemberNameTaken, IntegrityError) as cause:
         _conflict(session, _MEMBER_NAME_TAKEN, cause)
     signal.group(group)

@@ -44,6 +44,7 @@ from app.models import (
 )
 from app.services import mirrors as mirror_service
 from app.services import scoping
+from app.services.rules import RuleError
 
 
 class NotInGroup(Exception):
@@ -67,7 +68,7 @@ class WalletNameTaken(Exception):
     Wallet can be created under it."""
 
 
-class GroupRuleError(Exception):
+class GroupRuleError(RuleError):
     """A Group rule was broken; the message says which."""
 
 
@@ -415,9 +416,12 @@ def _pickable_wallet(
     one person. Takes the Group lock."""
     wallet = scoping.owned_or_raise(session, Wallet, account_id, wallet_id)
     if wallet.type != WalletType.CONTACT.value:
-        raise GroupRuleError("Only a Contact Wallet can stand for a Member")
+        raise GroupRuleError(
+            "Only a Contact Wallet can stand for a Member",
+            code="member.wallet_not_contact",
+        )
     if wallet.frozen:
-        raise GroupRuleError("Frozen Wallets are read-only")
+        raise GroupRuleError("Frozen Wallets are read-only", code="wallet.frozen")
     lock_group(session, group)
     already = session.scalar(
         select(MemberLink.id)
@@ -429,7 +433,10 @@ def _pickable_wallet(
         )
     )
     if already is not None:
-        raise GroupRuleError("This Contact Wallet is already a Member of the Group")
+        raise GroupRuleError(
+            "This Contact Wallet is already a Member of the Group",
+            code="member.wallet_taken",
+        )
     return wallet
 
 
@@ -488,11 +495,16 @@ def join_group(
     concerns its Member (issue #145)."""
     lock_group(session, group)
     if claims_member(session, account_id, group):
-        raise GroupRuleError("You are already a Member of this Group")
+        raise GroupRuleError(
+            "You are already a Member of this Group", code="group.already_member"
+        )
     if member_id is not None:
         member = member_or_raise(session, group, member_id)
         if member.account_id is not None:
-            raise GroupRuleError("This Member is already claimed by an Account")
+            raise GroupRuleError(
+                "This Member is already claimed by an Account",
+                code="member.already_claimed",
+            )
         member.account_id = account_id
         # One's own Member has no Contact Wallet: a link kept from an
         # earlier stay in the Group ends with the claim.
@@ -597,14 +609,16 @@ def resolve_member_link(
     it is), or someone else, who gets a new Contact Wallet under `name`.
     The Member keeps its name in the Group either way."""
     if member.account_id == account_id:
-        raise GroupRuleError("Your own Member has no Contact Wallet")
+        raise GroupRuleError("Your own Member has no Contact Wallet", code="member.own")
     link = session.scalar(
         select(MemberLink).where(
             MemberLink.account_id == account_id, MemberLink.member_id == member.id
         )
     )
     if link is not None and link.wallet_id is not None:
-        raise GroupRuleError("This Member already has a Contact Wallet")
+        raise GroupRuleError(
+            "This Member already has a Contact Wallet", code="member.resolved"
+        )
     if wallet_id is not None:
         wallet = _pickable_wallet(session, account_id, group, wallet_id)
     else:
@@ -713,7 +727,7 @@ def remove_member(session: Session, group: Group, member: GroupMember) -> None:
     stable."""
     if member.account_id is not None:
         raise GroupRuleError(
-            "A Member claimed by an Account cannot be removed"
+            "A Member claimed by an Account cannot be removed", code="member.claimed"
         )
     lock_group(session, group)
     named = or_(SharedExpense.payer_member_id == member.id, Share.member_id == member.id)
@@ -729,7 +743,8 @@ def remove_member(session: Session, group: Group, member: GroupMember) -> None:
     )
     if in_history is not None:
         raise GroupRuleError(
-            "A Member with a Share or a payment in a Shared Expense cannot be removed"
+            "A Member with a Share or a payment in a Shared Expense cannot be removed",
+            code="member.in_history",
         )
     deleted = select(SharedExpense.id).where(
         SharedExpense.group_id == group.id, SharedExpense.deleted_at.is_not(None)

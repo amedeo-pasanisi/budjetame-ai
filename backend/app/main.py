@@ -30,6 +30,7 @@ from app.imports import router as imports_router
 from app.mailer import LoggingMailer, Mailer, SmtpMailer
 from app.recurring import costs_router as recurring_costs_router
 from app.recurring import incomes_router as recurring_incomes_router
+from app.rule_errors import RuleViolation, rule_violation_handler
 from app.seed import seed_account
 from app.transactions import router as transactions_router
 from app.wallets import router as wallets_router
@@ -107,6 +108,8 @@ def create_app(
         seed_password or settings.seed_account_password,
     )
 
+    # A broken rule that names itself is answered with its code (issue #138).
+    app.add_exception_handler(RuleViolation, rule_violation_handler)
     app.include_router(auth_router)
     app.include_router(wallets_router)
     app.include_router(groups_router)

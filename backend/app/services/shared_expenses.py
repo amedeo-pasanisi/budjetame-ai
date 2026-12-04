@@ -46,6 +46,7 @@ from app.models import (
 )
 from app.services import groups as group_service
 from app.services import scoping
+from app.services.rules import RuleError
 from app.services.transactions import (
     create_transaction,
     remove_transaction,
@@ -55,7 +56,7 @@ from app.services.transactions import (
 _CENT = Decimal("0.01")
 
 
-class SharedExpenseRuleError(Exception):
+class SharedExpenseRuleError(RuleError):
     """A Shared Expense rule was broken; the message says which."""
 
 
@@ -337,17 +338,22 @@ def _shares_or_raise(
         if member_id not in members:
             raise group_service.NotInGroup()
     if not chosen:
-        raise SharedExpenseRuleError("Choose at least one Member it was for")
+        raise SharedExpenseRuleError(
+            "Choose at least one Member it was for", code="shared_expense.no_members"
+        )
     in_order = [member_id for member_id in members if member_id in chosen]
     if typed_shares is not None:
         if sum(typed_shares.values()) != amount:
-            raise SharedExpenseRuleError("The Shares must sum to the amount")
+            raise SharedExpenseRuleError(
+                "The Shares must sum to the amount", code="shared_expense.shares_sum"
+            )
         shares = {member_id: typed_shares[member_id] for member_id in in_order}
     else:
         shares = split_equally(amount, in_order)
     if any(share <= 0 for share in shares.values()):
         raise SharedExpenseRuleError(
-            "The amount is too small to give every Member a Share"
+            "The amount is too small to give every Member a Share",
+            code="shared_expense.amount_too_small",
         )
     return shares
 
@@ -440,11 +446,14 @@ def _sync_side(
         paying: Wallet | None = None
         if is_payer and want:
             if wallet_id is None:
-                raise SharedExpenseRuleError("Choose the Wallet you paid with")
+                raise SharedExpenseRuleError(
+                    "Choose the Wallet you paid with", code="paying_wallet.missing"
+                )
             paying = scoping.owned_or_raise(session, Wallet, account_id, wallet_id)
             if paying.type == WalletType.CONTACT.value:
                 raise SharedExpenseRuleError(
-                    "The paying Wallet must be one of your own, not a Contact Wallet"
+                    "The paying Wallet must be one of your own, not a Contact Wallet",
+                    code="paying_wallet.contact",
                 )
         lines = []
         for line in want:
@@ -452,10 +461,12 @@ def _sync_side(
             if line.contact_member_id is not None:
                 contact_wallet_id = contacts.get(line.contact_member_id)
                 if contact_wallet_id is None:
+                    name = members[line.contact_member_id].name
                     raise SharedExpenseRuleError(
-                        f"Say which of your Contact Wallets "
-                        f"{members[line.contact_member_id].name} is before splitting "
-                        "with them"
+                        f"Say which of your Contact Wallets {name} is before "
+                        "splitting with them",
+                        code="shared_expense.member_unresolved",
+                        name=name,
                     )
             if line.type is TransactionType.EXPENSE:
                 lines.append(
