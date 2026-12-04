@@ -5,6 +5,30 @@ All notable changes to Budjetame. Format follows
 [SemVer](https://semver.org/). Each release is a `vX.Y.Z` tag, recorded
 here and on GitHub Releases.
 
+## [Unreleased]
+
+### Added
+
+- **Shared Expense is a fourth choice in the Transaction form** (#153,
+  ADR-0040): beside Expense, Income and Transfer, "Shared expense" ("Spesa
+  condivisa") enters something paid for several people in one go — the
+  date, the amount, a Description, the Wallet paid with, the Contact
+  Wallets it was also for and whether you are included, with the Category
+  of your own Share ("Quota"). The split is equal, to the cent: each
+  Share floored, the leftover cents one each in the order the form lists
+  the people, you first, shown beside each name before Save. Save writes
+  ordinary Transactions, all or nothing — an Expense for your Share on
+  the paying Wallet and a Transfer from it to each ticked Contact Wallet —
+  and stores nothing else: each is then edited, deleted and undone like
+  any other. An amount too small to give everyone a cent, no Contact
+  Wallet ticked or no paying Wallet is a Field Error; Frozen Wallets are
+  not offered; the Cash-negative warning is the Transaction form's. The
+  choice is offered for a new Transaction only, never while editing one
+  or completing a Draft. Served by the new `POST /shared-expenses`, whose
+  rule errors carry a stable `code` (and `params`) beside the English
+  `detail`, which the web app says from its catalog in English and
+  Italian. Web only for now.
+
 ## [v1.14.0] — 2026-12-03
 
 ### Added

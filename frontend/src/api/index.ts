@@ -59,6 +59,12 @@ export {
 } from './transactions'
 
 export {
+  type SharedExpenseInput,
+  type SharedExpenseResult,
+  saveSharedExpense,
+} from './sharedExpenses'
+
+export {
   type BudgetView,
   type CategoryExpense,
   type DashboardSummary,
