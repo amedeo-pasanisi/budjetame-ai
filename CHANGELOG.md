@@ -7,6 +7,8 @@ here and on GitHub Releases.
 
 ## [Unreleased]
 
+## [v1.15.0] — 2026-12-04
+
 ### Added
 
 - **Every ledger rule names itself** (#152): a refusal by a Transaction
