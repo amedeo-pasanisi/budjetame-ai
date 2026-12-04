@@ -1,11 +1,11 @@
-"""What a test about more than one Account does before its own subject,
-through the HTTP seam (issue #152): register an Account, give it a Wallet or
-a Category, read a Wallet's ledger back. One copy, so a change to those
-calls is made once.
+"""What every test with two or three Accounts does before its own subject,
+through the HTTP seam (issue #152): register an Account, give it a Contact
+Wallet, invite from it, open the invitation as another Account. One copy,
+so a change to those calls is made once.
 
 The database is shared for the whole session: each test file registers
-under its own email `prefix` and names its Wallets and Categories with its
-own topic; `register_person` adds a counter so a name can repeat.
+under its own email `prefix`, and Wallet names are per Account, so two
+Accounts of one test may reuse a name.
 """
 
 import itertools
@@ -30,14 +30,8 @@ class Person:
 Who = Union[Auth, Person]
 
 
-def headers(who: Who) -> Auth:
+def _headers(who: Who) -> Auth:
     return who.auth if isinstance(who, Person) else who
-
-
-def unique(name: str) -> str:
-    """`name` with a number no other call got: Wallet and Category names
-    are unique per Account, emails across the whole suite."""
-    return f"{name} {next(_UNIQUE)}"
 
 
 async def register(client: AsyncClient, name: str, *, prefix: str) -> Auth:
@@ -58,48 +52,81 @@ async def register_person(client: AsyncClient, name: str, *, prefix: str) -> Per
 
 
 async def create_wallet(
-    client: AsyncClient,
-    who: Who,
-    name: str,
-    type: str = "checking",
-    opening_balance: str = "0.00",
-) -> int:
-    """A Wallet of the Account, as its id. A Contact Wallet takes no
-    Opening Balance."""
+    client: AsyncClient, who: Who, name: str, *, type: str = "contact"
+) -> dict:
     response = await client.post(
-        "/wallets",
-        json={"name": name, "type": type, "opening_balance": opening_balance},
-        headers=headers(who),
+        "/wallets", json={"name": name, "type": type}, headers=_headers(who)
     )
     assert response.status_code == 201, response.text
-    return response.json()["id"]
+    return response.json()
+
+
+async def wallets(client: AsyncClient, who: Who) -> list[dict]:
+    """Every Wallet of the Account, frozen ones included."""
+    response = await client.get("/wallets?include_frozen=true", headers=_headers(who))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def wallet(client: AsyncClient, who: Who, wallet_id: int) -> dict:
+    return next(w for w in await wallets(client, who) if w["id"] == wallet_id)
+
+
+async def invite(
+    client: AsyncClient, who: Who, wallet_id: int, *, name: str = "Ame"
+) -> str:
+    """Create the Contact Wallet's invitation, typing `name`; its token."""
+    response = await client.post(
+        f"/wallets/{wallet_id}/invitation", json={"name": name}, headers=_headers(who)
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["invitation"]["token"]
+
+
+async def accept(client: AsyncClient, who: Who, token: str, **how: object) -> dict:
+    """Open an invitation, saying how: `wallet_id` to pick one of one's
+    Contact Wallets, `name` to create one. The opener's linked Wallet."""
+    response = await client.post(
+        f"/invitations/{token}/accept", json=how, headers=_headers(who)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def link(
+    client: AsyncClient,
+    inviter: Who,
+    invitee: Who,
+    *,
+    inviter_name: str = "Ame",
+    invitee_name: str = "Marco",
+) -> tuple[dict, dict]:
+    """Two Accounts tied by a Contact link: the inviter's Contact Wallet
+    named `invitee_name`, the invitee's named `inviter_name` — each as its
+    owner reads it afterwards."""
+    mine = await create_wallet(client, inviter, invitee_name)
+    token = await invite(client, inviter, mine["id"], name=inviter_name)
+    theirs = await accept(client, invitee, token, name=inviter_name)
+    return await wallet(client, inviter, mine["id"]), theirs
 
 
 async def create_category(
-    client: AsyncClient, who: Who, name: str, type: str = "expense"
-) -> int:
+    client: AsyncClient, who: Who, name: str, *, type: str = "expense"
+) -> dict:
     response = await client.post(
         "/categories",
         json={"name": name, "type": type, "color": "#ef4444"},
-        headers=headers(who),
+        headers=_headers(who),
     )
     assert response.status_code == 201, response.text
-    return response.json()["id"]
+    return response.json()
 
 
 async def transactions_on(client: AsyncClient, who: Who, wallet_id: int) -> list[dict]:
     """The Wallet's Transactions, newest first: read through the filter,
     because the ledger is paginated."""
     response = await client.get(
-        "/transactions", params={"wallet_id": wallet_id}, headers=headers(who)
+        "/transactions", params={"wallet_id": wallet_id}, headers=_headers(who)
     )
     assert response.status_code == 200, response.text
     return response.json()["items"]
-
-
-async def wallet_balance(client: AsyncClient, who: Who, wallet_id: int) -> str:
-    response = await client.get(
-        "/wallets", params={"include_frozen": "true"}, headers=headers(who)
-    )
-    assert response.status_code == 200, response.text
-    return next(w["balance"] for w in response.json() if w["id"] == wallet_id)

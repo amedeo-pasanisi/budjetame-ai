@@ -6,9 +6,9 @@ message, which the HTTP layer answers as a 422 with the message as
 `detail`. That is enough for a developer and for a client that shows it as
 it is; the screens of Shared Expenses and Contact links must say it in
 English or Italian, so their rules also carry a stable `code` — the name of
-the rule, never shown — and the names the sentence needs (`params`). The
-client looks the code up in its catalog. A rule raised without a code is
-still a 422 with its message; the client then says something generic.
+the rule, never shown — and the names the sentence needs (`params`).
+The client looks the code up in its catalog. A rule raised without a code
+is still a 422 with its message; the client then says something generic.
 """
 
 

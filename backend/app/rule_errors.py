@@ -3,7 +3,7 @@ English message as `detail`, as everywhere, plus — when the rule names
 itself (`app.services.rules.RuleError`) — its stable `code` and `params`,
 which the app turns into a sentence in the user's Language.
 
-    except shared_expense_service.SharedExpenseRuleError as error:
+    except contact_link_service.ContactLinkRuleError as error:
         raise rule_violation(error) from None
 """
 

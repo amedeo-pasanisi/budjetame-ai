@@ -44,7 +44,7 @@ match that register.
   test's topic.
 - A test that needs its own Account, or several, registers them through
   `backend/tests/account_helpers.py` (`register_person`, `create_wallet`,
-  `unique`); do not define `_register` per file.
+  `transactions_on`); do not define `_register` per file.
 - The ledger list is paginated (default page size in
   `backend/app/transactions.py`); read a Transaction back through a filter
   (`?wallet_id=`) rather than scanning the first page.

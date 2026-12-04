@@ -60,6 +60,8 @@ def create_app(
     per-Account bounds and the clock its turn budget is measured on (issue
     #129: the settings and the system clock otherwise)."""
     app = FastAPI(title="Budjetame API", version="0.1.0")
+    # A broken rule that names itself is answered with its code (issue #152).
+    app.add_exception_handler(RuleViolation, rule_violation_handler)
     engine = create_db_engine(database_url or settings.database_url)
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
     app.state.engine = engine  # tests dispose it at teardown to release the pool
@@ -99,8 +101,6 @@ def create_app(
         seed_password or settings.seed_account_password,
     )
 
-    # A broken rule that names itself is answered with its code (issue #152).
-    app.add_exception_handler(RuleViolation, rule_violation_handler)
     app.include_router(auth_router)
     app.include_router(wallets_router)
     app.include_router(categories_router)

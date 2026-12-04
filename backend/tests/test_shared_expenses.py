@@ -9,21 +9,53 @@ database is shared for the whole session.
 
 from functools import partial
 from io import BytesIO
+from itertools import count
 
 from httpx import AsyncClient
 from openpyxl import load_workbook
 
-from account_helpers import (
-    Auth,
-    create_category,
-    create_wallet,
-    register_person,
-    transactions_on,
-    unique,
-    wallet_balance,
-)
+import account_helpers
+from account_helpers import Auth, register_person, transactions_on
 
 _person = partial(register_person, prefix="shared")
+
+_UNIQUE = count(1)
+
+
+def unique(name: str) -> str:
+    """`name` with a number of its own: a test may ask for two Wallets of
+    the same kind, and names are unique per Account."""
+    return f"{name} {next(_UNIQUE)}"
+
+
+async def create_wallet(
+    client: AsyncClient,
+    auth: Auth,
+    name: str,
+    type: str = "checking",
+    opening_balance: str = "0.00",
+) -> int:
+    """A Wallet, as its id. A Wallet of the user's own starts from an
+    Opening Balance; a Contact Wallet takes none."""
+    if type == "contact":
+        return (await account_helpers.create_wallet(client, auth, name))["id"]
+    response = await client.post(
+        "/wallets",
+        json={"name": name, "type": type, "opening_balance": opening_balance},
+        headers=auth,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def create_category(
+    client: AsyncClient, auth: Auth, name: str, type: str = "expense"
+) -> int:
+    return (await account_helpers.create_category(client, auth, name, type=type))["id"]
+
+
+async def wallet_balance(client: AsyncClient, auth: Auth, wallet_id: int) -> str:
+    return (await account_helpers.wallet(client, auth, wallet_id))["balance"]
 
 
 async def _dinner(client: AsyncClient, auth: Auth, **fields: object):
