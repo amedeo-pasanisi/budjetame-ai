@@ -45,11 +45,13 @@ class Counterpart:
     """The other side of a Wallet's Contact link, for the code that acts on
     it (mirroring, the live signal): the other Account, the Contact Wallet
     it holds in return, and the name the other person is shown under on
-    *this* side. The two ids never leave the server."""
+    *this* side, and the link itself, which is what mirrored Drafts and
+    pairs hang on (issue #156). The ids never leave the server."""
 
     account_id: int
     wallet_id: int
     name: str
+    link_id: int
 
 
 @dataclass(frozen=True)
@@ -110,8 +112,24 @@ def counterpart(session: Session, wallet: Wallet) -> Counterpart | None:
     else:
         account_id, wallet_id = link.inviter_account_id, link.inviter_wallet_id
     return Counterpart(
-        account_id=account_id, wallet_id=wallet_id, name=_shown_name(link, wallet)
+        account_id=account_id,
+        wallet_id=wallet_id,
+        name=_shown_name(link, wallet),
+        link_id=link.id,
     )
+
+
+def wallet_on(session: Session, link_id: int | None, account_id: int) -> Wallet | None:
+    """The Contact Wallet an Account holds on a link — the one that stands
+    for the other person — or None when the link is gone or not its own."""
+    link = session.get(ContactLink, link_id) if link_id is not None else None
+    if link is None:
+        return None
+    if link.inviter_account_id == account_id:
+        return session.get(Wallet, link.inviter_wallet_id)
+    if link.invitee_account_id == account_id:
+        return session.get(Wallet, link.invitee_wallet_id)
+    return None
 
 
 def link_states(session: Session, wallets: list[Wallet]) -> dict[int, WalletLinkState]:

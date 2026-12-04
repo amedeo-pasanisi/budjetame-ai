@@ -317,6 +317,10 @@ async def test_what_touches_only_ones_own_data_signals_nobody(
 SIGNALLING: set[tuple[str, str]] = {
     ("POST", "/invitations/{token}/accept"),
     ("DELETE", "/wallets/{wallet_id}/link"),
+    # Mirroring (issue #156): cases at the bottom of test_mirrors.py.
+    ("POST", "/transactions"),
+    ("DELETE", "/transactions/{transaction_id}"),
+    ("POST", "/draft-transactions/{draft_id}/approve"),
 }
 
 # Routes whose write touches the caller's own data only. A route that
@@ -338,7 +342,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/draft-transactions"),
     ("DELETE", "/draft-transactions/{draft_id}"),
     ("PATCH", "/draft-transactions/{draft_id}"),
-    ("POST", "/draft-transactions/{draft_id}/approve"),
     ("POST", "/import/confirm"),
     ("POST", "/import/preview"),
     ("POST", "/import/revalidate-rows"),
@@ -360,9 +363,8 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     # Writes the caller's own ledger only until its Transfers are mirrored
     # (issue #157), which moves it up.
     ("POST", "/shared-expenses"),
-    ("POST", "/transactions"),
+    # #158 moves these two once an edit or an Undo reaches the other side.
     ("POST", "/transactions/undo"),
-    ("DELETE", "/transactions/{transaction_id}"),
     ("PATCH", "/transactions/{transaction_id}"),
     ("POST", "/wallets"),
     ("POST", "/wallets/undo"),

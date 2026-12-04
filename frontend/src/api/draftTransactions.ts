@@ -29,12 +29,42 @@ export type DraftTransaction = {
   recurring_cost_id: number | null
   recurring_income_id: number | null
   description: string | null
+  /** Who produced the Draft (ADR-0039, issue #156): the Account's own
+   * Assistant (also when absent), or mirroring — a Transaction a linked
+   * person recorded on their Contact Wallet for the Account. Only an
+   * Assistant Draft can be Discarded. */
+  origin?: 'assistant' | 'mirror'
+  /** What Approving does: add, replace or remove a Transaction. */
+  purpose?: 'new' | 'replacement' | 'removal'
+  /** Drafts sharing a key are Approved together. */
+  bundle_key?: string | null
+  /** On a mirrored Draft, the person who recorded the Transaction, under
+   * the name the Account knows them by: whom to talk to, since there is
+   * no Discard. */
+  entered_by?: string | null
+  /** On a mirrored Draft, the one Wallet field that is the Account's own
+   * to pick — the other is its Contact Wallet for that person. */
+  own_wallet_field?: 'source_wallet_id' | 'destination_wallet_id' | null
   created_at: string
 }
 
 /** The writable fields of a Draft: any subset on create; on update a field
  * present is applied even when null (clearing it), absent is untouched. */
-export type DraftTransactionInput = Partial<Omit<DraftTransaction, 'id' | 'created_at'>>
+export type DraftTransactionInput = Partial<
+  Pick<
+    DraftTransaction,
+    | 'type'
+    | 'amount'
+    | 'date'
+    | 'wallet_id'
+    | 'source_wallet_id'
+    | 'destination_wallet_id'
+    | 'category_id'
+    | 'recurring_cost_id'
+    | 'recurring_income_id'
+    | 'description'
+  >
+>
 
 export async function fetchDraftTransactions(token: string): Promise<DraftTransaction[]> {
   const response = await request('/draft-transactions', {

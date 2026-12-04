@@ -12,10 +12,19 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.deps import get_session
-from app.models import Account, DraftTransaction, TransactionType
+from app.models import (
+    Account,
+    DraftOrigin,
+    DraftPurpose,
+    DraftTransaction,
+    TransactionType,
+)
+from app.rule_errors import rule_violation
 from app.schemas import DraftTransactionOut, DraftTransactionWrite, TransactionCreate, TransactionOut
 from app.services import draft_transactions as draft_service
+from app.services import mirrors as mirror_service
 from app.services import scoping, transactions as transaction_service
 from app.transactions import _transaction_out, _write_warning
 
@@ -35,8 +44,17 @@ def _owned_draft_or_403(
         raise HTTPException(status_code=403, detail="Draft transaction not found") from None
 
 
-def _draft_out(draft: DraftTransaction) -> DraftTransactionOut:
+def _draft_out(session: Session, draft: DraftTransaction) -> DraftTransactionOut:
+    """The API view of a Draft. A mirrored one (issue #156) also says who
+    recorded the Transaction it mirrors — the name the Account knows them
+    under, as `entered_by` — and which Wallet field is the Account's own."""
+    mirror = mirror_service.views(session, [draft]).get(draft.id)
     return DraftTransactionOut(
+        origin=DraftOrigin(draft.origin),
+        purpose=DraftPurpose(draft.purpose),
+        bundle_key=draft.bundle_key,
+        entered_by=mirror.recorded_by if mirror is not None else None,
+        own_wallet_field=mirror.own_wallet_field if mirror is not None else None,
         id=draft.id,
         type=TransactionType(draft.type) if draft.type is not None else None,
         amount=draft.amount,
@@ -59,7 +77,9 @@ def list_draft_transactions(
 ) -> list[DraftTransactionOut]:
     """The Account's Drafts, oldest first, for the pinned block above the
     ledger. Never paginated: Drafts are a handful awaiting a tap."""
-    return [_draft_out(d) for d in draft_service.list_drafts(session, account.id)]
+    return [
+        _draft_out(session, d) for d in draft_service.list_drafts(session, account.id)
+    ]
 
 
 @router.post("", response_model=DraftTransactionOut, status_code=201)
@@ -74,7 +94,7 @@ def create_draft_transaction(
         )
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
-    return _draft_out(draft)
+    return _draft_out(session, draft)
 
 
 @router.patch("/{draft_id}", response_model=DraftTransactionOut)
@@ -91,7 +111,9 @@ def update_draft_transaction(
         )
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
-    return _draft_out(draft)
+    except draft_service.DraftRuleError as error:
+        raise rule_violation(error) from None
+    return _draft_out(session, draft)
 
 
 @router.delete("/{draft_id}", status_code=204)
@@ -101,9 +123,13 @@ def discard_draft_transaction(
     session: Session = Depends(get_session),
 ) -> Response:
     """Discard (ADR-0036): the Draft is removed, nothing is created, nothing
-    it referred to changes, and there is no Undo."""
+    it referred to changes, and there is no Undo. A mirrored Draft has no
+    Discard (ADR-0039): 422 with the rule's code, and it stays."""
     draft = _owned_draft_or_403(session, account, draft_id)
-    draft_service.delete_draft(session, draft)
+    try:
+        draft_service.delete_draft(session, draft)
+    except draft_service.DraftRuleError as error:
+        raise rule_violation(error) from None
     return Response(status_code=204)
 
 
@@ -113,6 +139,7 @@ def approve_draft_transaction(
     payload: TransactionCreate | None = None,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> TransactionOut:
     """Approve (ADR-0036, #125): one request creates the Transaction through
     the ledger's create rules and removes the Draft, in one database
@@ -125,7 +152,13 @@ def approve_draft_transaction(
     Draft in place for the form to open pre-filled; foreign or missing
     answers 403, so the second Approve of the same Draft is a 403 and no
     second Transaction exists. The response is the Transaction the ledger
-    shows, with the create endpoint's write warning."""
+    shows, with the create endpoint's write warning.
+
+    Approving a mirrored Draft (issue #156) makes the Transaction the other
+    half of the one it mirrors; the form may only pick the Wallet of one's
+    own (422 with the rule's code otherwise). Approving a Draft of one's
+    own Assistant on a linked Contact Wallet proposes its mirror to the
+    other Account."""
     draft = _owned_draft_or_403(session, account, draft_id)
     try:
         transaction = draft_service.approve_draft(
@@ -136,8 +169,16 @@ def approve_draft_transaction(
         )
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
-    except transaction_service.TransactionRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+    except (
+        transaction_service.TransactionRuleError,
+        draft_service.DraftRuleError,
+    ) as error:
+        raise rule_violation(error) from None
+    # The other side of the pair is told (issue #159): the Account that
+    # recorded a mirrored Transaction sees its side turn Approved, and the
+    # one an own-Assistant Draft on a linked Contact Wallet was proposed to
+    # receives its Draft. Any other Draft concerns nobody else.
+    signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
         account,

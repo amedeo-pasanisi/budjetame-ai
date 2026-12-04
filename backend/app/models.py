@@ -5,6 +5,7 @@ from datetime import date, datetime
 # annotation uses this alias so the class body doesn't shadow the import.
 OccurrenceDate = date
 from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import (
     Boolean,
@@ -70,6 +71,43 @@ class AssistantProvider(str, enum.Enum):
     ANTHROPIC = "anthropic"
     OPENROUTER = "openrouter"
     GEMINI = "gemini"
+
+
+class DraftOrigin(str, enum.Enum):
+    """Who produced a Draft Transaction (ADR-0036, ADR-0039): the Account's
+    own Assistant, or mirroring — a Transaction another Account recorded on
+    its linked Contact Wallet (ADR-0040). Only an Assistant Draft can be
+    Discarded."""
+
+    ASSISTANT = "assistant"
+    MIRROR = "mirror"
+
+
+class DraftPurpose(str, enum.Enum):
+    """What Approving a Draft does to the ledger (ADR-0039): add a
+    Transaction, or — proposed by the other Account's correction of an
+    Approved mirror (issue #158) — replace or remove the one it has."""
+
+    NEW = "new"
+    REPLACEMENT = "replacement"
+    REMOVAL = "removal"
+
+
+class MirrorRole(str, enum.Enum):
+    """Which half of a mirrored pair a Transaction is (ADR-0039): the one
+    its Account recorded, or the Approved mirror of it in the other
+    Account's ledger — the twin, which is never mirrored back."""
+
+    ORIGIN = "origin"
+    TWIN = "twin"
+
+
+# What the other side of a mirrored Transaction looks like to the Account
+# that recorded it: the one fact of another ledger it may see (CONTEXT.md).
+MirrorState = Literal["pending", "approved"]
+# The two Wallet fields of a mirrored Draft: one is the receiver's Contact
+# Wallet for the other person, the other its own Wallet to pick.
+MirrorWalletField = Literal["source_wallet_id", "destination_wallet_id"]
 
 
 class Account(Base):
@@ -222,6 +260,24 @@ class Transaction(Base):
     # Transfer only the one its pair's direction allows (ADR-0027).
     recurring_income_id: Mapped[int | None] = mapped_column(
         ForeignKey("recurring_incomes.id", ondelete="SET NULL"), index=True
+    )
+    # The mirrored pair this Transaction belongs to (issue #156, ADR-0039):
+    # a key its two halves share, each in its own Account's ledger. The one
+    # an Account recorded on its linked Contact Wallet gets it when its
+    # mirror is proposed (`origin`); the other Account's Approve gives the
+    # same key to the Transaction it creates (`twin`). A Transaction with a
+    # key is never proposed again, which is what keeps a twin from being
+    # mirrored back. It is a value, not a reference: deleting one half
+    # leaves the other half's key in place.
+    mirror_key: Mapped[str | None] = mapped_column(String(32), index=True)
+    mirror_role: Mapped[str | None] = mapped_column(String(10))
+    # The Contact link the pair runs over. ON DELETE SET NULL: once the
+    # link is gone — cut by either side, a Contact Wallet or an Account
+    # deleted, a Restore — the Transaction stays as an ordinary one and
+    # nothing of the other side is shown or proposed for it any more
+    # (ADR-0040). A later link between the same two people is a new one.
+    mirror_link_id: Mapped[int | None] = mapped_column(
+        ForeignKey("contact_links.id", ondelete="SET NULL"), index=True
     )
     # True on a Transfer the Shared Expense form wrote: a contact's Share
     # (issue #153, ADR-0040). A Shared Expense is not stored and the ledger
@@ -452,6 +508,37 @@ class DraftTransaction(Base):
         ForeignKey("recurring_incomes.id", ondelete="SET NULL"), index=True
     )
     description: Mapped[str | None] = mapped_column(Text)
+    # Who produced the Draft (ADR-0039, issue #156): the Account's own
+    # Assistant, or mirroring. A mirrored Draft has no Discard and keeps
+    # its type, amount, date and Contact Wallet.
+    origin: Mapped[str] = mapped_column(
+        String(20),
+        default=DraftOrigin.ASSISTANT.value,
+        server_default=DraftOrigin.ASSISTANT.value,
+    )
+    # What Approving does to the ledger: add a Transaction (`new`), or
+    # replace or remove one the Account already has (issue #158).
+    purpose: Mapped[str] = mapped_column(
+        String(20),
+        default=DraftPurpose.NEW.value,
+        server_default=DraftPurpose.NEW.value,
+    )
+    # Drafts that are Approved together share a key (ADR-0039); a mirrored
+    # Draft carries the key of its pair (`app.services.bundle_keys`).
+    bundle_key: Mapped[str | None] = mapped_column(String(64), index=True)
+    # The Transaction a mirrored Draft mirrors, in the ledger of the
+    # Account that recorded it. The Draft goes with it (ON DELETE CASCADE):
+    # a proposal about a Transaction that is gone is nothing.
+    mirror_transaction_id: Mapped[int | None] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"), index=True
+    )
+    # The Contact link a mirrored Draft came over. The Draft goes with it
+    # (ON DELETE CASCADE), in both directions and however the link ends —
+    # cut, a Contact Wallet or an Account deleted, a Restore (ADR-0040): it
+    # has no Discard, and nobody would be left to correct or withdraw it.
+    contact_link_id: Mapped[int | None] = mapped_column(
+        ForeignKey("contact_links.id", ondelete="CASCADE"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -29,6 +29,9 @@ type TransactionModalProps = {
    * ADR-0036), passed through to the form: the rule a one-tap Approve
    * broke. */
   initialError?: string | null
+  /** Passed through to the form (issue #156): the Transfer leg of a
+   * mirrored Draft that stays the Account's own to pick. */
+  mirrorOwnLeg?: 'source' | 'destination' | null
   onSaved: (transaction: Transaction) => void
   /** Passed through to the form (issue #153): what the Shared Expense
    * form wrote. Setting it offers Shared Expense in the Type picker of a
@@ -79,6 +82,7 @@ export function TransactionModal({
   initialValues = null,
   save,
   initialError = null,
+  mirrorOwnLeg = null,
   onSaved,
   onSharedExpenseSaved,
   onDeleted,
@@ -107,6 +111,7 @@ export function TransactionModal({
         initialValues={initialValues}
         save={save}
         initialError={initialError}
+        mirrorOwnLeg={mirrorOwnLeg}
         onSaved={onSaved}
         onSharedExpenseSaved={onSharedExpenseSaved}
         onDeleted={onDeleted}

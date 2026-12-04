@@ -88,6 +88,12 @@ type TransactionFormProps = {
    * fields alone cannot show. Cleared by the next Save attempt like any
    * banner message. */
   initialError?: string | null
+  /** Set when the form completes a Draft that mirrors a Transaction a
+   * linked person recorded (issue #156, ADR-0039): the type, amount, date
+   * and their Contact Wallet are what that person entered and cannot be
+   * changed here; this names the one Transfer leg that stays open — the
+   * Wallet of one's own. The Description stays the Account's to set. */
+  mirrorOwnLeg?: 'source' | 'destination' | null
   onSaved: (transaction: Transaction) => void
   /** Called with what the Shared Expense form wrote (issue #153,
    * ADR-0040). Shared Expense is offered in the Type picker only when
@@ -223,6 +229,7 @@ export function TransactionForm({
   initialValues = null,
   save,
   initialError = null,
+  mirrorOwnLeg = null,
   onSaved,
   onSharedExpenseSaved,
   onDeleted,
@@ -428,6 +435,9 @@ export function TransactionForm({
   const [submitting, setSubmitting] = useState(false)
 
   const isEditing = editing !== null
+  // A mirrored Draft (issue #156) is always a Transfer: its type, amount,
+  // date and the other person's Contact Wallet are fixed.
+  const fixedByMirror = mirrorOwnLeg !== null
   const isTransfer = type === 'transfer'
 
   // The Occurrence the picker says the link will pay (issue #57): for a new
@@ -687,7 +697,7 @@ export function TransactionForm({
   const typeSelector = (
     <TypeSelector
       active={sharedExpense ? 'shared_expense' : type}
-      disabled={isEditing}
+      disabled={isEditing || fixedByMirror}
       onSelect={(picked) => {
         setSharedExpense(false)
         setType(picked)
@@ -742,6 +752,7 @@ export function TransactionForm({
             type="text"
             inputMode="decimal"
             required
+            disabled={fixedByMirror}
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
             placeholder={formatMessage({ id: 'txForm.amountPlaceholder' })}
@@ -758,6 +769,7 @@ export function TransactionForm({
             id="tx-date"
             type="date"
             required
+            disabled={fixedByMirror}
             value={date}
             onChange={(event) => setDate(event.target.value)}
             {...fieldErrorProps('date', errors)}
@@ -772,7 +784,8 @@ export function TransactionForm({
           wallets={assignableWallets}
           sourceWalletId={sourceWalletId}
           destinationWalletId={destinationWalletId}
-          disabled={isEditing}
+          disabled={isEditing || fixedByMirror}
+          openLeg={isEditing ? null : mirrorOwnLeg}
           onSourceChange={setSourceWalletId}
           onDestinationChange={setDestinationWalletId}
           onAdd={(target) => onAddWallet(target, type)}

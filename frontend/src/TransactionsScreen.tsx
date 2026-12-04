@@ -29,9 +29,11 @@ import { useDataVersion, getDataVersion } from './api/dataVersion'
 import type { LedgerFilterRequest } from './App'
 import { CategoryModal } from './CategoryModal'
 import { DraftTransactionsBlock } from './DraftTransactionsBlock'
+import { draftIsMirror, draftOwnTransferLeg } from './draftTransactions'
 import { ImportScreen } from './ImportScreen'
 import type { ImportDraftController } from './importDraft'
 import { RecurringDefinitionModal } from './RecurringDefinitionModal'
+import { ruleErrorMessage } from './ruleErrors'
 import { TransactionModal } from './TransactionModal'
 import type { TransactionFormType, WalletTarget } from './transactionFields'
 import { useUndo } from './undoContext'
@@ -137,7 +139,8 @@ export function TransactionsScreen({
    * applied, so the shell clears it and no later render can reapply it. */
   onConsumeLedgerRequest: () => void
 }) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   const token = localStorage.getItem(TOKEN_KEY) ?? ''
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
   const [categories, setCategories] = useState<Category[] | null>(null)
@@ -748,7 +751,21 @@ export function TransactionsScreen({
       .then((transaction) => handleApproved(draft, transaction))
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 422) {
-          setForm({ kind: 'approve', draft, message: error.message })
+          // A mirrored Draft (issue #156) is said from the catalog: the
+          // rule by its code, or what is left to do — pick the Wallet of
+          // one's own. A Draft of one's own Assistant keeps the ledger's
+          // message, as the Transaction form shows its own.
+          setForm({
+            kind: 'approve',
+            draft,
+            message: draftIsMirror(draft)
+              ? ruleErrorMessage(
+                  intl,
+                  error,
+                  formatMessage({ id: 'drafts.mirror.pickWallet' }),
+                )
+              : error.message,
+          })
           return
         }
         setDraftError(formatMessage({ id: 'drafts.error.approve' }))
@@ -1217,6 +1234,25 @@ export function TransactionsScreen({
                           {formatLedgerDate(transaction.date)} · {walletLabel}
                           {locationSuffix(transaction)}
                         </span>
+                        {/* The one fact of the other person's ledger I may
+                        see (issue #156): whether their side of what I
+                        recorded on their Contact Wallet is still a Draft
+                        or was Approved; and, on their Approved mirror in
+                        mine, that it is one. */}
+                        {transaction.mirror_role === 'origin' &&
+                          (transaction.mirror_state === 'pending' ||
+                            transaction.mirror_state === 'approved') && (
+                            <span className="block truncate text-xs text-indigo-700">
+                              {formatMessage({
+                                id: `transactions.mirror.${transaction.mirror_state}`,
+                              })}
+                            </span>
+                          )}
+                        {transaction.mirror_role === 'twin' && (
+                          <span className="block truncate text-xs text-indigo-700">
+                            {formatMessage({ id: 'transactions.mirror.twin' })}
+                          </span>
+                        )}
                       </span>
                       <span className="shrink-0 text-sm font-semibold text-slate-900">
                         {signedAmount(transaction)}
@@ -1255,6 +1291,7 @@ export function TransactionsScreen({
           // from the start — the Field Errors then point at what is left.
           initialValues={form.kind === 'approve' ? form.draft : null}
           initialError={form.kind === 'approve' ? form.message : null}
+          mirrorOwnLeg={form.kind === 'approve' ? draftOwnTransferLeg(form.draft) : null}
           save={
             form.kind === 'approve'
               ? (input) => approveDraftTransaction(token, form.draft.id, input)

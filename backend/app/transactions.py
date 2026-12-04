@@ -8,11 +8,13 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.dates import ROME, from_rome_day, to_rome_day
 from app.deps import get_session
 from app.models import (
     Account,
     Category,
+    MirrorRole,
     RecurringCost,
     RecurringIncome,
     Transaction,
@@ -29,6 +31,7 @@ from app.schemas import (
     TransactionUpdate,
     fmt_coord,
 )
+from app.services import mirrors as mirror_service
 from app.services import scoping, transactions as transaction_service
 from app.services import wallets as wallet_service
 from app.services.exports import ExportRow, build_export_workbook
@@ -112,6 +115,12 @@ def _transaction_out(
         longitude=fmt_coord(transaction.longitude),
         place_name=transaction.place_name,
         place_id=transaction.place_id,
+        mirror_role=(
+            MirrorRole(transaction.mirror_role)
+            if transaction.mirror_role is not None
+            else None
+        ),
+        mirror_state=mirror_service.state_of(session, transaction),
         is_share=transaction.is_share,
         warning=warning,
         created_at=transaction.created_at,
@@ -453,9 +462,14 @@ def create_transaction(
     payload: TransactionCreate,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> TransactionOut:
+    # The form is a person's own hand: what it records on a Contact Wallet
+    # that carries a Contact link is mirrored to the other Account (issue
+    # #156), whose open app is then told (issue #159). Imports and the
+    # Approve of a mirrored Draft create through the service and are not.
     try:
-        transaction = transaction_service.create_transaction(
+        transaction = mirror_service.record_by_hand(
             session,
             account.id,
             type=payload.type,
@@ -480,6 +494,7 @@ def create_transaction(
         )
     except transaction_service.TransactionRuleError as error:
         raise HTTPException(status_code=422, detail=str(error))
+    signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
         account,
@@ -523,15 +538,22 @@ def delete_transaction(
     transaction_id: int,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> TransactionDeleteOut:
     """Delete a Transaction (US10/ID8): the response carries the Cash
     negative-Balance indicator — true exactly when the delete left a Cash
-    Wallet negative; reads never carry it."""
+    Wallet negative; reads never carry it.
+
+    A mirror of it still pending in another Account's Drafts goes with it
+    (issue #156, ON DELETE CASCADE); the other side of its pair, read
+    before the delete, is told (issue #159)."""
     transaction = _owned_transaction_or_403(session, account, transaction_id)
+    mirrored_to = mirror_service.other_side(session, transaction)
     try:
         transaction_service.delete_transaction(session, transaction)
     except transaction_service.TransactionRuleError as error:
         raise HTTPException(status_code=422, detail=str(error))
+    signal.accounts(mirrored_to)
     return TransactionDeleteOut(warning=_delete_warning(session, account, transaction))
 
 

@@ -75,6 +75,30 @@ here and on GitHub Releases.
   `DELETE /wallets/{id}/link`, `GET /invitations/{token}`,
   `POST /invitations/{token}/accept`; `GET /wallets` rows gain `linked`,
   `linked_name` and `invitation`. Web only for now.
+- **Mirroring: what you record on a linked Contact Wallet reaches the
+  other person as a Draft** (#156, ADR-0039, ADR-0040): a Transfer typed
+  by hand to or from a linked Contact Wallet is proposed to the other
+  Account as a Draft Transfer in the opposite sense, with its date and
+  amount only; an Expense on it — they paid for you — as a Draft Transfer
+  to the Contact Wallet they keep for you, with its Description. Category
+  and Geographic Location never travel. The Draft is pinned with the
+  Assistant's, says who recorded it, and has no Discard: they pick their
+  own Wallet and Approve, or it stays pending (`DELETE` answers 422
+  `draft.no_discard`; its type, amount, date and Contact Wallet cannot be
+  changed, `draft.fixed_by_mirror`). Once Approved it is the other half
+  of your Transaction and is never mirrored back. Your Transaction shows
+  "Their side: pending" or "Their side: approved", and nothing else of
+  their ledger. Only what is recorded after the link was made is
+  proposed; imports are not; a Transfer between two Contact Wallets is
+  not; a Draft your own Assistant wrote is mirrored only when you
+  Approve it. Cutting the link removes the pending Drafts on both sides
+  and leaves every Approved Transaction. Editing or deleting a mirrored
+  Transaction is not carried over yet, except that a still-pending Draft
+  goes with the Transaction it mirrors. `GET /draft-transactions` rows
+  gain `origin`, `purpose`, `bundle_key`, `entered_by` and
+  `own_wallet_field`; Transactions gain `mirror_role` and `mirror_state`.
+  The Android app does not hide Discard on a mirrored Draft yet: the
+  server refuses it.
 
 ## [v1.14.0] — 2026-12-03
 

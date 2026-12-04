@@ -15,7 +15,12 @@ from app.assistant_seam import Message as AssistantMessage
 from app.models import (
     AssistantProvider,
     CategoryType,
+    DraftOrigin,
+    DraftPurpose,
     IntervalUnit,
+    MirrorRole,
+    MirrorState,
+    MirrorWalletField,
     TransactionType,
     WalletType,
 )
@@ -769,6 +774,15 @@ class TransactionOut(BaseModel):
     longitude: str | None
     place_name: str | None
     place_id: str | None
+    # The mirrored pair (issue #156, ADR-0039): `origin` on a Transaction
+    # the Account recorded on a linked Contact Wallet, `twin` on the
+    # Approved mirror of one the other person recorded. `mirror_state` is
+    # the other side as the origin's owner may see it — the one fact of
+    # another ledger that is exposed: `pending` while it is a Draft,
+    # `approved` once it is a Transaction; null on a twin, on every other
+    # Transaction and once the Contact link is gone.
+    mirror_role: MirrorRole | None = None
+    mirror_state: MirrorState | None = None
     is_share: bool = False
     warning: bool
     created_at: datetime
@@ -1173,6 +1187,19 @@ class DraftTransactionOut(BaseModel):
     recurring_cost_id: int | None
     recurring_income_id: int | None
     description: str | None
+    # Where the Draft came from (ADR-0039, issue #156). A Draft whose
+    # `origin` is `mirror` has no Discard; `purpose` says what Approving
+    # does (new, replacement, removal); Drafts sharing a `bundle_key` are
+    # Approved together. On a mirrored Draft, `entered_by` is the person
+    # who recorded the Transaction, under the name the Account knows them
+    # by — never an Account or an email — and `own_wallet_field` names the
+    # one Wallet field that is the Account's own to pick: the other is its
+    # Contact Wallet for that person.
+    origin: DraftOrigin = DraftOrigin.ASSISTANT
+    purpose: DraftPurpose = DraftPurpose.NEW
+    bundle_key: str | None = None
+    entered_by: str | None = None
+    own_wallet_field: MirrorWalletField | None = None
     created_at: datetime
 
     @field_validator("amount")
