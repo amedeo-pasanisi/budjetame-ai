@@ -1417,11 +1417,15 @@ export function TransactionsScreen({
             form.kind === 'create' ? (result) => handleWritten(result.warning) : undefined
           }
           // Who the Shared Expense form suggests first: read from the
-          // ledger the screen holds, so nothing extra is fetched.
-          recentContactIds={recentShareContacts(
-            transactions ?? [],
-            wallets.filter((wallet) => wallet.type === 'contact'),
-          )}
+          // ledger rows the screen holds, so nothing extra is fetched.
+          recentContactIds={
+            form.kind === 'create'
+              ? recentShareContacts(
+                  transactions ?? [],
+                  wallets.filter((wallet) => wallet.type === 'contact'),
+                )
+              : undefined
+          }
           onDeleted={handleDeleted}
           onClose={closeForm}
           onAddCategory={(type) => {

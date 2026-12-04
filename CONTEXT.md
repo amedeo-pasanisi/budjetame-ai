@@ -171,7 +171,7 @@ _Avoid_: transactions filtering on card tap, row-tap filter, filter shortcut
 ### Shared Expenses
 
 **Shared Expense**:
-A choice in the Transaction form, beside Expense, Income and Transfer, for something paid for several people: a date, an amount, a Description, who paid, and — when the user paid — the Contact Wallets it was also for, each with a Share. It is a way of entering, not a thing that is stored: Save writes ordinary Transactions — the user's own Share as an Expense plus one Transfer to each Contact Wallet it was for, for theirs, or, when a Contact Wallet paid, one Expense on that Contact Wallet for the user's Share — and afterwards nothing ties them together; each is corrected or deleted like any other Transaction. In Italian the term is "Spesa condivisa".
+An Expense entered with "Split with others" on, for something paid for several people: a date, an amount, a Description, who paid, and — when the user paid — the Contact Wallets it was also for, each with a Share. It is a way of entering, not a thing that is stored: Save writes ordinary Transactions — the user's own Share as an Expense plus one Transfer to each Contact Wallet it was for, for theirs, or, when a Contact Wallet paid, one Expense on that Contact Wallet for the user's Share — and afterwards nothing ties them together; each is corrected or deleted like any other Transaction. In Italian the term is "Spesa condivisa".
 _Avoid_: expense (alone), group expense, split, bill, shared transaction
 
 **Share**:

@@ -38,8 +38,8 @@ type TransactionModalProps = {
   fixedByMirror?: boolean
   onSaved: (transaction: Transaction) => void
   /** Passed through to the form (issue #153): what the Shared Expense
-   * form wrote. Setting it offers Shared Expense in the Type picker of a
-   * new Transaction. */
+   * form wrote. Setting it offers an Expense's "Split with others" switch
+   * on a new Transaction. */
   onSharedExpenseSaved?: (result: SharedExpenseResult) => void
   /** Passed through to the form: who the Shared Expense form suggests. */
   recentContactIds?: number[]

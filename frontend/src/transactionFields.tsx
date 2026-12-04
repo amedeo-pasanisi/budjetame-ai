@@ -79,14 +79,16 @@ export function SplitSwitch({
 }) {
   const { formatMessage } = useIntl()
   return (
-    <label className="flex items-center justify-between gap-3 text-sm font-medium text-slate-700">
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-center justify-between gap-3 py-1 text-left text-sm font-medium text-slate-700"
+    >
       {formatMessage({ id: 'txForm.split' })}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={formatMessage({ id: 'txForm.split' })}
-        onClick={() => onChange(!checked)}
+      <span
+        aria-hidden="true"
         className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
           checked ? 'bg-indigo-600' : 'bg-slate-300'
         }`}
@@ -96,8 +98,8 @@ export function SplitSwitch({
             checked ? 'translate-x-5' : ''
           }`}
         />
-      </button>
-    </label>
+      </span>
+    </button>
   )
 }
 

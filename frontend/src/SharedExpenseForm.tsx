@@ -76,11 +76,12 @@ function parseCents(text: string): number | null {
  * the Transaction form with "Split with others" on. The day, a Description
  * and who paid.
  *
- * When the user paid: the euro amount, the  * Wallet the user paid with, the
+ * When the user paid: the euro amount, the Wallet the user paid with, the
  * people it was for — the user, ticked or not, and the Contact Wallets
  * added one by one from the suggestions or the search, so that among many
- * the ones in are always in sight — split equally, or each Share typed by hand ("By amount", where an empty
- * Share is someone it was not for) — and the Category of the user's own
+ * the ones in are always in sight — split equally, or each Share typed by
+ * hand ("By amount": every person added needs one, the user's own left
+ * empty when it was not for them) — and the Category of the user's own
  * Share. Save writes an Expense for the user's Share and a Transfer to
  * each Contact Wallet for theirs.
  *
@@ -138,7 +139,7 @@ export function SharedExpenseForm({
     return first === undefined ? '' : String(first.id)
   })
   const [includeMe, setIncludeMe] = useState(start?.includeMe ?? true)
-  const [tickedIds, setTickedIds] = useState<Set<number>>(
+  const [addedIds, setAddedIds] = useState<Set<number>>(
     () => new Set(start?.contactWalletIds ?? []),
   )
   // "By amount": the Shares as typed, by person (ME or a Wallet id).
@@ -161,14 +162,11 @@ export function SharedExpenseForm({
 
   const cents = parseCents(amount)
   const typedOf = (key: string) => (typedShares[key] ?? '').trim()
-  // The Contact Wallets added, and those it was for: the ones added,
-  // less — by amount — whoever has no Share typed. Both in the order of
-  // the Wallets whatever the order they were added in: the leftover cents
-  // and the typed Shares follow it.
-  const chosen = contactWallets.filter((wallet) => tickedIds.has(wallet.id))
-  const forContacts = typed
-    ? chosen.filter((wallet) => typedOf(String(wallet.id)) !== '')
-    : chosen
+  // The Contact Wallets it was for: the ones added, in the order of the
+  // Wallets whatever the order they were added in — the leftover cents
+  // and the typed Shares follow it. By amount, one added with no Share
+  // typed is a Field Error, never quietly left out.
+  const forContacts = contactWallets.filter((wallet) => addedIds.has(wallet.id))
   const forMe = typed ? typedOf(ME) !== '' : includeMe
   const people = forContacts.length + (forMe ? 1 : 0)
 
@@ -205,9 +203,9 @@ export function SharedExpenseForm({
           editedAmount: null,
         })
 
-  const addPerson = (id: number) => setTickedIds((current) => new Set(current).add(id))
+  const addPerson = (id: number) => setAddedIds((current) => new Set(current).add(id))
   const removePerson = (id: number) =>
-    setTickedIds((current) => {
+    setAddedIds((current) => {
       const next = new Set(current)
       next.delete(id)
       return next
@@ -228,11 +226,7 @@ export function SharedExpenseForm({
 
   const peopleError = (): string | undefined => {
     if (forContacts.length === 0) {
-      return formatMessage({
-        id: typed
-          ? 'sharedExpenseForm.validation.sharesEmpty'
-          : 'sharedExpenseForm.validation.contacts',
-      })
+      return formatMessage({ id: 'sharedExpenseForm.validation.contacts' })
     }
     if (typed && typedInvalid) {
       return formatMessage({ id: 'sharedExpenseForm.validation.shareInvalid' })
@@ -539,7 +533,7 @@ export function SharedExpenseForm({
                   {typedShare(ME, formatMessage({ id: 'sharedExpenseForm.share.me' }))}
                   <span className="w-7 shrink-0" />
                 </li>
-                {chosen.map((wallet) => (
+                {forContacts.map((wallet) => (
                   <li key={wallet.id} className={personClass}>
                     <span className="min-w-0 flex-1 truncate">{wallet.name}</span>
                     {typedShare(
@@ -561,9 +555,9 @@ export function SharedExpenseForm({
                   <span className="min-w-0 flex-1 truncate">{meLabel}</span>
                   {share(myShare)}
                 </label>
-                {chosen.length > 0 && (
+                {forContacts.length > 0 && (
                   <ul className="mt-2 flex flex-wrap gap-2">
-                    {chosen.map((wallet) => (
+                    {forContacts.map((wallet) => (
                       <li
                         key={wallet.id}
                         className="flex max-w-full items-center gap-1.5 rounded-full bg-indigo-50 py-1 pr-1 pl-3 text-sm text-indigo-900"
@@ -579,8 +573,8 @@ export function SharedExpenseForm({
             )}
             {contactWallets.length > 0 && (
               <PeoplePicker
-                candidates={contactWallets.filter((wallet) => !tickedIds.has(wallet.id))}
-                suggested={suggestedContacts(contactWallets, recentContactIds, tickedIds)}
+                candidates={contactWallets.filter((wallet) => !addedIds.has(wallet.id))}
+                suggested={suggestedContacts(contactWallets, recentContactIds, addedIds)}
                 onAdd={addPerson}
               />
             )}

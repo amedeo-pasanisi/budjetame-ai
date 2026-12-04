@@ -28,7 +28,7 @@ describe('recentShareContacts', () => {
   const contacts = [{ id: 3 }, { id: 4 }, { id: 8 }]
   const tx = (over: Record<string, unknown>) => ({
     id: 1,
-    type: 'transfer',
+    type: 'transfer' as const,
     date: '2026-12-01',
     wallet_id: null,
     source_wallet_id: 5,

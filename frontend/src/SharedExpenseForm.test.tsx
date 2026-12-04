@@ -468,12 +468,11 @@ describe('Shares typed one by one (issue #154)', () => {
     })
   })
 
-  it('leaves out whoever has no Share typed, me included', async () => {
+  it('leaves me out when my Share is empty', async () => {
     renderForm()
     pickSharedExpense()
     type('Amount (€)', '60')
     byAmount()
-    add('Chicca')
     add('Marco')
     typeShare('Marco', '60')
 
@@ -516,11 +515,26 @@ describe('Shares typed one by one (issue #154)', () => {
     typeShare('Me', '60')
 
     save()
-    expect(screen.getByText('Type the share of at least one contact.')).toBeInTheDocument()
+    expect(screen.getByText('Add at least one contact.')).toBeInTheDocument()
 
     add('Chicca')
     typeShare('Chicca', 'abc')
     save()
+    expect(screen.getByText('Each share must be an amount above zero.')).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
+  })
+
+  it('never quietly leaves out someone added with no Share typed', () => {
+    renderForm()
+    pickSharedExpense()
+    type('Amount (€)', '60')
+    byAmount()
+    add('Chicca')
+    add('Marco')
+    typeShare('Marco', '60')
+
+    save()
+
     expect(screen.getByText('Each share must be an amount above zero.')).toBeInTheDocument()
     expect(saveSharedExpenseMock).not.toHaveBeenCalled()
   })
