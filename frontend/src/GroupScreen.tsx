@@ -19,6 +19,7 @@ import {
 import { useDataVersion } from './api/dataVersion'
 import { GroupInvitationSection } from './GroupInvitationSection'
 import { GroupLeaveSection } from './GroupLeaveSection'
+import { GroupModal } from './GroupModal'
 import { MemberLinkPrompt } from './MemberLinkPrompt'
 import { MemberModal } from './MemberModal'
 import { SharedExpenseModal } from './SharedExpenseModal'
@@ -64,6 +65,9 @@ type ModalDraft = { kind: 'add' } | { kind: 'edit'; member: GroupMember }
  * entered it: the same modal corrects it or deletes it, and the row says
  * who last changed it when that is not who entered it.
  *
+ * The Group's name has an Edit button beside it: any Account in the Group
+ * renames it for everyone (issue #138).
+ *
  * Since issue #145 the page ends with Leave: the Account releases its
  * claim and is taken back to its Wallets, where the Group is no longer
  * listed. A Group has no Delete. */
@@ -80,6 +84,8 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
   const [expenseModal, setExpenseModal] = useState<
     { kind: 'new' } | { kind: 'edit'; sharedExpense: SharedExpense } | null
   >(null)
+  // Renaming the Group (issue #138): the Group modal, on this Group.
+  const [renaming, setRenaming] = useState(false)
   // The cache clock (ADR-0022): a write anywhere — a Member added here
   // creates a Contact Wallet — re-fetches both reads in the background.
   const dataVersion = useDataVersion()
@@ -120,6 +126,7 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
     setGroup(changed)
     setModal(null)
     setExpenseModal(null)
+    setRenaming(false)
   }
 
   // A deleted Shared Expense is gone for everyone; the write also ticks
@@ -194,7 +201,17 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
         </p>
       ) : (
         <>
-          <h2 className="mt-3 font-semibold text-slate-900">{group.name}</h2>
+          <div className="mt-3 flex items-center gap-1">
+            <h2 className="min-w-0 truncate font-semibold text-slate-900">{group.name}</h2>
+            <button
+              type="button"
+              aria-label={formatMessage({ id: 'group.rename' })}
+              onClick={() => setRenaming(true)}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-lg text-slate-400 hover:text-slate-700"
+            >
+              ✎
+            </button>
+          </div>
 
           <section aria-labelledby="group-members" className="mt-5">
             <div className="flex items-center justify-between">
@@ -399,6 +416,14 @@ export function GroupScreen({ groupId, onBack }: { groupId: number; onBack: () =
               onSaved={handleChanged}
               onDeleted={handleExpenseDeleted}
               onClose={() => setExpenseModal(null)}
+            />
+          )}
+
+          {renaming && (
+            <GroupModal
+              editing={group}
+              onSaved={handleChanged}
+              onClose={() => setRenaming(false)}
             />
           )}
 

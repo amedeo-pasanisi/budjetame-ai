@@ -154,6 +154,18 @@ export async function fetchGroup(token: string, groupId: number): Promise<Group>
   return (await response.json()) as Group
 }
 
+/** Rename the Group for everyone in it (issue #138); answers the whole
+ * Group. Any Account in it may. */
+export async function renameGroup(token: string, groupId: number, name: string): Promise<Group> {
+  const response = await request(`/groups/${groupId}`, {
+    method: 'PATCH',
+    token,
+    json: { name },
+    errorMessage: 'Could not rename group',
+  })
+  return (await response.json()) as Group
+}
+
 /** Add a Member; answers the whole Group. A typed name that is already one
  * of the caller's Contact Wallets, or a name a Member already has, is a
  * 409. */
