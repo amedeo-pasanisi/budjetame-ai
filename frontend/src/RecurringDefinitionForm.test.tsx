@@ -506,6 +506,8 @@ describe.each(SIDES)(
         const heading = await screen.findByRole('heading', { name: 'Occurrences' })
         expect(heading).toBeInTheDocument()
         expect(fetchOccurrences).toHaveBeenCalledWith('', 1)
+        // The heading renders before the Occurrences arrive: wait for them.
+        await screen.findByText('2030-04-15')
 
         // The next incoming Unpaid row is live (Skip); the excused past row
         // stays greyed with Un-skip and a Skipped caption.
