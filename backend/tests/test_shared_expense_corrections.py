@@ -388,8 +388,8 @@ async def test_a_replacement_keeps_the_category_i_had_chosen(client: AsyncClient
 async def test_a_replacement_that_cannot_be_saved_writes_nothing_and_keeps_the_old_transactions(
     client: AsyncClient,
 ) -> None:
-    """Marco paid and Approved; after a correction his replacement needs
-    the paying Wallet again. Without it nothing is removed."""
+    """Marco paid and Approved; after a correction his replacement is
+    refused on a Wallet that cannot pay. Nothing of his changes by that."""
     ame, marco, group = await _trio(client, "correct-replace-refused")
     response = await client.post(
         f"/groups/{group['id']}/shared-expenses",
@@ -415,7 +415,10 @@ async def test_a_replacement_that_cannot_be_saved_writes_nothing_and_keeps_the_o
         ("transfer", "30.00", "replacement"),
     ]
 
-    refused = await _approve_bundle(client, marco, drafts)
+    marcos_group = await _read_group(client, marco, group["id"])
+    not_his_own = _member(marcos_group, "Ame")["wallet_id"]
+
+    refused = await _approve_bundle(client, marco, drafts, wallet_id=not_his_own)
 
     assert refused.status_code == 422
     assert len(await _drafts(client, marco)) == 3
@@ -604,3 +607,170 @@ async def test_a_transaction_from_a_shared_expense_keeps_its_amount_and_date_and
         "My part of the dinner",
     )
     assert (await _balances(client, ame))["Bank"] == Decimal("440.00")
+
+
+# --- A correction changes lines in place: what is mine on them stays ------------
+
+
+def _mine(transaction: dict) -> tuple:
+    """What an Account may set on a Transaction that came from a Shared
+    Expense: its Category, Description and Geographic Location."""
+    return (
+        transaction["category_id"],
+        transaction["description"],
+        transaction["latitude"],
+        transaction["longitude"],
+        transaction["place_name"],
+    )
+
+
+async def _make_it_mine(
+    client: AsyncClient, auth: Auth, transaction: dict, food: int
+) -> tuple:
+    """Set all of `_mine` on a Transaction; answers it as the ledger has it."""
+    response = await client.patch(
+        f"/transactions/{transaction['id']}",
+        json={
+            "category_id": food,
+            "description": "My part of the dinner",
+            "latitude": "39.2238",
+            "longitude": "9.1217",
+            "place_name": "Cagliari",
+        },
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    mine = _mine(response.json())
+    assert mine[:2] == (food, "My part of the dinner") and None not in mine
+    return mine
+
+
+async def test_correcting_keeps_what_i_set_on_my_own_transactions(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group, entry, bank = await _ame_paid(client, "inplace-own")
+    food = await _category(client, ame, "In place own food")
+    before = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+    (expense,) = [t for t in before.values() if t["type"] == "expense"]
+    mine = await _make_it_mine(client, ame, expense, food)
+
+    response = await _correct(client, ame, group, entry, amount="90.00")
+
+    assert response.status_code == 200, response.text
+    after = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+    # The same Transactions with the new amounts: nothing was created anew.
+    assert after.keys() == before.keys()
+    assert {t["amount"] for t in after.values() if t["type"] != "opening_balance"} == {
+        "30.00"
+    }
+    assert _mine(after[expense["id"]]) == mine
+
+
+async def test_a_correction_that_leaves_one_of_my_lines_as_it_was_does_not_touch_it(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group, entry, bank = await _ame_paid(client, "inplace-untouched")
+    before = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+
+    # Only Marco's and Chiara's Shares change: my own Expense is as it was.
+    response = await _correct(
+        client,
+        ame,
+        group,
+        entry,
+        shares={"Ame": "20.00", "Marco": "30.00", "Chiara": "10.00"},
+    )
+
+    assert response.status_code == 200, response.text
+    after = {t["id"]: t for t in await _transactions_on(client, ame, bank)}
+    assert after.keys() == before.keys()
+    (expense,) = [t for t in after.values() if t["type"] == "expense"]
+    assert expense == before[expense["id"]]
+    assert sorted(t["amount"] for t in after.values() if t["type"] == "transfer") == [
+        "10.00",
+        "30.00",
+    ]
+
+
+async def test_a_corrected_description_reaches_my_transactions_unless_i_wrote_my_own(
+    client: AsyncClient,
+) -> None:
+    ame, _marco, group, entry, bank = await _ame_paid(client, "inplace-description")
+    (expense,) = [
+        t for t in await _transactions_on(client, ame, bank) if t["type"] == "expense"
+    ]
+    renamed = await client.patch(
+        f"/transactions/{expense['id']}",
+        json={"description": "My part of the dinner"},
+        headers=ame,
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    response = await _correct(client, ame, group, entry, description="Dinner at the port")
+
+    assert response.status_code == 200, response.text
+    assert _ledger(await _transactions_on(client, ame, bank)) == [
+        ("expense", "20.00", "2026-12-01", "My part of the dinner"),
+        ("transfer", "20.00", "2026-12-01", "Dinner at the port"),
+        ("transfer", "20.00", "2026-12-01", "Dinner at the port"),
+    ]
+
+
+async def test_approving_a_replacement_keeps_what_i_set_on_the_transaction_it_replaces(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group, entry, _bank = await _ame_paid(client, "inplace-replace")
+    await _marco_approves(client, marco)
+    marcos_group = await _read_group(client, marco, group["id"])
+    ames_wallet = _member(marcos_group, "Ame")["wallet_id"]
+    food = await _category(client, marco, "In place replace food")
+    (before,) = await _transactions_on(client, marco, ames_wallet)
+    mine = await _make_it_mine(client, marco, before, food)
+
+    corrected = await _correct(client, ame, group, entry, amount="90.00")
+    assert corrected.status_code == 200, corrected.text
+    response = await _approve_bundle(client, marco, await _drafts(client, marco))
+
+    assert response.status_code == 201, response.text
+    (after,) = await _transactions_on(client, marco, ames_wallet)
+    assert (after["id"], after["amount"]) == (before["id"], "30.00")
+    assert _mine(after) == mine
+    assert [t["id"] for t in response.json()] == [before["id"]]
+
+
+async def test_a_payer_approving_a_replacement_keeps_the_wallet_they_paid_with(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group = await _trio(client, "correct-inplace-payer")
+    bank = await _wallet(client, marco, "Marco Bank", opening="300.00")
+    entered = await _enter(
+        client,
+        ame,
+        group,
+        amount="60.00",
+        payer="Marco",
+        members=["Ame", "Marco", "Chiara"],
+        wallet_id=None,
+    )
+    assert entered.status_code == 201, entered.text
+    (entry,) = entered.json()["shared_expenses"]
+    approved = await _approve_bundle(
+        client, marco, await _drafts(client, marco), wallet_id=bank
+    )
+    assert approved.status_code == 201, approved.text
+    before = sorted(t["id"] for t in approved.json())
+
+    corrected = await _correct(client, ame, group, entry, amount="90.00")
+    assert corrected.status_code == 200, corrected.text
+    # No Wallet is sent: the one Marco paid with is kept.
+    response = await _approve_bundle(client, marco, await _drafts(client, marco))
+
+    assert response.status_code == 201, response.text
+    assert sorted(t["id"] for t in response.json()) == before
+    assert _ledger(await _transactions_on(client, marco, bank)) == [
+        ("expense", "30.00", "2026-12-01", "Dinner"),
+        ("transfer", "30.00", "2026-12-01", "Dinner"),
+        ("transfer", "30.00", "2026-12-01", "Dinner"),
+    ]
+    assert (await _balances(client, marco))["Marco Bank"] == Decimal("210.00")
+

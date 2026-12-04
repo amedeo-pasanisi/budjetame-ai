@@ -46,7 +46,11 @@ from app.models import (
 )
 from app.services import groups as group_service
 from app.services import scoping
-from app.services.transactions import create_transaction, remove_transaction
+from app.services.transactions import (
+    create_transaction,
+    remove_transaction,
+    rewrite_transaction,
+)
 
 _CENT = Decimal("0.01")
 
@@ -83,6 +87,14 @@ class SharedExpenseView:
 
     shared_expense: SharedExpense
     shares: list[Share]
+
+    @property
+    def payer_member_id(self) -> int:
+        """Who paid. Only a deleted Shared Expense can have forgotten it,
+        and a deleted one is never listed."""
+        payer = self.shared_expense.payer_member_id
+        assert payer is not None
+        return payer
 
 
 @dataclass(frozen=True)
@@ -188,7 +200,7 @@ def transactions_from(
     )
 
 
-def _paying_wallet_of(session: Session, transactions: list[Transaction]) -> int | None:
+def paying_wallet_of(session: Session, transactions: list[Transaction]) -> int | None:
     """The Wallet of its own an Account paid a Shared Expense with, read
     from the Transactions it has for it: the source of a Transfer, or the
     Wallet of an Expense that is not a Contact Wallet. None when it did not
@@ -203,6 +215,106 @@ def _paying_wallet_of(session: Session, transactions: list[Transaction]) -> int 
         if wallet is not None and wallet.type != WalletType.CONTACT.value:
             return wallet.id
     return None
+
+
+@dataclass(frozen=True)
+class LedgerLine:
+    """One Transaction an Account's ledger is to hold for a Shared Expense,
+    with its Wallets settled: a `BundleLine` after the Account's own
+    choices. `category_id` and `description` are what a new Transaction
+    gets; a Transaction that is already there keeps its own unless
+    `bring_in_line` is told otherwise."""
+
+    type: str
+    amount: Decimal
+    day: str
+    wallet_id: int | None = None
+    source_wallet_id: int | None = None
+    destination_wallet_id: int | None = None
+    category_id: int | None = None
+    description: str | None = None
+
+
+def bring_in_line(
+    session: Session,
+    account_id: int,
+    shared_expense_id: int,
+    held: list[Transaction],
+    lines: list[LedgerLine],
+    *,
+    described_as: str | None = None,
+) -> list[Transaction]:
+    """Make the Transactions an Account holds for a Shared Expense (`held`)
+    say what `lines` say, changing as little as possible (issue #143): a
+    line the Account already has a Transaction for — its Expense; its
+    Transfer to the same Contact Wallet — changes that Transaction in
+    place, so its Geographic Location, Recurring link, Description and
+    Category stay the Account's own, and a Transaction that already says
+    what its line says is not touched. Only a line with nothing to become
+    is created, and only a Transaction no line wants is removed.
+
+    A line's Category, when it has one, is the Account's choice in this
+    very write and replaces the old one. The Description follows the Shared
+    Expense only where the Account had left it as the Shared Expense's:
+    `described_as` is what that was before this write. Answers the
+    Transactions in the order of `lines`. The caller commits."""
+    left = list(held)
+    pairs: list[tuple[LedgerLine, Transaction | None]] = []
+    for line in lines:
+        found = next(
+            (
+                transaction
+                for transaction in left
+                if transaction.type == line.type
+                and (
+                    line.type != TransactionType.TRANSFER.value
+                    or transaction.destination_wallet_id == line.destination_wallet_id
+                )
+            ),
+            None,
+        )
+        if found is not None:
+            left.remove(found)
+        pairs.append((line, found))
+    for transaction in left:
+        remove_transaction(session, transaction)
+    session.flush()
+    transactions = []
+    for line, found in pairs:
+        if found is None:
+            found = create_transaction(
+                session,
+                account_id,
+                type=line.type,
+                amount=line.amount,
+                date=line.day,
+                wallet_id=line.wallet_id,
+                source_wallet_id=line.source_wallet_id,
+                destination_wallet_id=line.destination_wallet_id,
+                category_id=line.category_id,
+                description=line.description,
+                shared_expense_id=shared_expense_id,
+                commit=False,
+            )
+        else:
+            rewrite_transaction(
+                session,
+                account_id,
+                found,
+                amount=line.amount,
+                date=line.day,
+                wallet_id=line.wallet_id,
+                source_wallet_id=line.source_wallet_id,
+                destination_wallet_id=line.destination_wallet_id,
+                category_id=line.category_id,
+                description=(
+                    line.description
+                    if described_as is not None and found.description == described_as
+                    else None
+                ),
+            )
+        transactions.append(found)
+    return transactions
 
 
 def _members_by_id(session: Session, group: Group) -> dict[int, GroupMember]:
@@ -250,6 +362,7 @@ def _sync_every_side(
     actor_account_id: int | None,
     wallet_id: int | None = None,
     category_id: int | None = None,
+    described_as: str | None = None,
 ) -> None:
     """`_sync_side` for every Account claiming a Member of the Group."""
     for member in members.values():
@@ -265,6 +378,7 @@ def _sync_every_side(
             actor_account_id=actor_account_id,
             wallet_id=wallet_id,
             category_id=category_id,
+            described_as=described_as,
         )
 
 
@@ -279,6 +393,7 @@ def _sync_side(
     actor_account_id: int | None,
     wallet_id: int | None = None,
     category_id: int | None = None,
+    described_as: str | None = None,
 ) -> None:
     """Bring one claiming Account's side of a Shared Expense in line
     (ADR-0039). Its pending Drafts for it are dropped first, so a side
@@ -286,9 +401,10 @@ def _sync_side(
 
     The write is that Account's own hand when it made it and either paid
     or already has Transactions for the Shared Expense (issue #143): those
-    are then replaced at once — on `wallet_id` with `category_id`, or,
-    where the form did not say, on the Wallet and Category of the
-    Transactions being replaced, which were the Account's own choices.
+    then change at once and in place (`bring_in_line`) — onto `wallet_id`
+    and `category_id` where the form says so, and otherwise keeping the
+    paying Wallet, Category and everything else the Account had on them.
+    `described_as` is the Shared Expense's Description before a correction.
 
     Otherwise the Account is only ever proposed a bundle of Drafts: new
     when it has no Transactions for the Shared Expense yet, a replacement
@@ -320,12 +436,7 @@ def _sync_side(
     )
     if account_id == actor_account_id and (has or is_payer):
         if wallet_id is None:
-            wallet_id = _paying_wallet_of(session, approved)
-        if category_id is None:
-            category_id = kept_category_id
-        for transaction in approved:
-            remove_transaction(session, transaction)
-        session.flush()
+            wallet_id = paying_wallet_of(session, approved)
         paying: Wallet | None = None
         if is_payer and want:
             if wallet_id is None:
@@ -335,6 +446,7 @@ def _sync_side(
                 raise SharedExpenseRuleError(
                     "The paying Wallet must be one of your own, not a Contact Wallet"
                 )
+        lines = []
         for line in want:
             contact_wallet_id = None
             if line.contact_member_id is not None:
@@ -346,34 +458,36 @@ def _sync_side(
                         "with them"
                     )
             if line.type is TransactionType.EXPENSE:
-                create_transaction(
-                    session,
-                    account_id,
-                    type=line.type.value,
-                    amount=line.amount,
-                    date=day,
-                    wallet_id=(
-                        contact_wallet_id if paying is None else paying.id
-                    ),
-                    category_id=category_id,
-                    description=shared_expense.description,
-                    shared_expense_id=shared_expense.id,
-                    commit=False,
+                lines.append(
+                    LedgerLine(
+                        type=line.type.value,
+                        amount=line.amount,
+                        day=day,
+                        wallet_id=contact_wallet_id if paying is None else paying.id,
+                        category_id=category_id,
+                        description=shared_expense.description,
+                    )
                 )
                 continue
             assert paying is not None  # only a payer's bundle has Transfers
-            create_transaction(
-                session,
-                account_id,
-                type=line.type.value,
-                amount=line.amount,
-                date=day,
-                source_wallet_id=paying.id,
-                destination_wallet_id=contact_wallet_id,
-                description=shared_expense.description,
-                shared_expense_id=shared_expense.id,
-                commit=False,
+            lines.append(
+                LedgerLine(
+                    type=line.type.value,
+                    amount=line.amount,
+                    day=day,
+                    source_wallet_id=paying.id,
+                    destination_wallet_id=contact_wallet_id,
+                    description=shared_expense.description,
+                )
             )
+        bring_in_line(
+            session,
+            account_id,
+            shared_expense.id,
+            approved,
+            lines,
+            described_as=described_as,
+        )
         return
     if not want and not has:
         return
@@ -672,6 +786,7 @@ def correct_shared_expense(
             members, amount, payer_member_id, member_ids, typed_shares
         )
         corrector = next(m for m in members.values() if m.account_id == account_id)
+        described_as = shared_expense.description
         shared_expense.date = DateObj.fromisoformat(date)
         shared_expense.amount = amount
         shared_expense.description = description
@@ -698,6 +813,7 @@ def correct_shared_expense(
             actor_account_id=account_id,
             wallet_id=wallet_id,
             category_id=category_id,
+            described_as=described_as,
         )
         session.commit()
     except Exception:
@@ -784,7 +900,7 @@ def group_tally(
     Group, and so never moves it."""
     paid: dict[tuple[int, int], Decimal] = {}
     for view in views:
-        payer = view.shared_expense.payer_member_id
+        payer = view.payer_member_id
         for share in view.shares:
             if share.member_id != payer:
                 key = (payer, share.member_id)
@@ -839,7 +955,7 @@ def side_states(
     for view in views:
         shared_expense = view.shared_expense
         concerned = {share.member_id for share in view.shares}
-        concerned.add(shared_expense.payer_member_id)
+        concerned.add(view.payer_member_id)
         sides: dict[int, SideState] = {}
         for member in members:
             if member.account_id is None:

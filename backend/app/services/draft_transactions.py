@@ -39,6 +39,7 @@ from app.models import (
     WalletType,
 )
 from app.services import mirrors as mirror_service
+from app.services import shared_expenses as shared_expense_service
 from app.services.scoping import NotOwned, owned_or_raise
 from app.services.transactions import (
     TransactionRuleError,
@@ -331,20 +332,24 @@ def approve_bundle(
 ) -> list[Transaction]:
     """Approve every Draft of one bundle — what one Shared Expense means
     for the Account — whole, in one database transaction (issue #142,
-    ADR-0039). A replacement first removes the Transactions the Account
-    already has for that Shared Expense, in the same transaction, so the
-    old and the new never stand together and a refused line removes
+    ADR-0039). A replacement changes the Transactions the Account already
+    has for that Shared Expense in place (`bring_in_line`): each keeps what
+    the Account set on it — Geographic Location, Recurring link,
+    Description, Category — a line with nothing to replace is added and a
+    Transaction no line replaces is removed, all in the same transaction,
+    so the old and the new never stand together and a refused line changes
     nothing; a removal only removes them and answers no Transaction
     (issue #143). `wallet_id` is the paying Wallet, chosen once: the Wallet of
     the payer's own Expense and the source of every Transfer; it must be
-    one of the Account's own, not a Contact Wallet. `category_id`, chosen
-    once too, goes on every Expense line (a Transfer carries none); left
-    out, each line keeps the Category set on its Draft. Every line goes
-    through the ledger's own `create_transaction`; if any is refused —
-    paying Wallet not chosen, a frozen Wallet, a Member whose Contact
-    Wallet the Account has not named — `TransactionRuleError`, nothing is
-    written and every Draft stays. A bundle that is not the Account's, or
-    already Approved, is `NotOwned`."""
+    one of the Account's own, not a Contact Wallet; a replacement sent
+    without one keeps the Wallet the Account paid with before. `category_id`,
+    chosen once too, goes on every Expense line (a Transfer carries none);
+    left out, each line keeps the Category set on its Draft. Every line is
+    judged by the ledger's own rules; if any is refused — paying Wallet not
+    chosen, a frozen Wallet, a Member whose Contact Wallet the Account has
+    not named — `TransactionRuleError`, nothing is written and every Draft
+    stays. A bundle that is not the Account's, or already Approved, is
+    `NotOwned`."""
     drafts = list(
         session.scalars(
             select(DraftTransaction)
@@ -362,22 +367,17 @@ def approve_bundle(
         # pair (issue #147): its own Transaction changes or goes.
         return mirror_service.approve_change(session, account_id, drafts)
     purpose = drafts[0].purpose
+    shared_expense_id = drafts[0].shared_expense_id
     try:
-        if purpose in _TAKES_BACK and drafts[0].shared_expense_id is not None:
-            # What the Account Approved before goes in the same step as
-            # what replaces it, or as the whole of a removal (issue #143).
-            for previous in session.scalars(
-                select(Transaction)
-                .where(
-                    Transaction.account_id == account_id,
-                    Transaction.shared_expense_id == drafts[0].shared_expense_id,
-                )
-                .order_by(Transaction.id)
-            ):
-                remove_transaction(session, previous)
-            session.flush()
+        previous: list[Transaction] = []
+        if purpose in _TAKES_BACK and shared_expense_id is not None:
+            previous = shared_expense_service.transactions_from(
+                session, account_id, shared_expense_id
+            )
         if purpose == DraftPurpose.REMOVAL.value:
             # Its Drafts only say what is removed: nothing is created.
+            for transaction in previous:
+                remove_transaction(session, transaction)
             for draft in drafts:
                 session.delete(draft)
             session.commit()
@@ -385,11 +385,15 @@ def approve_bundle(
         paying: Wallet | None = None
         if any(_needs_paying_wallet(draft) for draft in drafts):
             if wallet_id is None:
+                # What the Account paid with before is its own choice, and
+                # stays (issue #143).
+                wallet_id = shared_expense_service.paying_wallet_of(session, previous)
+            if wallet_id is None:
                 raise TransactionRuleError(_PAYING_WALLET_MISSING)
             paying = owned_or_raise(session, Wallet, account_id, wallet_id)
             if paying.type == WalletType.CONTACT.value:
                 raise TransactionRuleError(_PAYING_WALLET_IS_A_CONTACT)
-        transactions = []
+        lines = []
         for draft in drafts:
             fields = _draft_as_create(draft)
             if draft.type == TransactionType.TRANSFER.value:
@@ -406,16 +410,23 @@ def approve_bundle(
                     fields["wallet_id"] = paying.id
                 if category_id is not None:
                     fields["category_id"] = category_id
-            transactions.append(
-                create_transaction(
-                    session,
-                    account_id,
-                    commit=False,
-                    shared_expense_id=draft.shared_expense_id,
-                    **fields,
+            lines.append(
+                shared_expense_service.LedgerLine(
+                    type=fields["type"],
+                    amount=fields["amount"],
+                    day=fields["date"],
+                    wallet_id=fields["wallet_id"],
+                    source_wallet_id=fields["source_wallet_id"],
+                    destination_wallet_id=fields["destination_wallet_id"],
+                    category_id=fields["category_id"],
+                    description=fields["description"],
                 )
             )
             session.delete(draft)
+        assert shared_expense_id is not None  # only a Shared Expense has bundles
+        transactions = shared_expense_service.bring_in_line(
+            session, account_id, shared_expense_id, previous, lines
+        )
         session.commit()
     except Exception:
         session.rollback()

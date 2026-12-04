@@ -653,6 +653,64 @@ def remove_transaction(session: Session, transaction: Transaction) -> None:
     session.delete(transaction)
 
 
+def rewrite_transaction(
+    session: Session,
+    account_id: int,
+    transaction: Transaction,
+    *,
+    amount: Decimal,
+    date: str,
+    wallet_id: int | None = None,
+    source_wallet_id: int | None = None,
+    destination_wallet_id: int | None = None,
+    category_id: int | None = None,
+    description: str | None = None,
+) -> None:
+    """Give a Transaction that came from a Shared Expense what the Shared
+    Expense now says, in place and as part of a larger write (issue #143):
+    its amount, day and Wallets — the one thing that changes those, since
+    neither the form nor the ledger can. It stays the same Transaction, so
+    what its Account set on it stays: Geographic Location, Recurring link,
+    and the Category and Description unless one is given here. A
+    Transaction that already says all of it is not touched at all, frozen
+    Wallet or not. Otherwise the frozen-Wallet rule holds for the Wallets
+    it leaves and the ones it lands on. No commit."""
+    day = from_rome_day(date)
+    if transaction.type == TransactionType.TRANSFER.value:
+        wallets = {
+            "source_wallet_id": source_wallet_id,
+            "destination_wallet_id": destination_wallet_id,
+        }
+    else:
+        wallets = {"wallet_id": wallet_id}
+    unchanged = (
+        transaction.amount == amount
+        and transaction.date == day
+        and all(getattr(transaction, field) == value for field, value in wallets.items())
+        and category_id in (None, transaction.category_id)
+        and description in (None, transaction.description)
+    )
+    if unchanged:
+        return
+    _ensure_transaction_wallets_writable(session, transaction)
+    moved_to = [
+        owned_or_raise(session, Wallet, account_id, value)
+        for field, value in wallets.items()
+        if value is not None and getattr(transaction, field) != value
+    ]
+    for wallet in _locked_wallets(session, *(w.id for w in moved_to)).values():
+        _ensure_wallet_writable(wallet)
+    if category_id is not None and category_id != transaction.category_id:
+        _check_category_matches(session, account_id, category_id, transaction.type)
+        transaction.category_id = category_id
+    if description is not None:
+        transaction.description = description
+    transaction.amount = amount
+    transaction.date = day
+    for field, value in wallets.items():
+        setattr(transaction, field, value)
+
+
 def delete_transaction(
     session: Session, transaction: Transaction, *, commit: bool = True
 ) -> None:

@@ -112,7 +112,7 @@ def _group_out(session: Session, account: Account, group: Group) -> GroupOut:
                 date=view.shared_expense.date.isoformat(),
                 amount=view.shared_expense.amount,
                 description=view.shared_expense.description,
-                payer_member_id=view.shared_expense.payer_member_id,
+                payer_member_id=view.payer_member_id,
                 entered_by_member_id=view.shared_expense.entered_by_member_id,
                 changed_by_member_id=view.shared_expense.changed_by_member_id,
                 shares=[
