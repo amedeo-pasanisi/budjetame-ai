@@ -10,6 +10,12 @@ name (CONTEXT.md). An invitation works once and can be revoked; a Contact
 Wallet carries at most one link, two Accounts at most one between them, and
 either side can cut it, keeping its Wallets and Transactions.
 
+Every other end of a link is a cascade of the foreign keys, not code here
+(issue #160): deleting a linked Contact Wallet (it has no Transaction, so
+the delete cuts the link rather than being refused), deleting the Account,
+and a Restore, which replaces every Wallet. Each takes the pending mirrored
+Drafts between the two Accounts with the link, in both directions.
+
 The link is the only row two Accounts share, and the name the inviter typed
 is the only thing of one Account the other reads here: no id, no email.
 What a link *does* — mirroring — is not in this module.
@@ -130,6 +136,21 @@ def wallet_on(session: Session, link_id: int | None, account_id: int) -> Wallet 
     if link.invitee_account_id == account_id:
         return session.get(Wallet, link.invitee_wallet_id)
     return None
+
+
+def linked_accounts(session: Session, account_id: int) -> set[int]:
+    """Every Account on the other side of one of this Account's Contact
+    links. Read before a write that cuts them all by cascade — deleting the
+    Account, a Restore (issue #160) — to signal them after the commit."""
+    rows = session.execute(
+        select(ContactLink.inviter_account_id, ContactLink.invitee_account_id).where(
+            or_(
+                ContactLink.inviter_account_id == account_id,
+                ContactLink.invitee_account_id == account_id,
+            )
+        )
+    ).all()
+    return {other for pair in rows for other in pair if other != account_id}
 
 
 def link_states(session: Session, wallets: list[Wallet]) -> dict[int, WalletLinkState]:

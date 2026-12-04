@@ -7,10 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import Account
 from app.rule_errors import rule_violation
 from app.schemas import SharedExpenseCreate, SharedExpenseOut
+from app.services import mirrors as mirror_service
 from app.services import scoping
 from app.services import shared_expenses as shared_expense_service
 from app.services.transactions import TransactionRuleError
@@ -24,13 +26,16 @@ def save_shared_expense(
     payload: SharedExpenseCreate,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> SharedExpenseOut:
     """Write the Transactions of a Shared Expense — the user paid, or a
     Contact Wallet did (issue #154) — in one database transaction, and
     answer with them and the warning the Transaction endpoint gives (a
     Cash Wallet left negative). A foreign or
     missing Wallet or Category answers 403 (ADR-0003); a broken rule 422,
-    with its code where the form's rules name themselves."""
+    with its code where the form's rules name themselves. Each line on a
+    linked Contact Wallet is proposed to the person on the other side as a
+    Draft Transaction (issue #157), and that Account is signalled."""
     try:
         written = shared_expense_service.write_shared_expense(
             session,
@@ -52,6 +57,14 @@ def save_shared_expense(
         ) from None
     except (shared_expense_service.SharedExpenseRuleError, TransactionRuleError) as error:
         raise rule_violation(error) from None
+    # Whoever received a mirrored line is told (issues #157, #159): the
+    # person behind each linked Contact Wallet ticked, or behind the one
+    # that paid. An unlinked Contact Wallet concerns nobody else.
+    signal.accounts(
+        set().union(
+            *(mirror_service.other_side(session, transaction) for transaction in written)
+        )
+    )
     # Every line left the one paying Wallet, so the write has one warning;
     # a Contact Wallet that paid is no Cash Wallet and never warns.
     warning = _write_warning(session, account, written[0])

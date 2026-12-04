@@ -13,7 +13,7 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
-from account_helpers import Auth, link, register_person
+from account_helpers import Auth, create_category, link, register_person
 from conftest import RecordingNotifier
 from test_mirrors import (
     _approve,
@@ -813,3 +813,147 @@ async def test_an_undo_and_an_approved_change_signal_the_other_side(
     refused = await _approve_change(client, ame.auth, draft["id"])
     assert refused.status_code == 403
     assert notifier.take() == []
+
+
+# --- a Share pair (issue #157) ------------------------------------------------
+
+
+async def _share_pair(client: AsyncClient, topic: str):
+    """Ame paid 40.00 for a dinner with Marco, half each, and Marco
+    Approved his Share — an Expense on his Contact Wallet for Ame — with a
+    Category of his own. Ame, Marco, Ame's Share Transfer, Marco's Expense,
+    Marco's Category."""
+    ame, marco, to_marco, _from_ame = await _pair(client, f"chg-{topic}")
+    bank = await _bank(client, ame)
+    written = await client.post(
+        "/shared-expenses",
+        json={
+            "date": "2026-12-03",
+            "amount": "40.00",
+            "description": "Dinner at Gino's",
+            "wallet_id": bank,
+            "contact_wallet_ids": [to_marco],
+            "include_me": True,
+        },
+        headers=ame,
+    )
+    assert written.status_code == 201, written.text
+    share = next(t for t in written.json()["transactions"] if t["type"] == "transfer")
+    assert share["is_share"] is True
+    mine = await create_category(client, marco, f"Chg {topic} dinners")
+    (draft,) = await _drafts(client, marco)
+    approved = await _approve(
+        client,
+        marco,
+        draft["id"],
+        {
+            "type": "expense",
+            "amount": draft["amount"],
+            "date": draft["date"],
+            "wallet_id": draft["wallet_id"],
+            "category_id": mine["id"],
+            "description": draft["description"],
+        },
+    )
+    assert approved.status_code == 201, approved.text
+    return ame, marco, share, approved.json(), mine
+
+
+async def test_correcting_my_share_proposes_their_expense_with_their_category_kept(
+    client: AsyncClient,
+) -> None:
+    ame, marco, share, twin, category = await _share_pair(client, "share-edit")
+
+    edited = await _edit(client, ame, share["id"], amount="25.00")
+
+    assert edited.status_code == 200, edited.text
+    assert (edited.json()["is_share"], edited.json()["mirror_state"]) == (True, "change_pending")
+    (draft,) = await _drafts(client, marco)
+    assert (draft["purpose"], draft["type"], draft["amount"]) == ("replacement", "expense", "25.00")
+    assert (draft["wallet_id"], draft["category_id"]) == (twin["wallet_id"], category["id"])
+
+    approved = await _approve_change(client, marco, draft["id"])
+
+    assert approved.status_code == 200, approved.text
+    (changed,) = approved.json()
+    assert (changed["id"], changed["type"], changed["amount"]) == (twin["id"], "expense", "25.00")
+    assert (changed["category_id"], changed["description"]) == (category["id"], "Dinner at Gino's")
+
+
+async def test_correcting_their_share_expense_proposes_my_share_transfer_back(
+    client: AsyncClient,
+) -> None:
+    ame, marco, share, twin, _category = await _share_pair(client, "share-twin-edit")
+
+    await _edit(client, marco, twin["id"], amount="15.00")
+
+    (draft,) = await _drafts(client, ame)
+    # My own half as it would become: still my Share Transfer, not the
+    # shape their Expense would be mirrored as.
+    assert (draft["purpose"], draft["type"], draft["amount"]) == ("replacement", "transfer", "15.00")
+    assert (draft["source_wallet_id"], draft["destination_wallet_id"]) == (
+        share["source_wallet_id"],
+        share["destination_wallet_id"],
+    )
+    approved = await _approve_change(client, ame, draft["id"])
+    assert approved.status_code == 200, approved.text
+    (changed,) = approved.json()
+    assert (changed["id"], changed["amount"], changed["is_share"]) == (share["id"], "15.00", True)
+
+
+async def test_undoing_the_deletion_of_a_share_still_pending_proposes_it_again_as_an_expense(
+    client: AsyncClient,
+) -> None:
+    ame, marco, to_marco, from_ame = await _pair(client, "chg-share-undo")
+    bank = await _bank(client, ame)
+    written = await client.post(
+        "/shared-expenses",
+        json={
+            "date": "2026-12-03",
+            "amount": "40.00",
+            "description": "Dinner at Gino's",
+            "wallet_id": bank,
+            "contact_wallet_ids": [to_marco],
+            "include_me": False,
+        },
+        headers=ame,
+    )
+    (share,) = written.json()["transactions"]
+    await _delete(client, ame, share["id"])
+    assert await _drafts(client, marco) == []
+
+    undone = await _undo(client, ame, share)
+
+    assert undone.status_code == 201, undone.text
+    assert (undone.json()["is_share"], undone.json()["mirror_state"]) == (True, "pending")
+    (draft,) = await _drafts(client, marco)
+    assert (draft["type"], draft["amount"], draft["wallet_id"]) == ("expense", "40.00", from_ame)
+    assert draft["description"] == "Dinner at Gino's"
+
+
+# --- once the link has ended (issue #160) ---------------------------------------
+
+
+async def test_once_the_link_is_cut_an_approved_twin_reads_as_an_ordinary_transaction(
+    client: AsyncClient,
+) -> None:
+    pair = await _approved(client, "cut-twin")
+    cut = await client.delete(f"/wallets/{pair.from_ame}/link", headers=pair.marco)
+    assert cut.status_code == 200, cut.text
+
+    twin = await _one(client, pair.marco, pair.from_ame, pair.twin["id"])
+    assert (twin["mirror_role"], twin["mirror_state"], twin["mirror_key"]) == (None, None, None)
+    mine = await _one(client, pair.ame, pair.to_marco, pair.mine["id"])
+    assert (mine["mirror_role"], mine["mirror_state"], mine["mirror_key"]) == (None, None, None)
+
+    edited = await _edit(client, pair.marco, pair.twin["id"], amount="18.00")
+
+    assert edited.status_code == 200, edited.text
+    assert (edited.json()["mirror_role"], edited.json()["mirror_state"]) == (None, None)
+    assert await _drafts(client, pair.ame) == []
+    # Deleted and undone, it is still one nobody else sees.
+    await _delete(client, pair.marco, pair.twin["id"])
+    undone = await _undo(client, pair.marco, edited.json())
+    assert undone.status_code == 201, undone.text
+    assert undone.json()["mirror_role"] is None
+    assert await _drafts(client, pair.ame) == []

@@ -19,6 +19,10 @@ When a Contact Wallet paid (issue #154) the form asks only for the user's
 own Share: Save writes one Expense of it on that Contact Wallet — whose
 Balance goes down by it — and nothing else, because what other people owe
 the one who paid is not the user's to record (CONTEXT.md).
+
+Each line on a linked Contact Wallet is mirrored before the one commit
+(issue #157): the person on the other side gets a Draft Transaction of
+what it is for them, and nothing about anyone else in the split.
 """
 
 from decimal import Decimal
@@ -26,6 +30,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.models import Transaction, TransactionType, Wallet, WalletType
+from app.services import mirrors as mirror_service
 from app.services import scoping
 from app.services.rules import RuleError
 from app.services.transactions import create_transaction, lock_wallets
@@ -270,6 +275,13 @@ def write_shared_expense(
                 my_share=my_share,
                 contact_shares=contact_shares,
             )
+        # Each line on a linked Contact Wallet is proposed to the person on
+        # the other side, in the same database transaction (issue #157):
+        # a Share as an Expense on their Contact Wallet for the user, the
+        # Expense on a Contact Wallet that paid as a Transfer to theirs.
+        # The user's own Expense touches no Contact Wallet and stays here.
+        for transaction in written:
+            mirror_service.propose(session, transaction)
         session.commit()
     except Exception:
         session.rollback()

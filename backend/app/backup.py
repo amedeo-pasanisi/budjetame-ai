@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.dates import ROME, to_rome_day
 from app.deps import get_session
 from app.models import (
@@ -24,6 +25,7 @@ from app.models import (
     TransactionType,
     Wallet,
 )
+from app.services import contact_links as contact_link_service
 from app.services.backup import (
     BackupCategory,
     BackupRecurringDefinition,
@@ -206,14 +208,23 @@ def restore_backup(
     file: UploadFile = File(...),
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> dict[str, object]:
     """Restore the Account's data from an uploaded backup workbook (issue
     #115, ADR-0030). Validates the file fully before atomically replacing
-    all data. Returns a warning when the origin marker doesn't match."""
+    all data. Returns a warning when the origin marker doesn't match.
+
+    Replacing every Wallet cuts every Contact link of the Account, with the
+    pending mirrored Drafts in both directions; a Backup carries none, so
+    linking again takes a new invitation (issue #160, ADR-0040). The other
+    sides, read before the write, are told after it; a refused file
+    changes nothing and tells nobody."""
     content = file.file.read()
+    others = contact_link_service.linked_accounts(session, account.id)
     result = restore_from_backup(
         session,
         account=account,
         content=content,
     )
+    signal.accounts(others)
     return result

@@ -30,6 +30,31 @@ here and on GitHub Releases.
   Transaction, or `[]` after a removal); `mirror_state` gains
   `change_pending`; new rule codes `draft.is_change`,
   `draft.not_a_change`.
+- **Every end of a Contact link leaves nothing dangling** (#160,
+  ADR-0040): deleting a linked Contact Wallet, deleting your Account and
+  a Restore each cut the link like "Cut link" does — the pending mirrored
+  Drafts between the two of you disappear on both sides, Approved
+  Transactions and the other person's Contact Wallet stay, and their open
+  app re-reads at once. A linked Frozen Contact Wallet is deleted like any
+  other (it has no Transaction to lose); its Undo brings it back
+  unlinked. A Backup carries no link, so after a Restore your Contact
+  Wallets come back unlinked. After any end, a new invitation links the
+  two Contact Wallets again and mirroring starts from that moment.
+- **A Share reaches a linked person as an Expense with its Description**
+  (#157, ADR-0040). When you save a Shared Expense you paid, each ticked
+  Contact Wallet that carries a Contact link proposes that person a Draft
+  Expense of their Share on their Contact Wallet for you, with the date
+  and the Description; the Category is theirs to choose, and nothing
+  says who else it was for or what the total was. Its form keeps the
+  type, amount, date and Wallet and leaves the Category open ("Choose
+  your category for this share, then save." / "Scegli la tua categoria
+  per questa quota, poi salva."). After their Approve, their Contact
+  Wallet's Balance is the negative of yours. A Contact Wallet with no
+  link gets nothing, and Save still succeeds; a Transfer typed by hand
+  still arrives as a Transfer with its date and amount only. When a
+  Contact Wallet paid, its Expense is mirrored like one typed by hand —
+  a Transfer to their Contact Wallet for you, with the Description.
+  `POST /shared-expenses` now signals the linked people it reached.
 - **Shared Expense: Shares typed one by one, and a Contact Wallet that
   paid** (#154, ADR-0040). "By amount" ("Per importo") lets you type each
   person's Share, leaving empty whoever it was not for; Save is refused
@@ -53,8 +78,8 @@ here and on GitHub Releases.
   as after a write of its own (ADR-0022), and a closed app learns
   nothing until it is opened. The stream reconnects on its own and
   re-reads once when it is back. Nothing is shown for it and there is no
-  new string. Deleting a linked Wallet or an Account and a Restore do
-  not signal yet (#160).
+  new string. Deleting a linked Wallet or an Account and a Restore
+  signal too (#160).
 - **Shared Expense is a fourth choice in the Transaction form** (#153,
   ADR-0040): beside Expense, Income and Transfer, "Shared expense" ("Spesa
   condivisa") enters something paid for several people in one go — the

@@ -326,6 +326,12 @@ SIGNALLING: set[tuple[str, str]] = {
     ("PATCH", "/transactions/{transaction_id}"),
     ("POST", "/transactions/undo"),
     ("POST", "/draft-transactions/{draft_id}/approve-change"),
+    # The other ends of a link (issue #160): cases in test_link_ends.py.
+    ("DELETE", "/wallets/{wallet_id}"),
+    ("DELETE", "/auth/me"),
+    ("POST", "/backup/restore"),
+    # A Share mirrored (issue #157): its case is in test_share_mirrors.py.
+    ("POST", "/shared-expenses"),
 }
 
 # Routes whose write touches the caller's own data only. A route that
@@ -365,9 +371,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/recurring-incomes/{definition_id}/freeze"),
     ("PUT", "/recurring-incomes/{definition_id}/occurrences/{occurrence_date}"),
     ("POST", "/recurring-incomes/{definition_id}/unfreeze"),
-    # Writes the caller's own ledger only until its Transfers are mirrored
-    # (issue #157), which moves it up.
-    ("POST", "/shared-expenses"),
     ("POST", "/wallets"),
     ("POST", "/wallets/undo"),
     ("PATCH", "/wallets/{wallet_id}"),
@@ -376,16 +379,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/wallets/{wallet_id}/invitation"),
     ("POST", "/wallets/{wallet_id}/unfreeze"),
 }
-
-# Routes that already cut a Contact link by cascade and do not signal the
-# other side yet: issue #160 decides what each does to a link and moves it
-# to `SIGNALLING` with its case. Nothing else may be parked here.
-SIGNAL_OWED_BY_160: set[tuple[str, str]] = {
-    ("DELETE", "/auth/me"),
-    ("POST", "/backup/restore"),
-    ("DELETE", "/wallets/{wallet_id}"),
-}
-
 
 def test_every_write_route_says_whether_it_signals(database_url: str) -> None:
     """A new write route must be put in `SIGNALLING` (and covered by a case
@@ -401,14 +394,13 @@ def test_every_write_route_says_whether_it_signals(database_url: str) -> None:
         }
     finally:
         app.state.engine.dispose()
-    classified = SIGNALLING | OWN_DATA_ONLY | SIGNAL_OWED_BY_160
+    classified = SIGNALLING | OWN_DATA_ONLY
     unclassified = writes - classified
     assert unclassified == set(), (
         "say whether these writes signal other Accounts (issue #159): "
         f"{sorted(unclassified)}"
     )
     assert classified - writes == set(), "a listed route is gone"
-    assert (
-        len(classified)
-        == len(SIGNALLING) + len(OWN_DATA_ONLY) + len(SIGNAL_OWED_BY_160)
-    ), "a route is listed twice"
+    assert len(classified) == len(SIGNALLING) + len(OWN_DATA_ONLY), (
+        "a route is listed twice"
+    )

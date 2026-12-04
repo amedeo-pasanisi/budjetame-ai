@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_account
+from app.change_signal import ChangeSignal
 from app.deps import get_session
 from app.models import Account, Wallet, WalletType
 from app.schemas import (
@@ -194,17 +195,24 @@ def delete_wallet(
     wallet_id: int,
     account: Account = Depends(get_current_account),
     session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
 ) -> WalletOut:
     """Delete a Frozen Wallet with no history for good (ADR-0034). The
     response is the full row — the client keeps it as the Undo replay
     payload. An active Wallet, or one any Transaction references, is
-    refused with a rule error (422) that says why."""
+    refused with a rule error (422) that says why.
+
+    A linked Contact Wallet is not refused: the delete cuts its link, by
+    cascade, with the pending mirrored Drafts on it, and the other side is
+    told (issue #160). Undo brings it back unlinked."""
     wallet = owned_wallet_or_403(session, account, wallet_id)
     out = wallet_out(session, wallet,Decimal("0.00"))
+    other = contact_link_service.counterpart(session, wallet)
     try:
         wallet_service.delete_wallet(session, wallet)
     except wallet_service.WalletNotDeletable as error:
         raise HTTPException(status_code=422, detail=str(error))
+    signal.counterpart(other)
     return out
 
 

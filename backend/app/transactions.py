@@ -14,7 +14,6 @@ from app.deps import get_session
 from app.models import (
     Account,
     Category,
-    MirrorRole,
     RecurringCost,
     RecurringIncome,
     Transaction,
@@ -115,13 +114,9 @@ def _transaction_out(
         longitude=fmt_coord(transaction.longitude),
         place_name=transaction.place_name,
         place_id=transaction.place_id,
-        mirror_role=(
-            MirrorRole(transaction.mirror_role)
-            if transaction.mirror_role is not None
-            else None
-        ),
+        mirror_role=mirror_service.role_of(transaction),
         mirror_state=mirror_service.state_of(session, transaction),
-        mirror_key=transaction.mirror_key,
+        mirror_key=mirror_service.key_of(transaction),
         is_share=transaction.is_share,
         warning=warning,
         created_at=transaction.created_at,
