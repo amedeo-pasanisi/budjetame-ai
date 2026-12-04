@@ -298,6 +298,28 @@ async def test_member_writes_signal_the_other_accounts_of_the_group(
     assert notifier.take() == [{bea.id, cleo.id}]
 
 
+async def test_renaming_a_group_signals_the_other_accounts_of_the_group(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    client, notifier = recorded
+    group, ame, bea, cleo = await _group_of_three(client)
+    await _register(client, "outsider")
+    notifier.take()
+
+    renamed = await client.patch(
+        f"/groups/{group['id']}", json={"name": "Sardinia 2026"}, headers=bea.auth
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert notifier.take() == [{ame.id, cleo.id}]
+    # A refused rename tells nobody.
+    refused = await client.patch(
+        f"/groups/{group['id']}", json={"name": ""}, headers=bea.auth
+    )
+    assert refused.status_code == 422
+    assert notifier.take() == []
+
+
 async def test_adding_a_member_by_picking_a_contact_wallet_signals_the_others(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
@@ -889,6 +911,7 @@ async def test_deleting_an_account_signals_whoever_held_a_mirror_with_it(
 # Routes whose write another Account sees. Each has a test above asserting
 # exactly who it signals.
 SIGNALLING = {
+    ("PATCH", "/groups/{group_id}"),
     ("POST", "/groups/{group_id}/members"),
     ("PATCH", "/groups/{group_id}/members/{member_id}"),
     ("DELETE", "/groups/{group_id}/members/{member_id}"),

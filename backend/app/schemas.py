@@ -234,6 +234,15 @@ class GroupCreate(BaseModel):
     member_name: str = Field(min_length=1, max_length=80)
 
 
+class GroupUpdate(BaseModel):
+    """Rename a Group (issue #138): its name is all a Group has of its own,
+    and any Account in it may change it."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
+
+
 class MemberAdd(BaseModel):
     """Add a Member (ADR-0038): by picking one of the caller's Contact
     Wallets (`wallet_id`, the Member takes the Wallet's name) or by typing a

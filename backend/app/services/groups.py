@@ -212,6 +212,15 @@ def create_group(
     return group
 
 
+def rename_group(session: Session, group: Group, new_name: str) -> Group:
+    """Rename the Group for everyone in it (issue #138). Group names are
+    not unique — two Accounts may each be in a "Flat" — so there is no
+    name to collide with."""
+    group.name = new_name
+    session.commit()
+    return group
+
+
 def members_for(session: Session, account_id: int, group: Group) -> list[MemberView]:
     """The Group's Members in Member order, each with the Account's own
     Contact Wallet for it — or, for an unresolved Member, the Contact

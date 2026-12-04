@@ -1,5 +1,5 @@
 """Groups endpoints (issue #139, ADR-0037/0038): the Groups an Account has a
-claim in, a Group's page, and its Members — add by picking a Contact Wallet
+claim in, a Group's page and its name, and its Members — add by picking a Contact Wallet
 or by typing a name, rename, remove. Since issue #140 also the Group's
 invitation link (revoke here, preview and join under `/invitations`) and
 the answer to an unresolved Member.
@@ -30,6 +30,7 @@ from app.schemas import (
     GroupCreate,
     GroupOut,
     GroupSummaryOut,
+    GroupUpdate,
     InvitationJoin,
     InvitationMemberOut,
     InvitationOut,
@@ -186,6 +187,22 @@ def read_group(
         # A Wallet took one of the names in the same instant: that Member
         # simply stays unresolved until the next read.
         session.rollback()
+    return _group_out(session, account, group)
+
+
+@router.patch("/{group_id}", response_model=GroupOut)
+def rename_group(
+    group_id: int,
+    payload: GroupUpdate,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
+) -> GroupOut:
+    """Rename the Group (issue #138). Any Account in it may, and everyone
+    in it reads the new name."""
+    group = _claimed_group_or_403(session, account, group_id)
+    group_service.rename_group(session, group, payload.name)
+    signal.group(group)
     return _group_out(session, account, group)
 
 
