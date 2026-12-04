@@ -464,3 +464,22 @@ async def test_deleting_a_linked_frozen_wallet_leaves_no_link_behind(
 
     assert deleted.status_code == 200, deleted.text
     assert _link_state(await wallet(client, marco, theirs["id"])) == NOT_LINKED
+
+
+async def test_deleting_an_account_leaves_the_other_its_wallet_not_linked(
+    client: AsyncClient,
+) -> None:
+    ame = await _register(client, "gone-ame")
+    marco = await _register(client, "gone-marco")
+    chiara = await _register(client, "gone-chiara")
+    _, theirs = await link(client, ame, marco)
+    pending = await create_wallet(client, ame, "Chiara")
+    token = await invite(client, ame, pending["id"])
+
+    assert (await client.delete("/auth/me", headers=ame)).status_code == 204
+
+    after = await wallet(client, marco, theirs["id"])
+    assert after["name"] == "Ame"
+    assert _link_state(after) == NOT_LINKED
+    # The invitations of the deleted Account died with it.
+    assert (await client.get(f"/invitations/{token}", headers=chiara)).status_code == 403
