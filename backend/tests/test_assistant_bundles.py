@@ -371,3 +371,210 @@ async def test_the_prompt_names_only_the_accounts_own_wallets(
     assert "Bea-Only-Checking" not in system
     assert "Ame-Typed-Name" not in system
     assert "@example.com" not in system
+
+
+# --- Approve and Discard over HTTP -----------------------------------------------
+
+
+def _bundle_url(key: str) -> str:
+    return f"/draft-transactions/bundles/{key}"
+
+
+async def test_approve_writes_what_the_form_would_with_the_wallet_and_category_chosen_once_and_mirrors(
+    app_client: tuple[AsyncClient, ScriptedAssistantModel, RecordingNotifier],
+) -> None:
+    client, fake, notifier = app_client
+    ame = await _person(client, "ame")
+    bea = await register_person(client, "bea", prefix=PREFIX)
+    marco, bea_side = await link(client, ame, bea, invitee_name="Marco")
+    chicca = await create_wallet(client, ame, "Chicca")
+    card = await create_wallet(client, ame, "Carta", type="checking")
+    food = await create_category(client, ame, "Cena")
+    _, lines = await _dinner(
+        client,
+        fake,
+        ame,
+        amount=60,
+        date="2026-11-20",
+        description="Cena da Gino",
+        contact_wallet_ids=[chicca["id"], marco["id"]],
+    )
+    key = lines[0]["bundle_key"]
+    notifier.take()
+
+    response = await client.post(
+        f"{_bundle_url(key)}/approve",
+        json={"wallet_id": card["id"], "category_id": food["id"]},
+        headers=ame.auth,
+    )
+
+    assert response.status_code == 201, response.text
+    written = response.json()["transactions"]
+    assert [
+        (t["type"], t["amount"], t["wallet_id"], t["source_wallet_id"], t["destination_wallet_id"])
+        for t in written
+    ] == [
+        ("expense", "20.00", card["id"], None, None),
+        ("transfer", "20.00", None, card["id"], chicca["id"]),
+        ("transfer", "20.00", None, card["id"], marco["id"]),
+    ]
+    assert written[0]["category_id"] == food["id"]
+    assert await _drafts(client, ame) == []
+    # Mirrored exactly as from the form: Marco's Share reaches Bea as an
+    # Expense on her Contact Wallet for Ame, with the Description.
+    [mirrored] = await _drafts(client, bea)
+    assert (mirrored["type"], mirrored["amount"], mirrored["wallet_id"], mirrored["description"]) == (
+        "expense",
+        "20.00",
+        bea_side["id"],
+        "Cena da Gino",
+    )
+    assert notifier.take() == [{bea.id}]
+
+
+async def test_a_contact_paid_bundle_approves_into_the_expense_on_their_contact_wallet(
+    app_client: tuple[AsyncClient, ScriptedAssistantModel, RecordingNotifier],
+) -> None:
+    client, fake, _ = app_client
+    ame = await _person(client, "ame")
+    marco = await create_wallet(client, ame, "Marco")
+    food = await create_category(client, ame, "Pizza")
+    _, lines = await _dinner(
+        client, fake, ame, amount=30, date="2026-11-21", paid_by_wallet_id=marco["id"],
+        contact_wallet_ids=[marco["id"], None],
+    )
+
+    response = await client.post(
+        f"{_bundle_url(lines[0]['bundle_key'])}/approve",
+        json={"category_id": food["id"]},
+        headers=ame.auth,
+    )
+
+    assert response.status_code == 201, response.text
+    [expense] = await transactions_on(client, ame, marco["id"])
+    assert (expense["type"], expense["amount"], expense["category_id"]) == (
+        "expense",
+        "10.00",
+        food["id"],
+    )
+
+
+async def test_a_refused_approve_writes_nothing_and_keeps_the_bundle(
+    app_client: tuple[AsyncClient, ScriptedAssistantModel, RecordingNotifier],
+) -> None:
+    client, fake, notifier = app_client
+    ame = await _person(client, "ame")
+    bea = await register_person(client, "bea", prefix=PREFIX)
+    marco, _ = await link(client, ame, bea)
+    chicca = await create_wallet(client, ame, "Chicca")
+    card = await create_wallet(client, ame, "Carta", type="checking")
+    _, lines = await _dinner(
+        client, fake, ame, amount=60, date="2026-11-20",
+        contact_wallet_ids=[marco["id"], chicca["id"]],
+    )
+    key = lines[0]["bundle_key"]
+    frozen = await client.post(f"/wallets/{chicca['id']}/freeze", headers=ame.auth)
+    assert frozen.status_code == 200, frozen.text
+    notifier.take()
+
+    response = await client.post(
+        f"{_bundle_url(key)}/approve", json={"wallet_id": card["id"]}, headers=ame.auth
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "wallet.frozen"
+    assert len(await _drafts(client, ame)) == 3
+    assert await transactions_on(client, ame, card["id"]) == []
+    assert await _drafts(client, bea) == []
+    assert notifier.take() == []
+
+
+async def test_a_bundle_missing_a_person_is_incomplete_and_the_form_payload_approves_it(
+    app_client: tuple[AsyncClient, ScriptedAssistantModel, RecordingNotifier],
+) -> None:
+    client, fake, _ = app_client
+    ame = await _person(client, "ame")
+    marco = await create_wallet(client, ame, "Marco")
+    card = await create_wallet(client, ame, "Carta", type="checking")
+    _, lines = await _dinner(
+        client, fake, ame, amount=40, date="2026-11-20", contact_wallet_ids=[None]
+    )
+    key = lines[0]["bundle_key"]
+
+    refused = await client.post(
+        f"{_bundle_url(key)}/approve", json={"wallet_id": card["id"]}, headers=ame.auth
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["code"] == "draft.bundle_incomplete"
+    assert len(await _drafts(client, ame)) == 2
+
+    # The Shared Expense form, opened pre-filled, sends its own payload.
+    response = await client.post(
+        f"{_bundle_url(key)}/approve",
+        json={
+            "shared_expense": {
+                "date": "2026-11-20",
+                "amount": "40.00",
+                "description": None,
+                "wallet_id": card["id"],
+                "category_id": None,
+                "contact_wallet_ids": [marco["id"]],
+                "include_me": True,
+            }
+        },
+        headers=ame.auth,
+    )
+
+    assert response.status_code == 201, response.text
+    assert [t["amount"] for t in response.json()["transactions"]] == ["20.00", "20.00"]
+    assert await _drafts(client, ame) == []
+
+
+async def test_a_bundle_approves_once_and_never_line_by_line(
+    app_client: tuple[AsyncClient, ScriptedAssistantModel, RecordingNotifier],
+) -> None:
+    client, fake, _ = app_client
+    ame = await _person(client, "ame")
+    marco = await create_wallet(client, ame, "Marco")
+    card = await create_wallet(client, ame, "Carta", type="checking")
+    _, lines = await _dinner(
+        client, fake, ame, amount=40, date="2026-11-20", wallet_id=card["id"],
+        contact_wallet_ids=[marco["id"]],
+    )
+    key = lines[0]["bundle_key"]
+
+    one = await client.post(f"/draft-transactions/{lines[0]['id']}/approve", headers=ame.auth)
+    assert one.status_code == 422, one.text
+    assert one.json()["code"] == "draft.in_bundle"
+    gone = await client.delete(f"/draft-transactions/{lines[1]['id']}", headers=ame.auth)
+    assert gone.status_code == 422, gone.text
+    assert gone.json()["code"] == "draft.in_bundle"
+
+    first = await client.post(f"{_bundle_url(key)}/approve", json={}, headers=ame.auth)
+    second = await client.post(f"{_bundle_url(key)}/approve", json={}, headers=ame.auth)
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 403, second.text
+    assert len(await transactions_on(client, ame, card["id"])) == 2
+
+
+async def test_discard_removes_every_line_and_another_account_gets_a_403(
+    app_client: tuple[AsyncClient, ScriptedAssistantModel, RecordingNotifier],
+) -> None:
+    client, fake, notifier = app_client
+    ame = await _person(client, "ame")
+    bea = await register_person(client, "bea", prefix=PREFIX)
+    marco = await create_wallet(client, ame, "Marco")
+    _, lines = await _dinner(client, fake, ame, amount=40, contact_wallet_ids=[marco["id"]])
+    key = lines[0]["bundle_key"]
+    notifier.take()
+
+    foreign_discard = await client.delete(_bundle_url(key), headers=bea.auth)
+    foreign_approve = await client.post(f"{_bundle_url(key)}/approve", json={}, headers=bea.auth)
+    assert (foreign_discard.status_code, foreign_approve.status_code) == (403, 403)
+
+    response = await client.delete(_bundle_url(key), headers=ame.auth)
+
+    assert response.status_code == 204, response.text
+    assert await _drafts(client, ame) == []
+    assert notifier.take() == []

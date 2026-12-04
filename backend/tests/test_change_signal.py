@@ -321,6 +321,7 @@ SIGNALLING: set[tuple[str, str]] = {
     ("POST", "/transactions"),
     ("DELETE", "/transactions/{transaction_id}"),
     ("POST", "/draft-transactions/{draft_id}/approve"),
+    ("POST", "/draft-transactions/bundles/{bundle_key}/approve"),
     # The other ends of a link (issue #160): cases in test_link_ends.py.
     ("DELETE", "/wallets/{wallet_id}"),
     ("DELETE", "/auth/me"),
@@ -347,6 +348,7 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/categories/{category_id}/merge"),
     ("POST", "/draft-transactions"),
     ("DELETE", "/draft-transactions/{draft_id}"),
+    ("DELETE", "/draft-transactions/bundles/{bundle_key}"),
     ("PATCH", "/draft-transactions/{draft_id}"),
     ("POST", "/import/confirm"),
     ("POST", "/import/preview"),

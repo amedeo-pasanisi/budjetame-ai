@@ -15,6 +15,14 @@ it (the ids its earlier `create_draft_transaction` results carry, plus the
 ones created this turn). Update and discard refuse any other id with a tool
 error pointing at the Transactions tab.
 
+Something paid for several people (issue #161) is written by two more
+tools as one bundle of Draft Transactions — what the Shared Expense form
+would write, sharing one `bundle_key` (`app.services.draft_bundles`) — and
+rewritten or discarded whole; the bundles the conversation may change are
+read off the transcript the same way, by their key. The people are the
+Account's own Contact Wallets: nothing about the Accounts behind them is
+in the prompt.
+
 Tool-input hygiene, learned from the prototype (#122): a model without
 strict schemas sends ids as strings, "None" for null, "1,20" for an amount
 and omits keys, so every input is normalised before validation; and a

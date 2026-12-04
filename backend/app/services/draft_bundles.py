@@ -69,7 +69,8 @@ def _shares(
     """The Shares in the form's order (the user first when in): typed ones
     as given, else the equal split of a known amount, else unknown."""
     if contact_shares is not None:
-        return ([my_share] if my_share is not None else []) + list(contact_shares)
+        typed: list[Decimal | None] = [my_share] if my_share is not None else []
+        return typed + list(contact_shares)
     if amount is None:
         return [None] * people
     return list(split_equally(amount, people))

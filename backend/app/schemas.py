@@ -876,6 +876,19 @@ class SharedExpenseOut(BaseModel):
     warning: bool
 
 
+class DraftBundleApprove(BaseModel):
+    """Approve a Shared Expense the Assistant wrote, whole (issue #161): the
+    paying Wallet and the Category chosen once on its card — absent, the
+    lines keep what they carry — or, after a refused one-tap Approve, the
+    Shared Expense form's whole payload in place of the lines."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    wallet_id: int | None = None
+    category_id: int | None = None
+    shared_expense: SharedExpenseCreate | None = None
+
+
 class TransactionPage(BaseModel):
     """One page of the Transactions list (cursor paging): the page's rows,
     newest first, and the opaque `next_cursor` for the next page — null
