@@ -10,6 +10,11 @@ import {
   type TransactionInput,
   type TransactionType,
 } from './transactions'
+import {
+  sharedExpenseBody,
+  type SharedExpenseInput,
+  type SharedExpenseResult,
+} from './sharedExpenses'
 import { request } from './transport'
 
 /** The types a Draft can take: a Transaction's minus Opening Balance,
@@ -150,5 +155,48 @@ export async function discardDraftTransaction(token: string, draftId: number): P
     method: 'DELETE',
     token,
     errorMessage: 'Could not discard draft transaction',
+  })
+}
+
+/** What Approving a Shared Expense the Assistant wrote sends (issue #161):
+ * from its card, the paying Wallet and the Category chosen once (null
+ * keeps what the lines carry); from the Shared Expense form opened after
+ * a refusal, the form's whole input in place of the lines. */
+export type DraftBundleApproval =
+  | { walletId: number | null; categoryId: number | null }
+  | { sharedExpense: SharedExpenseInput }
+
+/** Approve a bundle whole (issue #161): the Transactions the Shared
+ * Expense form would write, every one or none, answered like its Save. A
+ * refusal is a 422 carrying the rule's code (`draft.bundle_incomplete`
+ * when the lines cannot say the Shared Expense). */
+export async function approveDraftBundle(
+  token: string,
+  bundleKey: string,
+  approval: DraftBundleApproval,
+): Promise<SharedExpenseResult> {
+  const json =
+    'sharedExpense' in approval
+      ? { shared_expense: sharedExpenseBody(approval.sharedExpense) }
+      : { wallet_id: approval.walletId, category_id: approval.categoryId }
+  const response = await request(
+    `/draft-transactions/bundles/${encodeURIComponent(bundleKey)}/approve`,
+    {
+      method: 'POST',
+      token,
+      json,
+      errorMessage: 'Could not approve the shared expense',
+      readDetail: true,
+    },
+  )
+  return (await response.json()) as SharedExpenseResult
+}
+
+/** Discard a bundle whole (issue #161): every line goes; no Undo. */
+export async function discardDraftBundle(token: string, bundleKey: string): Promise<void> {
+  await request(`/draft-transactions/bundles/${encodeURIComponent(bundleKey)}`, {
+    method: 'DELETE',
+    token,
+    errorMessage: 'Could not discard the shared expense',
   })
 }

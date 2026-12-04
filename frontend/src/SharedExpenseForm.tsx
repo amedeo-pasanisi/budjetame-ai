@@ -13,7 +13,12 @@ import {
 import { FieldError } from './FieldError'
 import { projectBalance } from './balanceProjection'
 import { ruleErrorMessage } from './ruleErrors'
-import { centsToAmount, eurosToCents, splitEqually } from './sharedExpenses'
+import {
+  centsToAmount,
+  eurosToCents,
+  splitEqually,
+  type SharedExpenseStart,
+} from './sharedExpenses'
 import { WalletBalancePreview } from './transactionFields'
 import { NON_CONTACT_WALLET_TYPES } from './transactions'
 import { fieldErrorProps, parseAmount, type FieldErrors } from './validation'
@@ -38,6 +43,15 @@ type SharedExpenseFormProps = {
   /** The Wallet the Transaction form had picked: the paying Wallet starts
    * from it when it is one of the user's own. */
   defaultWalletId?: number
+  /** Where the form starts instead of empty (issue #161): a Shared Expense
+   * the Assistant wrote, opened after its one-tap Approve was refused. The
+   * amount, date and Description come through their own props. */
+  start?: SharedExpenseStart
+  /** The banner's message from the start: the rule that refused it. */
+  initialError?: string | null
+  /** In place of the form's own Save (issue #161): Approve of the bundle
+   * with the form's payload. */
+  save?: (input: SharedExpenseInput) => Promise<SharedExpenseResult>
   onSaved: (result: SharedExpenseResult) => void
   onCancel: () => void
 }
@@ -90,6 +104,9 @@ export function SharedExpenseForm({
   description,
   onDescriptionChange,
   defaultWalletId,
+  start,
+  initialError = null,
+  save,
   onSaved,
   onCancel,
 }: SharedExpenseFormProps) {
@@ -104,22 +121,32 @@ export function SharedExpenseForm({
   )
   const expenseCategories = categories.filter((category) => category.type === 'expense')
 
-  const [payerId, setPayerId] = useState(ME)
+  const [payerId, setPayerId] = useState(
+    start?.paidByWalletId != null ? String(start.paidByWalletId) : ME,
+  )
   const [walletId, setWalletId] = useState(() => {
-    const start = ownWallets.find((wallet) => wallet.id === defaultWalletId) ?? ownWallets[0]
-    return start === undefined ? '' : String(start.id)
+    const first =
+      ownWallets.find((wallet) => wallet.id === (start?.walletId ?? defaultWalletId)) ??
+      ownWallets[0]
+    return first === undefined ? '' : String(first.id)
   })
-  const [includeMe, setIncludeMe] = useState(true)
-  const [tickedIds, setTickedIds] = useState<Set<number>>(() => new Set())
+  const [includeMe, setIncludeMe] = useState(start?.includeMe ?? true)
+  const [tickedIds, setTickedIds] = useState<Set<number>>(
+    () => new Set(start?.contactWalletIds ?? []),
+  )
   // "By amount": the Shares as typed, by person (MY_SHARE or a Wallet id).
-  const [typed, setTyped] = useState(false)
-  const [typedShares, setTypedShares] = useState<Record<string, string>>({})
+  const [typed, setTyped] = useState((start?.typedShares ?? null) !== null)
+  const [typedShares, setTypedShares] = useState<Record<string, string>>(
+    start?.typedShares ?? {},
+  )
   // When a Contact Wallet paid: the user's own Share, apart from the
   // amount so that switching back finds the amount as it was typed.
-  const [myShareText, setMyShareText] = useState('')
-  const [categoryId, setCategoryId] = useState('')
+  const [myShareText, setMyShareText] = useState(start?.myShare ?? '')
+  const [categoryId, setCategoryId] = useState(
+    start?.categoryId != null ? String(start.categoryId) : '',
+  )
   const [errors, setErrors] = useState<FieldErrors>({})
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(initialError)
   const [submitting, setSubmitting] = useState(false)
 
   const payer = contactWallets.find((wallet) => String(wallet.id) === payerId)
@@ -286,7 +313,7 @@ export function SharedExpenseForm({
     setError(null)
     try {
       const token = localStorage.getItem(TOKEN_KEY) ?? ''
-      onSaved(await saveSharedExpense(token, payload))
+      onSaved(await (save ?? ((input) => saveSharedExpense(token, input)))(payload))
     } catch (err) {
       // A broken rule is said from the catalog, never in the server's
       // English (issue #152).

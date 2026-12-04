@@ -6,8 +6,10 @@ import {
   type DraftTransaction,
   type Wallet,
 } from './api'
+import { DraftBundleCard, type DraftBundleChoices } from './DraftBundleCard'
 import {
   draftIsChange,
+  draftItems,
   draftIsMirror,
   draftIsTransfer,
   draftSignedAmount,
@@ -32,7 +34,12 @@ import { descriptionText } from './transactions'
  * Wallet that is the Account's own. A replacement or a removal — that
  * person corrected or deleted their half of a pair (issue #158) — says
  * what Approving does to the Account's own Transaction and has no Edit:
- * there is nothing to complete on it. */
+ * there is nothing to complete on it.
+ *
+ * The Draft Transactions of one Shared Expense the Assistant wrote (issue
+ * #161) are one card instead of rows, where its first line was: Approved
+ * and Discarded whole (`DraftBundleCard`). The heading counts rows and
+ * cards. */
 export function DraftTransactionsBlock({
   drafts,
   wallets,
@@ -41,6 +48,8 @@ export function DraftTransactionsBlock({
   onApprove,
   onEdit,
   onDiscard,
+  onApproveBundle,
+  onDiscardBundle,
 }: {
   drafts: DraftTransaction[]
   wallets: Wallet[]
@@ -51,9 +60,14 @@ export function DraftTransactionsBlock({
   onApprove: (draft: DraftTransaction) => void
   onEdit: (draft: DraftTransaction) => void
   onDiscard: (draft: DraftTransaction) => void
+  /** Approve a Shared Expense bundle whole; rejects on a refusal the card
+   * shows. */
+  onApproveBundle: (bundleKey: string, choices: DraftBundleChoices) => Promise<void>
+  onDiscardBundle: (bundleKey: string) => void
 }) {
   const { formatMessage } = useIntl()
   if (drafts.length === 0) return null
+  const items = draftItems(drafts)
 
   const missing = (id: string) => (
     <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
@@ -91,13 +105,27 @@ export function DraftTransactionsBlock({
     >
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-indigo-900">
-          {formatMessage({ id: 'drafts.title' })} ({drafts.length})
+          {formatMessage({ id: 'drafts.title' })} ({items.length})
         </h3>
         <p className="truncate text-xs text-indigo-700">{formatMessage({ id: 'drafts.hint' })}</p>
       </div>
       {error !== null && <p className="mt-2 text-sm text-red-600">{error}</p>}
       <ul className="mt-2 space-y-2">
-        {drafts.map((draft) => {
+        {items.map((item) => {
+          if (item.kind === 'bundle') {
+            return (
+              <DraftBundleCard
+                key={item.key}
+                bundleKey={item.key}
+                drafts={item.drafts}
+                wallets={wallets}
+                categories={categories}
+                onApprove={onApproveBundle}
+                onDiscard={onDiscardBundle}
+              />
+            )
+          }
+          const draft = item.draft
           const amount = draftSignedAmount(draft)
           const mirror = draftIsMirror(draft)
           const change = draftIsChange(draft)
