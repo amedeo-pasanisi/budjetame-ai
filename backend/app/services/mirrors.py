@@ -862,19 +862,3 @@ def other_side_of_bundle(session: Session, account_id: int, key: str) -> set[int
             )
         )
     )
-
-
-def forget_changes_after_restore(session: Session, account_id: int) -> None:
-    """Drop the replacements and removals proposed to an Account whose
-    Transactions a Restore has just replaced: the restored ones carry no
-    tie to a pair (ADR-0039), so there is nothing left for them to change,
-    and a Draft with no Discard would otherwise stay for ever. The caller
-    commits."""
-    for draft in session.scalars(
-        select(DraftTransaction).where(
-            DraftTransaction.account_id == account_id,
-            DraftTransaction.origin == DraftOrigin.MIRROR.value,
-            DraftTransaction.purpose.in_(_CHANGES),
-        )
-    ):
-        session.delete(draft)

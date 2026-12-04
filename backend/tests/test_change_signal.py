@@ -822,36 +822,44 @@ async def test_editing_and_undoing_a_mirrored_transaction_signal_the_other_accou
     assert notifier.take() == [{ame.id}]
 
 
-async def test_a_restore_signals_the_accounts_holding_a_mirror_of_what_it_replaced(
+async def test_a_restore_signals_the_accounts_of_its_groups_and_those_holding_a_mirror(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
+    """A Restore replaces the Account's Transactions and drops the changes
+    proposed to it: its side of every Shared Expense reads differently on
+    the Group's page of the others, and a mirror of what it replaced goes."""
     client, notifier = recorded
-    group, ame, bea, cleo = await _group_of_three(client)
-    backup = await client.get("/backup/export", headers=cleo.auth)
     xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    notifier.take()
 
-    # Cleo has mirrored nothing: her Restore is her own business.
-    restored = await client.post(
-        "/backup/restore",
-        files={"file": ("backup.xlsx", backup.content, xlsx)},
-        headers=cleo.auth,
-    )
-    assert restored.status_code == 200, restored.text
+    async def restore(who: Person) -> None:
+        backup = await client.get("/backup/export", headers=who.auth)
+        notifier.take()
+        restored = await client.post(
+            "/backup/restore",
+            files={"file": ("backup.xlsx", backup.content, xlsx)},
+            headers=who.auth,
+        )
+        assert restored.status_code == 200, restored.text
+
+    # In no Group and with nothing mirrored, a Restore is one's own business.
+    alone = await _register(client, "alone")
+    await restore(alone)
     assert notifier.take() == []
 
-    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
-    await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
-    backup = await client.get("/backup/export", headers=ame.auth)
-    notifier.take()
+    group, ame, bea, cleo = await _group_of_three(client)
+    await restore(cleo)
+    assert notifier.take() == [{ame.id, bea.id}]
 
-    restored = await client.post(
-        "/backup/restore",
-        files={"file": ("backup.xlsx", backup.content, xlsx)},
-        headers=ame.auth,
-    )
-    assert restored.status_code == 200, restored.text
-    assert notifier.take() == [{bea.id}]
+    # Ame is in a second Group too, with Dana, who also holds the pending
+    # mirror of a Transaction of hers: every one of them is told, once.
+    dana = await _register(client, "dana")
+    other = await _create_group(client, dana, me="Dana", name="Flat")
+    other = await _add_member(client, dana, other["id"], "Ame")
+    joined = await _join(client, ame, other, "Ame")
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    await _pay(client, ame, bank, _member(joined, "Dana")["wallet_id"])
+    await restore(ame)
+    assert notifier.take() == [{bea.id, cleo.id, dana.id}]
 
 
 async def test_deleting_an_account_signals_whoever_held_a_mirror_with_it(

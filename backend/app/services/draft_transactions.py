@@ -22,7 +22,7 @@ from datetime import date as DateObj
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -304,6 +304,24 @@ def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
 # The purposes whose Approve removes the Transactions the Account already
 # has for the Shared Expense (issue #143).
 _TAKES_BACK = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
+
+
+def forget_changes_after_restore(session: Session, account_id: int) -> None:
+    """Drop the replacements and removals proposed to an Account whose
+    Transactions a Restore has just replaced, whatever they came from — a
+    Shared Expense or a mirrored Transaction (issues #147, #150). The
+    restored Transactions carry no tie to either (ADR-0039), so nothing is
+    left for a replacement to replace or a removal to remove: Approved, a
+    replacement would add its Transactions on top of the restored ones.
+    And a Draft with no Discard would otherwise stay for ever. What is
+    proposed as new stays: it never depended on what the ledger held. The
+    caller commits."""
+    session.execute(
+        delete(DraftTransaction).where(
+            DraftTransaction.account_id == account_id,
+            DraftTransaction.purpose.in_(_TAKES_BACK),
+        )
+    )
 
 
 def shared_expense_of_bundle(

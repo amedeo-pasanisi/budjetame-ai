@@ -15,6 +15,7 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
+from test_mirrors import _backup_and_restore
 from test_shared_expense_bundles import _approve_bundle
 from test_shared_expenses import (
     Auth,
@@ -830,3 +831,52 @@ async def test_a_member_named_only_in_deleted_shared_expenses_can_be_removed(
         await _transactions_on(client, marco, _member(marcos_group, "Ame")["wallet_id"])
         == []
     )
+
+
+# --- A Restore: what was to change or go is no longer there ---------------------
+
+
+async def test_a_restore_drops_the_replacements_and_removals_proposed_to_me_and_keeps_what_is_new(
+    client: AsyncClient,
+) -> None:
+    ame, marco, group, dinner, bank = await _ame_paid(client, "restore")
+    await _marco_approves(client, marco)
+    coffee = await _enter(
+        client, ame, group, amount="10.00", members=["Ame", "Marco"], wallet_id=bank,
+        description="Coffee",
+    )
+    assert coffee.status_code == 201, coffee.text
+    coffee = next(e for e in coffee.json()["shared_expenses"] if e["description"] == "Coffee")
+    await _marco_approves(client, marco)
+    taxi = await _enter(
+        client, ame, group, amount="30.00", members=["Ame", "Marco"], wallet_id=bank,
+        description="Taxi",
+    )
+    assert taxi.status_code == 201, taxi.text
+    # Marco Approved the dinner and the coffee; the taxi still waits. Then
+    # the dinner is corrected and the coffee deleted.
+    assert (await _correct(client, ame, group, dinner, amount="90.00")).status_code == 200
+    assert (await _delete(client, ame, group, coffee)).status_code == 204
+    assert sorted(
+        (draft["description"], draft["purpose"]) for draft in await _drafts(client, marco)
+    ) == [("Coffee", "removal"), ("Dinner", "replacement"), ("Taxi", "new")]
+    marcos_group = await _read_group(client, marco, group["id"])
+    owed = (await _balances(client, marco))["Ame"]
+    assert owed == Decimal("-25.00")
+
+    await _backup_and_restore(client, marco)
+
+    # The restored Transactions remember no Shared Expense: nothing is left
+    # for a replacement to replace or a removal to remove. What is new stays.
+    (kept,) = await _drafts(client, marco)
+    assert (kept["description"], kept["purpose"], kept["amount"]) == ("Taxi", "new", "15.00")
+    restored_group = await _read_group(client, marco, group["id"])
+    ames_wallet = _member(restored_group, "Ame")["wallet_id"]
+    assert kept["wallet_id"] == ames_wallet != _member(marcos_group, "Ame")["wallet_id"]
+    assert (await _balances(client, marco))["Ame"] == owed
+    approved = await _approve_bundle(client, marco, [kept])
+    assert approved.status_code == 201, approved.text
+    # Counted once each: the dinner and the coffee he had, and the taxi.
+    assert (await _balances(client, marco))["Ame"] == Decimal("-40.00")
+    assert await _drafts(client, marco) == []
+
