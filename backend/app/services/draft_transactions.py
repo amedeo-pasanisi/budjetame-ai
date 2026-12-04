@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     Category,
     DraftOrigin,
+    DraftPurpose,
     DraftTransaction,
     GroupMember,
     RecurringCost,
@@ -39,7 +40,11 @@ from app.models import (
 )
 from app.services import mirrors as mirror_service
 from app.services.scoping import NotOwned, owned_or_raise
-from app.services.transactions import TransactionRuleError, create_transaction
+from app.services.transactions import (
+    TransactionRuleError,
+    create_transaction,
+    remove_transaction,
+)
 
 # The fields a Draft carries, in the wire's order; the Assistant tools and
 # the endpoints write any subset of them.
@@ -295,6 +300,27 @@ def _contact_wallet_or_raise(session: Session, draft: DraftTransaction) -> int:
     return wallet_id
 
 
+# The purposes whose Approve removes the Transactions the Account already
+# has for the Shared Expense (issue #143).
+_TAKES_BACK = (DraftPurpose.REPLACEMENT.value, DraftPurpose.REMOVAL.value)
+
+
+def shared_expense_of_bundle(
+    session: Session, account_id: int, bundle_key: str
+) -> int | None:
+    """The Shared Expense behind one of the Account's bundles, or None —
+    read before the Approve, which leaves nothing to read it from when the
+    bundle was a removal."""
+    return session.scalar(
+        select(DraftTransaction.shared_expense_id)
+        .where(
+            DraftTransaction.account_id == account_id,
+            DraftTransaction.bundle_key == bundle_key,
+        )
+        .limit(1)
+    )
+
+
 def approve_bundle(
     session: Session,
     account_id: int,
@@ -305,7 +331,11 @@ def approve_bundle(
 ) -> list[Transaction]:
     """Approve every Draft of one bundle — what one Shared Expense means
     for the Account — whole, in one database transaction (issue #142,
-    ADR-0039). `wallet_id` is the paying Wallet, chosen once: the Wallet of
+    ADR-0039). A replacement first removes the Transactions the Account
+    already has for that Shared Expense, in the same transaction, so the
+    old and the new never stand together and a refused line removes
+    nothing; a removal only removes them and answers no Transaction
+    (issue #143). `wallet_id` is the paying Wallet, chosen once: the Wallet of
     the payer's own Expense and the source of every Transfer; it must be
     one of the Account's own, not a Contact Wallet. `category_id`, chosen
     once too, goes on every Expense line (a Transfer carries none); left
@@ -327,7 +357,27 @@ def approve_bundle(
     )
     if not drafts:
         raise NotOwned()
+    purpose = drafts[0].purpose
     try:
+        if purpose in _TAKES_BACK and drafts[0].shared_expense_id is not None:
+            # What the Account Approved before goes in the same step as
+            # what replaces it, or as the whole of a removal (issue #143).
+            for previous in session.scalars(
+                select(Transaction)
+                .where(
+                    Transaction.account_id == account_id,
+                    Transaction.shared_expense_id == drafts[0].shared_expense_id,
+                )
+                .order_by(Transaction.id)
+            ):
+                remove_transaction(session, previous)
+            session.flush()
+        if purpose == DraftPurpose.REMOVAL.value:
+            # Its Drafts only say what is removed: nothing is created.
+            for draft in drafts:
+                session.delete(draft)
+            session.commit()
+            return []
         paying: Wallet | None = None
         if any(_needs_paying_wallet(draft) for draft in drafts):
             if wallet_id is None:
@@ -400,6 +450,12 @@ def approve_draft(
     bundle is Approved whole, through `approve_bundle`."""
     mirrored = mirror_service.is_mirror(draft)
     if _is_foreign(draft):
+        if draft.shared_expense_id is not None and draft.purpose in _TAKES_BACK:
+            # Approved alone it would add to what it is meant to replace,
+            # or create what it is meant to remove (issue #143).
+            raise DraftRuleError(
+                "A correction or a removal is Approved as a whole, from its card"
+            )
         if draft.shared_expense_id is not None and _needs_paying_wallet(draft):
             raise DraftRuleError(
                 "A bundle is Approved whole: choose the Wallet you paid with "

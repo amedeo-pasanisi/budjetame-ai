@@ -49,6 +49,7 @@ export {
   addGroupMember,
   createGroup,
   createSharedExpense,
+  deleteSharedExpense,
   fetchGroup,
   fetchGroupInvitation,
   fetchGroups,
@@ -58,6 +59,7 @@ export {
   renameGroupMember,
   resolveGroupMember,
   revokeGroupInvitation,
+  updateSharedExpense,
 } from './groups'
 
 export {

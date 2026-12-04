@@ -44,6 +44,9 @@ export type DraftTransaction = {
   /** The name of the Member who entered the Shared Expense: whom to talk
    * to, since there is no Discard. */
   entered_by?: string | null
+  /** The name of the Member who last changed the Shared Expense (issue
+   * #143): whom to talk to about a replacement or a removal. */
+  changed_by?: string | null
   /** On a Draft that mirrors a Transaction another person recorded with
    * the Account (issue #146, origin `mirror`): `entered_by` is that
    * person's name, and this is the one Wallet field that is the Account's

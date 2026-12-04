@@ -23,12 +23,13 @@ representation; Shares always sum to the amount.
 
 import enum
 from dataclasses import dataclass
-from datetime import date as DateObj
+from datetime import date as DateObj, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
+from app.dates import to_rome_day
 from app.models import (
     DraftOrigin,
     DraftPurpose,
@@ -45,7 +46,7 @@ from app.models import (
 )
 from app.services import groups as group_service
 from app.services import scoping
-from app.services.transactions import create_transaction
+from app.services.transactions import create_transaction, remove_transaction
 
 _CENT = Decimal("0.01")
 
@@ -105,6 +106,9 @@ class DraftProvenance:
     group_name: str
     entered_by: str | None
     contact_name: str | None = None
+    # The Member who last changed it (issue #143): the one behind a
+    # replacement or a removal.
+    changed_by: str | None = None
 
 
 def bundle_key(shared_expense_id: int) -> str:
@@ -167,6 +171,103 @@ def _contact_wallets(session: Session, account_id: int, group: Group) -> dict[in
     }
 
 
+def transactions_from(
+    session: Session, account_id: int, shared_expense_id: int
+) -> list[Transaction]:
+    """The Account's Transactions that came from a Shared Expense — what it
+    Approved, or wrote by its own hand — oldest first."""
+    return list(
+        session.scalars(
+            select(Transaction)
+            .where(
+                Transaction.account_id == account_id,
+                Transaction.shared_expense_id == shared_expense_id,
+            )
+            .order_by(Transaction.id)
+        )
+    )
+
+
+def _paying_wallet_of(session: Session, transactions: list[Transaction]) -> int | None:
+    """The Wallet of its own an Account paid a Shared Expense with, read
+    from the Transactions it has for it: the source of a Transfer, or the
+    Wallet of an Expense that is not a Contact Wallet. None when it did not
+    pay — its one Expense sits on the payer's Contact Wallet."""
+    for transaction in transactions:
+        if transaction.type == TransactionType.TRANSFER.value:
+            return transaction.source_wallet_id
+    for transaction in transactions:
+        if transaction.wallet_id is None:
+            continue
+        wallet = session.get(Wallet, transaction.wallet_id)
+        if wallet is not None and wallet.type != WalletType.CONTACT.value:
+            return wallet.id
+    return None
+
+
+def _members_by_id(session: Session, group: Group) -> dict[int, GroupMember]:
+    """The Group's Members by id, in Member order."""
+    return {member.id: member for member in _members_in_order(session, group)}
+
+
+def _shares_or_raise(
+    members: dict[int, GroupMember],
+    amount: Decimal,
+    payer_member_id: int,
+    member_ids: list[int] | None,
+    typed_shares: dict[int, Decimal] | None,
+) -> dict[int, Decimal]:
+    """Each Member's Share, in Member order, for an equal split among
+    `member_ids` or for `typed_shares` — which must sum to the amount. A
+    payer or Member of another Group is `NotInGroup`."""
+    chosen = set(typed_shares if typed_shares is not None else member_ids or ())
+    for member_id in (payer_member_id, *chosen):
+        if member_id not in members:
+            raise group_service.NotInGroup()
+    if not chosen:
+        raise SharedExpenseRuleError("Choose at least one Member it was for")
+    in_order = [member_id for member_id in members if member_id in chosen]
+    if typed_shares is not None:
+        if sum(typed_shares.values()) != amount:
+            raise SharedExpenseRuleError("The Shares must sum to the amount")
+        shares = {member_id: typed_shares[member_id] for member_id in in_order}
+    else:
+        shares = split_equally(amount, in_order)
+    if any(share <= 0 for share in shares.values()):
+        raise SharedExpenseRuleError(
+            "The amount is too small to give every Member a Share"
+        )
+    return shares
+
+
+def _sync_every_side(
+    session: Session,
+    group: Group,
+    shared_expense: SharedExpense,
+    shares: dict[int, Decimal],
+    members: dict[int, GroupMember],
+    *,
+    actor_account_id: int | None,
+    wallet_id: int | None = None,
+    category_id: int | None = None,
+) -> None:
+    """`_sync_side` for every Account claiming a Member of the Group."""
+    for member in members.values():
+        if member.account_id is None:
+            continue
+        _sync_side(
+            session,
+            group,
+            shared_expense,
+            shares,
+            member,
+            members,
+            actor_account_id=actor_account_id,
+            wallet_id=wallet_id,
+            category_id=category_id,
+        )
+
+
 def _sync_side(
     session: Session,
     group: Group,
@@ -180,27 +281,26 @@ def _sync_side(
     category_id: int | None = None,
 ) -> None:
     """Bring one claiming Account's side of a Shared Expense in line
-    (ADR-0039). Its pending Drafts for it are dropped first. When the write
-    is that Account's own hand and it paid, its Transactions are written at
-    once on `wallet_id` with `category_id`; otherwise the Account is only
-    ever proposed a bundle of Drafts — new when it has no Transactions for
-    the Shared Expense yet. `actor_account_id` is None when nobody's hand
-    is behind the write (a late claim). The caller holds the Group lock
-    and commits."""
+    (ADR-0039). Its pending Drafts for it are dropped first, so a side
+    still pending follows a correction and goes with a deletion by itself.
+
+    The write is that Account's own hand when it made it and either paid
+    or already has Transactions for the Shared Expense (issue #143): those
+    are then replaced at once — on `wallet_id` with `category_id`, or,
+    where the form did not say, on the Wallet and Category of the
+    Transactions being replaced, which were the Account's own choices.
+
+    Otherwise the Account is only ever proposed a bundle of Drafts: new
+    when it has no Transactions for the Shared Expense yet, a replacement
+    when it has, and a removal — one Draft per Transaction to remove — when
+    it has and the Shared Expense no longer means anything for it.
+    `actor_account_id` is None when nobody's hand is behind the write (a
+    late claim). The caller holds the Group lock and commits."""
     account_id = member.account_id
     assert account_id is not None  # only claimed Members have a side
     want = bundle_for(shared_expense, shares, member.id)
-    has = (
-        session.scalar(
-            select(Transaction.id)
-            .where(
-                Transaction.account_id == account_id,
-                Transaction.shared_expense_id == shared_expense.id,
-            )
-            .limit(1)
-        )
-        is not None
-    )
+    approved = transactions_from(session, account_id, shared_expense.id)
+    has = bool(approved)
     session.execute(
         delete(DraftTransaction).where(
             DraftTransaction.account_id == account_id,
@@ -209,36 +309,59 @@ def _sync_side(
     )
     contacts = _contact_wallets(session, account_id, group)
     day = shared_expense.date.isoformat()
-    if account_id == actor_account_id and shared_expense.payer_member_id == member.id:
+    is_payer = shared_expense.payer_member_id == member.id
+    kept_category_id = next(
+        (
+            transaction.category_id
+            for transaction in approved
+            if transaction.type == TransactionType.EXPENSE.value
+        ),
+        None,
+    )
+    if account_id == actor_account_id and (has or is_payer):
         if wallet_id is None:
-            raise SharedExpenseRuleError("Choose the Wallet you paid with")
-        paying = scoping.owned_or_raise(session, Wallet, account_id, wallet_id)
-        if paying.type == WalletType.CONTACT.value:
-            raise SharedExpenseRuleError(
-                "The paying Wallet must be one of your own, not a Contact Wallet"
-            )
+            wallet_id = _paying_wallet_of(session, approved)
+        if category_id is None:
+            category_id = kept_category_id
+        for transaction in approved:
+            remove_transaction(session, transaction)
+        session.flush()
+        paying: Wallet | None = None
+        if is_payer and want:
+            if wallet_id is None:
+                raise SharedExpenseRuleError("Choose the Wallet you paid with")
+            paying = scoping.owned_or_raise(session, Wallet, account_id, wallet_id)
+            if paying.type == WalletType.CONTACT.value:
+                raise SharedExpenseRuleError(
+                    "The paying Wallet must be one of your own, not a Contact Wallet"
+                )
         for line in want:
-            if line.contact_member_id is None:
+            contact_wallet_id = None
+            if line.contact_member_id is not None:
+                contact_wallet_id = contacts.get(line.contact_member_id)
+                if contact_wallet_id is None:
+                    raise SharedExpenseRuleError(
+                        f"Say which of your Contact Wallets "
+                        f"{members[line.contact_member_id].name} is before splitting "
+                        "with them"
+                    )
+            if line.type is TransactionType.EXPENSE:
                 create_transaction(
                     session,
                     account_id,
                     type=line.type.value,
                     amount=line.amount,
                     date=day,
-                    wallet_id=paying.id,
+                    wallet_id=(
+                        contact_wallet_id if paying is None else paying.id
+                    ),
                     category_id=category_id,
                     description=shared_expense.description,
                     shared_expense_id=shared_expense.id,
                     commit=False,
                 )
                 continue
-            contact_wallet_id = contacts.get(line.contact_member_id)
-            if contact_wallet_id is None:
-                raise SharedExpenseRuleError(
-                    f"Say which of your Contact Wallets "
-                    f"{members[line.contact_member_id].name} is before splitting "
-                    "with them"
-                )
+            assert paying is not None  # only a payer's bundle has Transfers
             create_transaction(
                 session,
                 account_id,
@@ -261,6 +384,29 @@ def _sync_side(
         if want
         else DraftPurpose.REMOVAL
     )
+    if purpose is DraftPurpose.REMOVAL:
+        # A removal has nothing to create, so it says what it removes: one
+        # Draft per Transaction, with that Transaction's own fields. The
+        # rows also keep the side reading as pending until the Approve.
+        for transaction in approved:
+            session.add(
+                DraftTransaction(
+                    account_id=account_id,
+                    type=transaction.type,
+                    amount=transaction.amount,
+                    date=DateObj.fromisoformat(to_rome_day(transaction.date)),
+                    wallet_id=transaction.wallet_id,
+                    source_wallet_id=transaction.source_wallet_id,
+                    destination_wallet_id=transaction.destination_wallet_id,
+                    category_id=transaction.category_id,
+                    description=transaction.description,
+                    origin=DraftOrigin.SHARED_EXPENSE.value,
+                    shared_expense_id=shared_expense.id,
+                    bundle_key=bundle_key(shared_expense.id),
+                    purpose=purpose.value,
+                )
+            )
+        return
     for line in want:
         # The payer's own Wallet is theirs to choose, once for the whole
         # bundle, at Approve (issue #142): it stays empty here. A Contact
@@ -282,6 +428,9 @@ def _sync_side(
                 wallet_id=None if is_transfer else contact_wallet_id,
                 destination_wallet_id=contact_wallet_id if is_transfer else None,
                 description=shared_expense.description,
+                # A replacement's Expense starts from the Category the
+                # Account chose for the one it replaces.
+                category_id=None if is_transfer else kept_category_id,
                 contact_member_id=line.contact_member_id,
                 origin=DraftOrigin.SHARED_EXPENSE.value,
                 shared_expense_id=shared_expense.id,
@@ -318,32 +467,11 @@ def create_shared_expense(
     break `TransactionRuleError`. On any of them nothing is written."""
     try:
         group_service.lock_group(session, group)
-        members = {
-            member.id: member
-            for member in session.scalars(
-                select(GroupMember)
-                .where(GroupMember.group_id == group.id)
-                .order_by(GroupMember.position)
-            )
-        }
-        chosen = set(typed_shares if typed_shares is not None else member_ids or ())
-        for member_id in (payer_member_id, *chosen):
-            if member_id not in members:
-                raise group_service.NotInGroup()
+        members = _members_by_id(session, group)
+        shares = _shares_or_raise(
+            members, amount, payer_member_id, member_ids, typed_shares
+        )
         author = next(m for m in members.values() if m.account_id == account_id)
-        if not chosen:
-            raise SharedExpenseRuleError("Choose at least one Member it was for")
-        in_order = [member_id for member_id in members if member_id in chosen]
-        if typed_shares is not None:
-            if sum(typed_shares.values()) != amount:
-                raise SharedExpenseRuleError("The Shares must sum to the amount")
-            shares = {member_id: typed_shares[member_id] for member_id in in_order}
-        else:
-            shares = split_equally(amount, in_order)
-        if any(share <= 0 for share in shares.values()):
-            raise SharedExpenseRuleError(
-                "The amount is too small to give every Member a Share"
-            )
         shared_expense = SharedExpense(
             group_id=group.id,
             date=DateObj.fromisoformat(date),
@@ -363,20 +491,16 @@ def create_shared_expense(
                     amount=share,
                 )
             )
-        for member in members.values():
-            if member.account_id is None:
-                continue
-            _sync_side(
-                session,
-                group,
-                shared_expense,
-                shares,
-                member,
-                members,
-                actor_account_id=account_id,
-                wallet_id=wallet_id,
-                category_id=category_id,
-            )
+        _sync_every_side(
+            session,
+            group,
+            shared_expense,
+            shares,
+            members,
+            actor_account_id=account_id,
+            wallet_id=wallet_id,
+            category_id=category_id,
+        )
         session.commit()
     except Exception:
         session.rollback()
@@ -384,26 +508,82 @@ def create_shared_expense(
     return shared_expense
 
 
+def _side_stands(
+    session: Session,
+    account_id: int,
+    group: Group,
+    shared_expense: SharedExpense,
+    shares: dict[int, Decimal],
+    member: GroupMember,
+) -> bool:
+    """Whether the Transactions an Account holds for a Shared Expense are
+    still what it means for the Member: the same lines — type, amount, day
+    and the Contact Wallet each touches. The Description, the Category and
+    the paying Wallet are the Account's own and say nothing here. A Contact
+    Wallet the Account has not named for a Member matches any."""
+    contacts = _contact_wallets(session, account_id, group)
+    day = shared_expense.date.isoformat()
+    want = list(
+        (
+            line.type.value,
+            line.amount,
+            day,
+            contacts.get(line.contact_member_id)
+            if line.contact_member_id is not None
+            else None,
+            line.contact_member_id is not None,
+        )
+        for line in bundle_for(shared_expense, shares, member.id)
+    )
+    held = []
+    for transaction in transactions_from(session, account_id, shared_expense.id):
+        wallet_id = (
+            transaction.destination_wallet_id
+            if transaction.type == TransactionType.TRANSFER.value
+            else transaction.wallet_id
+        )
+        wallet = session.get(Wallet, wallet_id) if wallet_id is not None else None
+        on_contact = wallet is not None and wallet.type == WalletType.CONTACT.value
+        held.append(
+            (
+                transaction.type,
+                transaction.amount,
+                to_rome_day(transaction.date),
+                wallet_id if on_contact else None,
+                on_contact,
+            )
+        )
+    held.sort(key=lambda line: (line[0], line[1], line[2], line[4], line[3] or 0))
+    want.sort(key=lambda line: (line[0], line[1], line[2], line[4], line[3] or 0))
+    if len(held) != len(want):
+        return False
+    return all(
+        have[:3] == wanted[:3]
+        and have[4] == wanted[4]
+        and (wanted[3] is None or have[3] == wanted[3])
+        for have, wanted in zip(held, want)
+    )
+
+
 def propose_history(session: Session, group: Group, member: GroupMember) -> None:
     """A late claim (issue #145, ADR-0039): the Account that has just
-    claimed `member` is proposed one new bundle for every Shared Expense of
-    the Group that already concerns the Member, exactly as if each had been
-    entered with the Member claimed — nobody's hand is behind it, so
-    nothing is ever written to its ledger. A Shared Expense the Account
-    already has Transactions for (it Approved, left and came back) is
-    skipped: its side is there, and only a correction or a deletion
-    proposes a change to it. The caller holds the Group lock and commits."""
+    claimed `member` is brought in line with the Group's history by
+    `_sync_side` with nobody's hand behind it, so nothing is ever written
+    to its ledger — it is only proposed bundles:
+
+    - a new one for every Shared Expense that already concerns the Member,
+      exactly as if it had been entered with the Member claimed;
+    - for an Account that Approved, left and came back: nothing where its
+      Transactions still say what the Shared Expense means for the Member,
+      a replacement where it was corrected meanwhile, a removal where it
+      was deleted or no longer gives the Member a Share.
+
+    A deleted Shared Expense the Account holds nothing for is skipped. The
+    caller holds the Group lock and commits."""
     account_id = member.account_id
     assert account_id is not None  # a claim was just made
-    members = {
-        row.id: row
-        for row in session.scalars(
-            select(GroupMember)
-            .where(GroupMember.group_id == group.id)
-            .order_by(GroupMember.position)
-        )
-    }
-    already = set(
+    members = _members_by_id(session, group)
+    held = set(
         session.scalars(
             select(Transaction.shared_expense_id).where(
                 Transaction.account_id == account_id,
@@ -413,17 +593,146 @@ def propose_history(session: Session, group: Group, member: GroupMember) -> None
     )
     # Oldest first, so the bundles are listed in the order they were entered.
     for view in reversed(shared_expenses_of(session, group)):
-        if view.shared_expense.id in already:
+        shares = {share.member_id: share.amount for share in view.shares}
+        if view.shared_expense.id in held and _side_stands(
+            session, account_id, group, view.shared_expense, shares, member
+        ):
             continue
         _sync_side(
             session,
             group,
             view.shared_expense,
-            {share.member_id: share.amount for share in view.shares},
+            shares,
             member,
             members,
             actor_account_id=None,
         )
+    deleted = session.scalars(
+        select(SharedExpense)
+        .where(
+            SharedExpense.group_id == group.id,
+            SharedExpense.deleted_at.is_not(None),
+            SharedExpense.id.in_(held),
+        )
+        .order_by(SharedExpense.id)
+    )
+    for shared_expense in deleted:
+        _sync_side(
+            session, group, shared_expense, {}, member, members, actor_account_id=None
+        )
+
+
+def shared_expense_or_raise(
+    session: Session, group: Group, shared_expense_id: int
+) -> SharedExpense:
+    """A Shared Expense of this Group, or `NotInGroup` — for one of another
+    Group, a missing one and a deleted one alike (ADR-0037)."""
+    shared_expense = session.get(SharedExpense, shared_expense_id)
+    if (
+        shared_expense is None
+        or shared_expense.group_id != group.id
+        or shared_expense.deleted_at is not None
+    ):
+        raise group_service.NotInGroup()
+    return shared_expense
+
+
+def correct_shared_expense(
+    session: Session,
+    account_id: int,
+    group: Group,
+    shared_expense: SharedExpense,
+    *,
+    date: str,
+    amount: Decimal,
+    description: str,
+    payer_member_id: int,
+    member_ids: list[int] | None = None,
+    typed_shares: dict[int, Decimal] | None = None,
+    wallet_id: int | None = None,
+    category_id: int | None = None,
+) -> SharedExpense:
+    """Correct a Shared Expense — anyone's, by any Account in the Group
+    (issue #143): its day, amount, Description, payer and Shares are
+    replaced by what is sent, under the rules of entering one. In one
+    database transaction every claiming Account's side is brought in line
+    (`_sync_side`): the corrector's own Transactions change at once, a
+    side still pending changes by itself, a side already Approved is
+    proposed a replacement or a removal. `wallet_id` and `category_id` are
+    the corrector's own side: needed when the correction makes them the
+    payer and they have no paying Wallet to keep. Raises as
+    `create_shared_expense` does; on any of them nothing is written."""
+    try:
+        group_service.lock_group(session, group)
+        session.refresh(shared_expense, with_for_update=True)
+        if shared_expense.deleted_at is not None:
+            raise group_service.NotInGroup()
+        members = _members_by_id(session, group)
+        shares = _shares_or_raise(
+            members, amount, payer_member_id, member_ids, typed_shares
+        )
+        corrector = next(m for m in members.values() if m.account_id == account_id)
+        shared_expense.date = DateObj.fromisoformat(date)
+        shared_expense.amount = amount
+        shared_expense.description = description
+        shared_expense.payer_member_id = payer_member_id
+        shared_expense.changed_by_member_id = corrector.id
+        session.execute(
+            delete(Share).where(Share.shared_expense_id == shared_expense.id)
+        )
+        for member_id, share in shares.items():
+            session.add(
+                Share(
+                    shared_expense_id=shared_expense.id,
+                    member_id=member_id,
+                    amount=share,
+                )
+            )
+        session.flush()
+        _sync_every_side(
+            session,
+            group,
+            shared_expense,
+            shares,
+            members,
+            actor_account_id=account_id,
+            wallet_id=wallet_id,
+            category_id=category_id,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return shared_expense
+
+
+def delete_shared_expense(
+    session: Session, account_id: int, group: Group, shared_expense: SharedExpense
+) -> None:
+    """Delete a Shared Expense — anyone's, by any Account in the Group
+    (issue #143). The row stays, marked deleted, because an Account that
+    Approved it keeps Transactions that came from it until it Approves
+    their removal; it is listed for nobody from now on. In one database
+    transaction: the deleter's own Transactions for it are removed at once,
+    pending Drafts go by themselves, and every other Account that Approved
+    is proposed a removal (ADR-0039)."""
+    try:
+        group_service.lock_group(session, group)
+        session.refresh(shared_expense, with_for_update=True)
+        if shared_expense.deleted_at is not None:
+            raise group_service.NotInGroup()
+        members = _members_by_id(session, group)
+        deleter = next(m for m in members.values() if m.account_id == account_id)
+        shared_expense.deleted_at = datetime.now(timezone.utc)
+        shared_expense.changed_by_member_id = deleter.id
+        session.flush()
+        _sync_every_side(
+            session, group, shared_expense, {}, members, actor_account_id=account_id
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
 
 
 def shared_expenses_of(session: Session, group: Group) -> list[SharedExpenseView]:
@@ -560,10 +869,14 @@ def draft_provenance(
             by_expense.setdefault(draft.shared_expense_id, []).append(draft)
     if not by_expense:
         return {}
+    changer = aliased(GroupMember)
     rows = session.execute(
-        select(SharedExpense.id, Group.id, Group.name, GroupMember.name)
+        select(
+            SharedExpense.id, Group.id, Group.name, GroupMember.name, changer.name
+        )
         .join(Group, Group.id == SharedExpense.group_id)
         .outerjoin(GroupMember, GroupMember.id == SharedExpense.entered_by_member_id)
+        .outerjoin(changer, changer.id == SharedExpense.changed_by_member_id)
         .where(SharedExpense.id.in_(by_expense))
     ).all()
     contact_ids = {
@@ -581,12 +894,13 @@ def draft_provenance(
         .all()
     )
     provenance: dict[int, DraftProvenance] = {}
-    for shared_expense_id, group_id, group_name, entered_by in rows:
+    for shared_expense_id, group_id, group_name, entered_by, changed_by in rows:
         for draft in by_expense[shared_expense_id]:
             provenance[draft.id] = DraftProvenance(
                 group_id=group_id,
                 group_name=group_name,
                 entered_by=entered_by,
+                changed_by=changed_by,
                 contact_name=(
                     contact_names.get(draft.contact_member_id)
                     if draft.contact_member_id is not None

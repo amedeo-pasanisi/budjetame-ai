@@ -116,6 +116,9 @@ def _transaction_out(
         place_name=transaction.place_name,
         place_id=transaction.place_id,
         shared_expense_id=transaction.shared_expense_id,
+        locked_by_shared_expense=transaction_service.came_from_a_live_shared_expense(
+            session, transaction
+        ),
         mirror_role=(
             MirrorRole(transaction.mirror_role)
             if transaction.mirror_role is not None

@@ -9,10 +9,6 @@ whole session.
 """
 
 from httpx import AsyncClient
-from sqlalchemy import text
-from sqlalchemy.orm import Session
-
-from app.db import create_db_engine
 
 Auth = dict[str, str]
 
@@ -125,22 +121,6 @@ def _tally(group: dict) -> dict[tuple[str, str], str]:
         (names[row["member_id"]], names[row["other_member_id"]]): row["amount"]
         for row in group["tally"]
     }
-
-
-def _soft_delete(database_url: str, shared_expense_id: int) -> None:
-    """Mark a Shared Expense deleted. Deleting one has no endpoint until
-    issue #143, so this one fixture step reaches under the HTTP seam; the
-    assertion still goes through it."""
-    engine = create_db_engine(database_url)
-    try:
-        with Session(engine) as session:
-            session.execute(
-                text("UPDATE shared_expenses SET deleted_at = now() WHERE id = :id"),
-                {"id": shared_expense_id},
-            )
-            session.commit()
-    finally:
-        engine.dispose()
 
 
 async def test_each_shared_expense_says_every_members_side_in_one_word(
@@ -432,7 +412,7 @@ async def test_a_member_i_have_no_contact_wallet_for_shows_no_balance(
 
 
 async def test_a_deleted_shared_expense_does_not_count_in_the_group_tally(
-    client: AsyncClient, database_url: str
+    client: AsyncClient,
 ) -> None:
     ame, _marco, _dario, group = await _quartet(client, "deleted")
     bank = await _wallet(client, ame, "Bank")
@@ -449,7 +429,10 @@ async def test_a_deleted_shared_expense_does_not_count_in_the_group_tally(
     )
     assert _tally(page)[("Ame", "Marco")] == "120.00"
 
-    _soft_delete(database_url, withdrawn["id"])
+    deleted = await client.delete(
+        f"/groups/{group['id']}/shared-expenses/{withdrawn['id']}", headers=ame
+    )
+    assert deleted.status_code == 204, deleted.text
 
     after = await _read_group(client, ame, group["id"])
     assert [entry["description"] for entry in after["shared_expenses"]] == ["Kept"]
