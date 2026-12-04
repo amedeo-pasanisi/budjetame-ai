@@ -175,11 +175,26 @@ class WalletUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
+class WalletInvitationOut(BaseModel):
+    """A Contact Wallet's pending invitation, for its owner (issue #155):
+    the token the link `/join?invite=<token>` is built from, and the name
+    typed on it."""
+
+    token: str
+    inviter_name: str
+
+
 class WalletOut(BaseModel):
     """A Wallet as seen through the API, with its derived balance (ADR-0001)
     and its freeze state (ADR-0002). The default wallet list hides frozen
     Wallets; `?include_frozen=true` returns them with `frozen: true` so the
-    history screen can reach their Transactions."""
+    history screen can reach their Transactions.
+
+    Since issue #155 it also says what the Wallet has to do with a Contact
+    link (ADR-0040): `linked` with `linked_name`, the name the other person
+    is shown under — the one typed on the invitation for the Account that
+    opened it, the Wallet's own name for the inviter — or the pending
+    `invitation` it has out. Nothing of the other Account but that name."""
 
     id: int
     name: str
@@ -187,11 +202,47 @@ class WalletOut(BaseModel):
     balance: Decimal
     frozen: bool
     created_at: datetime
+    linked: bool = False
+    linked_name: str | None = None
+    invitation: WalletInvitationOut | None = None
 
     @field_validator("balance")
     @classmethod
     def _balance_in_euros(cls, value: Decimal) -> Decimal:
         return value.quantize(Decimal("0.01"))
+
+
+class ContactInvitationCreate(BaseModel):
+    """Create a Contact Wallet's invitation: the name the inviter goes by,
+    which is all the opener is shown (issue #155)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
+
+
+class ContactInvitationPreview(BaseModel):
+    """An invitation as the Account opening it sees it before accepting:
+    the inviter's typed name, never an email or an id (ADR-0040)."""
+
+    inviter_name: str
+
+
+class ContactInvitationAccept(BaseModel):
+    """Open an invitation with exactly one of: `wallet_id`, one of the
+    caller's Contact Wallets, or `name`, which creates one. An existing
+    Wallet is never matched by name (CONTEXT.md)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    wallet_id: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> "ContactInvitationAccept":
+        if (self.wallet_id is None) == (self.name is None):
+            raise ValueError("Give exactly one of wallet_id and name")
+        return self
 
 
 class WalletUndoRequest(BaseModel):

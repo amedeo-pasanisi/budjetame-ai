@@ -9,10 +9,16 @@ Wallet with no history with its undo (ADR-0034).
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import case, func, or_, select, text
+from sqlalchemy import case, delete, func, or_, select, text
 from sqlalchemy.orm import Session
 
-from app.models import Transaction, TransactionType, Wallet, WalletType
+from app.models import (
+    ContactInvitation,
+    Transaction,
+    TransactionType,
+    Wallet,
+    WalletType,
+)
 from app.services import scoping
 
 
@@ -107,6 +113,11 @@ def freeze_wallet(session: Session, wallet: Wallet) -> Wallet:
             "Only a Wallet with balance exactly €0.00 can be frozen"
         )
     locked.frozen = True
+    # A Frozen Contact Wallet cannot be invited from (issue #155): the
+    # invitation it had out is revoked with the freeze, and stays so.
+    session.execute(
+        delete(ContactInvitation).where(ContactInvitation.wallet_id == locked.id)
+    )
     session.commit()
     session.refresh(locked)
     return locked
