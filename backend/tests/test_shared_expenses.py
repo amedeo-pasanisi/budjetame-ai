@@ -236,7 +236,9 @@ async def test_a_category_of_the_wrong_type_writes_nothing(client: AsyncClient) 
         client, ame, wallet_id=paying, category_id=salary, contact_wallet_ids=[chicca]
     )
 
-    assert response.status_code == 422
+    # The ledger's own rule names itself too, so the form says it in the
+    # user's Language (issue #152).
+    assert _rule(response) == (422, "transaction.category_type", {})
     assert await wallet_balance(client, ame, paying) == "500.00"
 
 

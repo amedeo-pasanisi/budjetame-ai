@@ -36,11 +36,15 @@ from app.models import (
 )
 from app.services.occurrences import timeline_for
 from app.services.recurring import Definition, kind_of
+from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
 
 
-class TransactionRuleError(Exception):
-    """A CONTEXT.md rule rejects the write; maps to 422 with the message."""
+class TransactionRuleError(RuleError):
+    """A CONTEXT.md rule rejects the write; maps to 422 with the message.
+    Each rule names itself with a code (issue #152): a Shared Expense, a
+    bundle Approve or a proposed change can meet any of them, and those
+    screens say every refusal from the catalog in the user's Language."""
 
 
 def _pin_for(
@@ -59,15 +63,19 @@ def _pin_for(
         session, definition, exclude_transaction_id=exclude_transaction_id
     ).oldest_unpaid()
     if pin is None:
-        raise TransactionRuleError(_frozen_link_message(definition))
+        raise _frozen_link_error(definition)
     return pin
 
 
-def _frozen_link_message(definition: Definition) -> str:
+def _frozen_link_error(definition: Definition) -> TransactionRuleError:
     """The one rule error for a link on a frozen definition (ADR-0028): a
     frozen Recurring Cost or Recurring Income is read-only and generates
     no Occurrence a link could pay."""
-    return f"A frozen recurring {kind_of(definition).noun} cannot accept new links"
+    noun = kind_of(definition).noun
+    return TransactionRuleError(
+        f"A frozen recurring {noun} cannot accept new links",
+        code=f"transaction.frozen_recurring_{noun}",
+    )
 
 
 def _check_pin_free(
@@ -81,13 +89,14 @@ def _check_pin_free(
     Transaction pins that date — the restored row's own id excluded, in
     case it somehow lingers."""
     if definition.frozen:
-        raise TransactionRuleError(_frozen_link_message(definition))
+        raise _frozen_link_error(definition)
     if occurrence_date is None:
         return
     timeline = timeline_for(session, definition, exclude_transaction_id=transaction_id)
     if timeline.is_paid(DateObj.fromisoformat(occurrence_date)):
         raise TransactionRuleError(
-            "This Occurrence was already paid by another Transaction"
+            "This Occurrence was already paid by another Transaction",
+            code="transaction.occurrence_paid",
         )
 
 
@@ -96,7 +105,7 @@ def _ensure_wallet_writable(wallet: Wallet) -> None:
     created on it and its existing Transactions can neither be edited nor
     deleted."""
     if wallet.frozen:
-        raise TransactionRuleError("Frozen Wallets are read-only")
+        raise TransactionRuleError("Frozen Wallets are read-only", code="wallet.frozen")
 
 
 def _locked_wallet(session: Session, wallet_id: int) -> Wallet:
@@ -129,7 +138,10 @@ def _transfer_legs(transaction: Transaction) -> tuple[int, int]:
     """The Source and Destination Wallet ids of a Transfer row (both are always
     set by `create_transaction`)."""
     if transaction.source_wallet_id is None or transaction.destination_wallet_id is None:
-        raise TransactionRuleError("Transfers need source and destination Wallets")
+        raise TransactionRuleError(
+            "Transfers need source and destination Wallets",
+            code="transaction.transfer_wallets",
+        )
     return transaction.source_wallet_id, transaction.destination_wallet_id
 
 
@@ -171,11 +183,13 @@ def _check_transfer_cost_link_legs(source: Wallet, destination: Wallet) -> None:
     if destination.type != WalletType.CONTACT.value:
         raise TransactionRuleError(
             "A Transfer may carry a Recurring Cost link only when its "
-            "destination is a Contact Wallet"
+            "destination is a Contact Wallet",
+            code="transaction.cost_link_destination",
         )
     if source.type == WalletType.CONTACT.value:
         raise TransactionRuleError(
-            "Transfers between two Contact Wallets never carry a recurring link"
+            "Transfers between two Contact Wallets never carry a recurring link",
+            code="transaction.contact_to_contact_link",
         )
 
 
@@ -188,11 +202,13 @@ def _check_transfer_income_link_legs(source: Wallet, destination: Wallet) -> Non
     if source.type != WalletType.CONTACT.value:
         raise TransactionRuleError(
             "A Transfer may carry a Recurring Income link only when its "
-            "source is a Contact Wallet"
+            "source is a Contact Wallet",
+            code="transaction.income_link_source",
         )
     if destination.type == WalletType.CONTACT.value:
         raise TransactionRuleError(
-            "Transfers between two Contact Wallets never carry a recurring link"
+            "Transfers between two Contact Wallets never carry a recurring link",
+            code="transaction.contact_to_contact_link",
         )
 
 
@@ -200,7 +216,8 @@ def _check_category_matches(session: Session, account_id: int, category_id: int,
     category = owned_or_raise(session, Category, account_id, category_id)
     if category.type != type:
         raise TransactionRuleError(
-            "A Category attaches only to Transactions of its Type"
+            "A Category attaches only to Transactions of its Type",
+            code="transaction.category_type",
         )
 
 
@@ -228,20 +245,27 @@ def _check_create_rules(
         TransactionType.INCOME.value,
         TransactionType.TRANSFER.value,
     ):
-        raise TransactionRuleError("Type must be expense, income, or transfer")
+        raise TransactionRuleError(
+            "Type must be expense, income, or transfer", code="transaction.type"
+        )
     if type == TransactionType.TRANSFER.value:
         if wallet_id is not None or category_id is not None:
             raise TransactionRuleError(
                 "Transfers use source and destination Wallets and never carry "
-                "a Category"
+                "a Category",
+                code="transaction.transfer_fields",
             )
         if source_wallet_id is None or destination_wallet_id is None:
-            raise TransactionRuleError("Transfers need source and destination Wallets")
+            raise TransactionRuleError(
+                "Transfers need source and destination Wallets",
+                code="transaction.transfer_wallets",
+            )
         source = owned_or_raise(session, Wallet, account_id, source_wallet_id)
         destination = owned_or_raise(session, Wallet, account_id, destination_wallet_id)
         if source.id == destination.id:
             raise TransactionRuleError(
-                "Source and Destination must be different Wallets"
+                "Source and Destination must be different Wallets",
+                code="transaction.same_wallets",
             )
         for wallet in (source, destination):
             _ensure_wallet_writable(wallet)
@@ -259,20 +283,24 @@ def _check_create_rules(
                 session, RecurringCost, account_id, recurring_cost_id
             )
             if cost.frozen:
-                raise TransactionRuleError(_frozen_link_message(cost))
+                raise _frozen_link_error(cost)
         if recurring_income_id is not None:
             _check_transfer_income_link_legs(source, destination)
             income = owned_or_raise(
                 session, RecurringIncome, account_id, recurring_income_id
             )
             if income.frozen:
-                raise TransactionRuleError(_frozen_link_message(income))
+                raise _frozen_link_error(income)
         return source, destination
     if wallet_id is None:
-        raise TransactionRuleError("wallet_id is required for Expense and Income")
+        raise TransactionRuleError(
+            "wallet_id is required for Expense and Income",
+            code="transaction.wallet_required",
+        )
     if source_wallet_id is not None or destination_wallet_id is not None:
         raise TransactionRuleError(
-            "source and destination Wallets are only for Transfers"
+            "source and destination Wallets are only for Transfers",
+            code="transaction.wallets_transfer_only",
         )
     wallet = owned_or_raise(session, Wallet, account_id, wallet_id)
     _ensure_wallet_writable(wallet)
@@ -285,14 +313,16 @@ def _check_create_rules(
         and type != TransactionType.EXPENSE.value
     ):
         raise TransactionRuleError(
-            "Incomes can't be recorded on Contact Wallets"
+            "Incomes can't be recorded on Contact Wallets",
+            code="transaction.income_on_contact",
         )
     if category_id is not None:
         _check_category_matches(session, account_id, category_id, type)
     if recurring_cost_id is not None:
         if type != TransactionType.EXPENSE.value:
             raise TransactionRuleError(
-                "Only Expenses can be linked to a Recurring Cost"
+                "Only Expenses can be linked to a Recurring Cost",
+                code="transaction.cost_link_expense_only",
             )
         # Foreign or absent data is indistinguishable: owned_or_raise raises
         # NotOwned, mapped to 403 by the HTTP layer (ADR-0003).
@@ -300,11 +330,12 @@ def _check_create_rules(
             session, RecurringCost, account_id, recurring_cost_id
         )
         if cost.frozen:
-            raise TransactionRuleError(_frozen_link_message(cost))
+            raise _frozen_link_error(cost)
     if recurring_income_id is not None:
         if type != TransactionType.INCOME.value:
             raise TransactionRuleError(
-                "Only Incomes can be linked to a Recurring Income"
+                "Only Incomes can be linked to a Recurring Income",
+                code="transaction.income_link_income_only",
             )
         # Foreign or absent data is indistinguishable: owned_or_raise raises
         # NotOwned, mapped to 403 by the HTTP layer (ADR-0003).
@@ -312,7 +343,7 @@ def _check_create_rules(
             session, RecurringIncome, account_id, recurring_income_id
         )
         if income.frozen:
-            raise TransactionRuleError(_frozen_link_message(income))
+            raise _frozen_link_error(income)
     return (wallet,)
 
 
@@ -461,13 +492,18 @@ def update_transaction(
     edit carried to the other side of a mirror, or the Approve of a
     replacement, is one database transaction (issue #158)."""
     if transaction.type == TransactionType.OPENING_BALANCE.value:
-        raise TransactionRuleError("Opening Balance Transactions are read-only")
+        raise TransactionRuleError(
+            "Opening Balance Transactions are read-only",
+            code="transaction.opening_balance",
+        )
 
     _ensure_transaction_wallets_writable(session, transaction)
 
     if transaction.type == TransactionType.TRANSFER.value:
         if "category_id" in changes:
-            raise TransactionRuleError("Transfers never carry a Category")
+            raise TransactionRuleError(
+                "Transfers never carry a Category", code="transaction.transfer_category"
+            )
     elif "category_id" in changes:
         category_id = changes["category_id"]
         if category_id is not None:
@@ -510,7 +546,8 @@ def update_transaction(
                 )
         elif transaction.type != TransactionType.EXPENSE.value:
             raise TransactionRuleError(
-                "Only Expenses can be linked to a Recurring Cost"
+                "Only Expenses can be linked to a Recurring Cost",
+                code="transaction.cost_link_expense_only",
             )
         elif recurring_cost_id is None:
             # Unlinking frees the Occurrence: the row's pin is cleared.
@@ -559,7 +596,8 @@ def update_transaction(
                 )
         elif transaction.type != TransactionType.INCOME.value:
             raise TransactionRuleError(
-                "Only Incomes can be linked to a Recurring Income"
+                "Only Incomes can be linked to a Recurring Income",
+                code="transaction.income_link_income_only",
             )
         elif recurring_income_id is None:
             # Unlinking frees the Occurrence: the row's pin is cleared.
@@ -587,7 +625,8 @@ def update_transaction(
         latitude, longitude = changes.get("latitude"), changes.get("longitude")
         if (latitude is None) != (longitude is None):
             raise TransactionRuleError(
-                "latitude and longitude must be set together"
+                "latitude and longitude must be set together",
+                code="transaction.coordinates",
             )
         transaction.latitude = latitude
         transaction.longitude = longitude
@@ -613,7 +652,10 @@ def delete_transaction(
     the caller commits: a deletion carried to the other side of a mirror, or
     the Approve of a removal, is one database transaction (issue #158)."""
     if transaction.type == TransactionType.OPENING_BALANCE.value:
-        raise TransactionRuleError("Opening Balance Transactions are read-only")
+        raise TransactionRuleError(
+            "Opening Balance Transactions are read-only",
+            code="transaction.opening_balance",
+        )
     _ensure_transaction_wallets_writable(session, transaction)
     session.delete(transaction)
     if commit:
@@ -666,21 +708,30 @@ def undo_transaction(
     # Resolve and validate Wallet(s)
     if type == TransactionType.TRANSFER.value:
         if source_wallet_id is None or destination_wallet_id is None:
-            raise TransactionRuleError("Transfers need source and destination Wallets")
+            raise TransactionRuleError(
+                "Transfers need source and destination Wallets",
+                code="transaction.transfer_wallets",
+            )
         source = owned_or_raise(session, Wallet, account_id, source_wallet_id)
         destination = owned_or_raise(session, Wallet, account_id, destination_wallet_id)
         if source.id == destination.id:
             raise TransactionRuleError(
-                "Source and Destination must be different Wallets"
+                "Source and Destination must be different Wallets",
+                code="transaction.same_wallets",
             )
         for w in (source, destination):
             _ensure_wallet_writable(w)
         wallet_ids = sorted([source.id, destination.id])
     else:
         if wallet_id is None:
-            raise TransactionRuleError("wallet_id is required for Expense and Income")
+            raise TransactionRuleError(
+                "wallet_id is required for Expense and Income",
+                code="transaction.wallet_required",
+            )
         if is_share:
-            raise TransactionRuleError("Only a Transfer can be a Share")
+            raise TransactionRuleError(
+                "Only a Transfer can be a Share", code="transaction.share_transfer_only"
+            )
         wallet = owned_or_raise(session, Wallet, account_id, wallet_id)
         _ensure_wallet_writable(wallet)
         wallet_ids = [wallet.id]
@@ -711,7 +762,9 @@ def undo_transaction(
 
     # Check id not already taken
     if session.get(Transaction, transaction_id) is not None:
-        raise TransactionRuleError("Transaction id already exists")
+        raise TransactionRuleError(
+            "Transaction id already exists", code="transaction.id_taken"
+        )
 
     # Re-insert with explicit id via raw SQL
     rome_dt = from_rome_day(date)

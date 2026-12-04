@@ -238,6 +238,24 @@ describe('a correction or a removal proposed by the other person', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it("says a change the ledger refuses — a frozen Wallet — from the catalog", async () => {
+    approveChangeMock.mockRejectedValue(
+      new ApiError('Frozen Wallets are read-only', 422, 'wallet.frozen'),
+    )
+    renderWithIntl(<Harness />)
+    const block = await screen.findByRole('region', { name: 'Drafts' })
+    const [corrected] = within(block).getAllByRole('listitem')
+
+    fireEvent.click(within(corrected).getByRole('button', { name: 'Approve' }))
+
+    expect(
+      await within(block).findByText(
+        'One of the wallets involved is frozen: frozen wallets are read-only.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(block).queryByText('Frozen Wallets are read-only')).not.toBeInTheDocument()
+  })
+
   it('says it in Italian under Locale it', async () => {
     renderWithIntl(<Harness />, { locale: 'it' })
 

@@ -247,4 +247,21 @@ describe('a Shared Expense the Assistant wrote', () => {
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
+
+  it("says a line's ledger rule from the catalog in the form it opens", async () => {
+    approveMock.mockRejectedValueOnce(
+      new ApiError('A Category attaches only…', 422, 'transaction.category_type'),
+    )
+    renderWithIntl(<Harness />)
+    const { card: bundle } = await card()
+    fireEvent.change(within(bundle).getByLabelText('Paid with'), { target: { value: '1' } })
+
+    fireEvent.click(within(bundle).getByRole('button', { name: 'Approve' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByText('The category is not of this kind of transaction.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('A Category attaches only…')).not.toBeInTheDocument()
+  })
 })

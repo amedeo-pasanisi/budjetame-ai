@@ -589,6 +589,31 @@ describe('a Save the server refuses', () => {
     ).toBeInTheDocument()
   })
 
+  it("says a ledger rule a line breaks from the catalog too, in both Locales", async () => {
+    saveSharedExpenseMock.mockRejectedValue(refusal('transaction.category_type'))
+    renderForm()
+    pickSharedExpense()
+    fillAndSave()
+
+    expect(
+      await screen.findByText('The category is not of this kind of transaction.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('The English detail')).not.toBeInTheDocument()
+  })
+
+  it('says a ledger rule in Italian', async () => {
+    saveSharedExpenseMock.mockRejectedValue(refusal('transaction.category_type'))
+    renderForm({ locale: 'it' })
+    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.change(screen.getByLabelText('Importo (€)'), { target: { value: '60' } })
+    tick('Chicca')
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+
+    expect(
+      await screen.findByText('La categoria non è di questo tipo di transazione.'),
+    ).toBeInTheDocument()
+  })
+
   it('without a known code is a generic message, never the server English', async () => {
     saveSharedExpenseMock.mockRejectedValue(refusal())
     renderForm()

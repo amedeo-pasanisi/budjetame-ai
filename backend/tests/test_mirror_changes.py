@@ -368,6 +368,25 @@ async def test_only_a_correction_or_a_removal_is_approved_as_a_change(
     assert (await _approve_change(client, pair.ame, draft["id"])).status_code == 403
 
 
+async def test_a_replacement_on_a_frozen_wallet_is_refused_with_the_rules_code(
+    client: AsyncClient,
+) -> None:
+    pair = await _approved(client, "replace-frozen")
+    # Marco pays Ame back by hand, so his Contact Wallet for her is at
+    # zero and can be frozen with the twin on it.
+    await _transfer(client, pair.marco, pair.marcos_bank, pair.from_ame, amount="20.00")
+    frozen = await client.post(f"/wallets/{pair.from_ame}/freeze", headers=pair.marco)
+    assert frozen.status_code == 200, frozen.text
+    await _edit(client, pair.ame, pair.mine["id"], amount="30.00")
+    (draft,) = await _drafts(client, pair.marco)
+
+    refused = await _approve_change(client, pair.marco, draft["id"])
+
+    assert refused.status_code == 422, refused.text
+    assert (refused.json()["code"], refused.json()["params"]) == ("wallet.frozen", {})
+    assert await _drafts(client, pair.marco) == [draft]
+
+
 async def test_approving_a_replacement_changes_my_twin_in_place(
     client: AsyncClient,
 ) -> None:

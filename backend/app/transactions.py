@@ -21,6 +21,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
+from app.rule_errors import rule_violation
 from app.schemas import (
     TransactionCreate,
     TransactionDeleteOut,
@@ -489,7 +490,7 @@ def create_transaction(
             detail="Wallet, Category, Recurring Cost, or Recurring Income not found",
         )
     except transaction_service.TransactionRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
@@ -525,7 +526,7 @@ def update_transaction(
             detail="Wallet, Category, Recurring Cost, or Recurring Income not found",
         )
     except transaction_service.TransactionRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     signal.accounts(told)
     return _transaction_out(
         session,
@@ -555,7 +556,7 @@ def delete_transaction(
     try:
         mirror_service.delete_by_hand(session, transaction)
     except transaction_service.TransactionRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     signal.accounts(mirrored_to)
     return TransactionDeleteOut(warning=_delete_warning(session, account, transaction))
 
@@ -612,7 +613,7 @@ def undo_transaction(
             detail="Transaction not found",
         )
     except transaction_service.TransactionRuleError as error:
-        raise HTTPException(status_code=422, detail=str(error))
+        raise rule_violation(error) from None
     signal.accounts(mirror_service.other_side(session, transaction))
     return _transaction_out(
         session,
