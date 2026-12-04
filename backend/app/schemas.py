@@ -780,9 +780,14 @@ class TransactionOut(BaseModel):
     # the other side as the origin's owner may see it — the one fact of
     # another ledger that is exposed: `pending` while it is a Draft,
     # `approved` once it is a Transaction; null on a twin, on every other
-    # Transaction and once the Contact link is gone.
+    # Transaction and once the Contact link is gone. `change_pending`, on
+    # either half, while a correction of it waits for the other Account's
+    # Approve (issue #158). `mirror_key` is the pair's key: no screen shows
+    # it — a client only keeps it to send it back on Undo, which then
+    # restores the pair or the pending mirror.
     mirror_role: MirrorRole | None = None
     mirror_state: MirrorState | None = None
+    mirror_key: str | None = None
     is_share: bool = False
     warning: bool
     created_at: datetime
@@ -1079,7 +1084,11 @@ class TransactionUndoRequest(BaseModel):
     already paid by another Transaction in the window. `is_share` is the
     mark of a Transfer the Shared Expense form wrote (issue #153), sent
     back as it was received; a client that knows nothing of it restores a
-    Transfer typed by hand.
+    Transfer typed by hand. `mirror_key` is the key of the mirrored pair
+    the Transaction belonged to (issue #158), sent back as received: the
+    pair, or the pending mirror, comes back with it; without it the
+    Transaction returns as one nobody else sees. A key that is not
+    believably the Transaction's own is ignored.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -1105,6 +1114,7 @@ class TransactionUndoRequest(BaseModel):
         default=None, min_length=1, max_length=_MAX_PLACE_LENGTH
     )
     is_share: bool = False
+    mirror_key: str | None = Field(default=None, min_length=1, max_length=32)
 
     @field_validator("date")
     @classmethod

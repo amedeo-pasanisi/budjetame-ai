@@ -9,6 +9,27 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Correcting or deleting a mirrored Transaction reaches the other side**
+  (#158, ADR-0039). While the other person's mirror is still a Draft, an
+  edit of the amount, the date or — when it travelled — the Description
+  updates that Draft in place, and a deletion removes it. Once they
+  Approved, nothing of theirs changes: an edit of the amount or date pins
+  a correction for them ("Ame corrected this transaction…" / "Ame ha
+  corretto questa transazione…") and a deletion a removal, both without
+  Edit or Discard; Approve changes their Transaction in place — keeping
+  their Category, Geographic Location, Recurring link and Description —
+  or removes it. Either half can start a correction, a further edit
+  updates the pending one, and editing back withdraws it. Your
+  Transaction reads "Your change: pending on their side" ("La tua
+  modifica: in attesa dall'altra parte") until they Approve. Undo of a
+  deleted mirrored Transaction brings back the pair, or the pending
+  Draft; deleting one of two identical entries takes back only its own
+  mirror. Every such write signals the other Account's open app.
+  `TransactionOut` and the Undo request carry `mirror_key`; new route
+  `POST /draft-transactions/{id}/approve-change` (answers the changed
+  Transaction, or `[]` after a removal); `mirror_state` gains
+  `change_pending`; new rule codes `draft.is_change`,
+  `draft.not_a_change`.
 - **Every end of a Contact link leaves nothing dangling** (#160,
   ADR-0040): deleting a linked Contact Wallet, deleting your Account and
   a Restore each cut the link like "Cut link" does — the pending mirrored

@@ -158,6 +158,11 @@ export const enMessages = {
   'transactions.mirror.twin': 'Mirror of their transaction',
   'rule.draft.no_discard': 'A draft that came from another person cannot be discarded: ask them to correct or delete what they entered.',
   'rule.draft.fixed_by_mirror': 'This draft keeps its amount, date and Contact wallet: only your own wallet can be chosen.',
+  'drafts.change.replacement': '{name} corrected this transaction: Approve gives yours this amount and date, and keeps the rest.',
+  'drafts.change.removal': '{name} deleted this transaction: Approve removes yours.',
+  'transactions.mirror.change_pending': 'Your change: pending on their side',
+  'rule.draft.is_change': 'This is a correction or a removal: approve it as it stands from its card.',
+  'rule.draft.not_a_change': 'Only a correction or a removal from another person is approved as a change.',
 
   // -- Transaction form --
   'txForm.title.edit': 'Edit transaction',
@@ -844,6 +849,11 @@ export const itMessages: Record<string, string> = {
   'transactions.mirror.twin': 'Specchio di una sua transazione',
   'rule.draft.no_discard': 'Una bozza che viene da un\'altra persona non si può scartare: chiedile di correggere o eliminare ciò che ha inserito.',
   'rule.draft.fixed_by_mirror': 'Questa bozza mantiene importo, data e portafoglio Contatto: puoi scegliere solo il tuo portafoglio.',
+  'drafts.change.replacement': '{name} ha corretto questa transazione: Approva dà alla tua questo importo e questa data, e lascia il resto com\'è.',
+  'drafts.change.removal': '{name} ha eliminato questa transazione: Approva elimina la tua.',
+  'transactions.mirror.change_pending': 'La tua modifica: in attesa dall\'altra parte',
+  'rule.draft.is_change': 'Questa è una correzione o un\'eliminazione: approvala così com\'è dalla sua scheda.',
+  'rule.draft.not_a_change': 'Solo una correzione o un\'eliminazione di un\'altra persona si approva come modifica.',
 
   // -- Transaction form --
   'txForm.title.edit': 'Modifica transazione',

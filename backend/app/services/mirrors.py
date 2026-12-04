@@ -25,6 +25,20 @@ deleted, a Restore — drops the pending Drafts between the two Accounts in
 both directions and leaves every Approved Transaction as an ordinary one,
 with no code here. Nothing in this module ever writes a Transaction into
 another Account's ledger (ADR-0039).
+
+Edits, deletions and Undo (issue #158) follow the same rule in both
+directions. A mirror still pending follows its Transaction by itself: its
+amount, date and — when it carries one — Description are updated in place,
+and it goes with the Transaction. Once the two are a pair, a change of
+amount or date to either half is proposed to the other Account as a
+replacement Draft, a deletion as a removal Draft: each is the receiver's
+*own* half as it would become (or as it is, for a removal), found through
+the key in the Draft's `bundle_key`, and Approve is all the receiver can do
+with it. Approving a replacement changes that half in place, so what the
+Account set on it — Category, Geographic Location, Recurring link,
+Description — stays. A replacement points at the half it follows
+(`mirror_transaction_id`), so it goes when that half does; a removal points
+at nothing, its Transaction being gone, and hangs on the link alone.
 """
 
 from dataclasses import dataclass
@@ -37,6 +51,7 @@ from sqlalchemy.orm import Session
 
 from app.dates import to_rome_day
 from app.models import (
+    DRAFT_CHANGE_PURPOSES,
     DraftOrigin,
     DraftPurpose,
     DraftTransaction,
@@ -50,7 +65,12 @@ from app.models import (
 )
 from app.services import bundle_keys
 from app.services import contact_links as contact_link_service
-from app.services.transactions import create_transaction
+from app.services.transactions import (
+    create_transaction,
+    delete_transaction,
+    undo_transaction,
+    update_transaction,
+)
 
 
 # The field of a mirrored Draft that holds the receiver's Contact Wallet for
@@ -120,11 +140,15 @@ def _other_slot(slot: MirrorWalletField) -> MirrorWalletField:
     )
 
 
-def propose(session: Session, transaction: Transaction) -> None:
+def propose(
+    session: Session, transaction: Transaction, *, key: str | None = None
+) -> None:
     """Propose the mirror of a Transaction its Account has just recorded,
     if it is on a Contact Wallet that carries a Contact link. A Transaction
     that already belongs to a pair is never mirrored: that is what keeps an
-    Approved mirror from being mirrored back. The caller commits."""
+    Approved mirror from being mirrored back. `key` is the key the
+    Transaction had before it was deleted, when an Undo proposes it again
+    (issue #158). The caller commits."""
     if transaction.mirror_key is not None:
         return
     shape = _shape(session, transaction)
@@ -134,7 +158,7 @@ def propose(session: Session, transaction: Transaction) -> None:
     if other is None:
         return
     session.flush()  # the Draft points at the Transaction's id
-    transaction.mirror_key = uuid4().hex
+    transaction.mirror_key = key if key is not None else uuid4().hex
     transaction.mirror_role = MirrorRole.ORIGIN.value
     transaction.mirror_link_id = other.link_id
     draft = DraftTransaction(
@@ -171,6 +195,13 @@ def is_mirror(draft: DraftTransaction) -> bool:
     return draft.origin == DraftOrigin.MIRROR.value
 
 
+def is_change(draft: DraftTransaction) -> bool:
+    """Whether a mirrored Draft proposes a change to a Transaction its
+    Account already has — a replacement or a removal (issue #158) — rather
+    than a new one."""
+    return is_mirror(draft) and draft.purpose in DRAFT_CHANGE_PURPOSES
+
+
 def contact_slot(session: Session, draft: DraftTransaction) -> _ContactSlot:
     """Which Wallet field of a mirrored Draft is the receiver's Contact
     Wallet for the person who recorded the Transaction; on a Transfer the
@@ -186,15 +217,34 @@ def contact_slot(session: Session, draft: DraftTransaction) -> _ContactSlot:
     return "destination_wallet_id"
 
 
+_ALL_OF_IT = (
+    "type",
+    "amount",
+    "date",
+    "wallet_id",
+    "source_wallet_id",
+    "destination_wallet_id",
+    "category_id",
+    "recurring_cost_id",
+    "recurring_income_id",
+    "description",
+)
+
+
 def fixed_fields(session: Session, draft: DraftTransaction) -> tuple[str, ...]:
     """What the receiver of a mirrored Draft cannot change: it is a
     Transfer of that amount on that day with that person. The Wallet of
     their own, the Description and the Recurring link are theirs. A Share
     (issue #157) is an Expense of that amount on that day on the Contact
-    Wallet; its Category is theirs."""
+    Wallet; its Category is theirs. A replacement or a removal is the
+    receiver's own Transaction, changed or removed: there is nothing to
+    complete on it (issue #158)."""
+    if is_change(draft):
+        return _ALL_OF_IT
     slot = contact_slot(session, draft)
     fixed = ("type", "amount", "date", "wallet_id")
     return fixed if slot in fixed else (*fixed, slot)
+
 
 
 @dataclass(frozen=True)
@@ -203,7 +253,8 @@ class MirrorView:
     recorded the Transaction it mirrors — the name the receiver knows them
     under, never an Account (ADR-0040) — and which of its two Wallet fields
     is the receiver's own to pick: none on a Share, an Expense on the
-    Contact Wallet (issue #157)."""
+    Contact Wallet (issue #157), and none on a replacement or a removal,
+    which is Approved as it stands (issue #158)."""
 
     recorded_by: str | None
     own_wallet_field: MirrorWalletField | None
@@ -226,7 +277,9 @@ def views(session: Session, drafts: list[DraftTransaction]) -> dict[int, MirrorV
         slot = contact_slot(session, draft)
         found[draft.id] = MirrorView(
             recorded_by=other.name if other is not None else None,
-            own_wallet_field=None if slot == "wallet_id" else _other_slot(slot),
+            own_wallet_field=(
+                None if is_change(draft) or slot == "wallet_id" else _other_slot(slot)
+            ),
         )
     return found
 
@@ -241,36 +294,45 @@ def approve(draft: DraftTransaction, twin: Transaction) -> None:
     twin.mirror_link_id = draft.contact_link_id
 
 
-def state_of(session: Session, transaction: Transaction) -> MirrorState | None:
-    """What an Account may see of the other side of a Transaction it
-    recorded on a linked Contact Wallet: whether it is still a Draft
-    (`pending`) or a Transaction (`approved`). None for every other
-    Transaction, for a twin, and once the link is gone."""
-    if (
-        transaction.mirror_key is None
-        or transaction.mirror_link_id is None
-        or transaction.mirror_role != MirrorRole.ORIGIN.value
-    ):
+def role_of(transaction: Transaction) -> MirrorRole | None:
+    """Which half of a live pair a Transaction is. Once the link is gone
+    (cut, a Contact Wallet or an Account deleted, a Restore) it is an
+    ordinary Transaction again (issues #158/#160): it keeps its key, so it
+    is never mirrored anew, but it no longer reads as a half of anything."""
+    if transaction.mirror_role is None or transaction.mirror_link_id is None:
         return None
-    pending = session.scalar(
-        select(DraftTransaction.id)
-        .where(
-            DraftTransaction.mirror_transaction_id == transaction.id,
-            DraftTransaction.purpose == DraftPurpose.NEW.value,
+    return MirrorRole(transaction.mirror_role)
+
+
+def key_of(transaction: Transaction) -> str | None:
+    """The key a client keeps to send back on Undo (issue #158): only a
+    half of a live pair has one to give."""
+    return transaction.mirror_key if transaction.mirror_link_id is not None else None
+
+
+def state_of(session: Session, transaction: Transaction) -> MirrorState | None:
+    """What an Account may see of the other side of a mirrored Transaction.
+    On either half: `change_pending` while a change it made to the amount
+    or date waits for the other Account's Approve (issue #158). On the one
+    it recorded: whether the other side is still a Draft (`pending`) or a
+    Transaction (`approved`). None for every other Transaction, for a twin
+    with nothing waiting, and once the link is gone."""
+    if transaction.mirror_key is None or transaction.mirror_link_id is None:
+        return None
+    waiting = set(
+        session.scalars(
+            select(DraftTransaction.purpose).where(
+                DraftTransaction.mirror_transaction_id == transaction.id
+            )
         )
-        .limit(1)
     )
-    if pending is not None:
+    if DraftPurpose.REPLACEMENT.value in waiting:
+        return "change_pending"
+    if transaction.mirror_role != MirrorRole.ORIGIN.value:
+        return None
+    if DraftPurpose.NEW.value in waiting:
         return "pending"
-    twin = session.scalar(
-        select(Transaction.id)
-        .where(
-            Transaction.mirror_key == transaction.mirror_key,
-            Transaction.account_id != transaction.account_id,
-        )
-        .limit(1)
-    )
-    return "approved" if twin is not None else None
+    return "approved" if _other_half(session, transaction) is not None else None
 
 
 def other_side(session: Session, transaction: Transaction) -> set[int]:
@@ -292,3 +354,369 @@ def other_side(session: Session, transaction: Transaction) -> set[int]:
         )
     )
     return {*pending, *halves}
+
+
+def proposer_of(session: Session, draft: DraftTransaction) -> set[int]:
+    """The Account across the link a mirrored Draft came over: the one
+    that sees its side change when this one Approves it. Empty for any
+    other Draft and once the link is gone."""
+    if not is_mirror(draft):
+        return set()
+    wallet = contact_link_service.wallet_on(
+        session, draft.contact_link_id, draft.account_id
+    )
+    other = (
+        contact_link_service.counterpart(session, wallet) if wallet is not None else None
+    )
+    return {other.account_id} if other is not None else set()
+
+
+# --- Edits, deletions and Undo (issue #158) -----------------------------------
+
+
+def _key_of(draft: DraftTransaction) -> str:
+    """The key of the pair a mirrored Draft is about."""
+    key = bundle_keys.mirror_key_of(draft.bundle_key)
+    assert key is not None  # every mirrored Draft carries its pair's key
+    return key
+
+
+def _own_half(session: Session, draft: DraftTransaction) -> Transaction | None:
+    """The Transaction of the Draft's own Account that a replacement or a
+    removal is about: its half of the pair. None once it is gone."""
+    return session.scalar(
+        select(Transaction)
+        .where(
+            Transaction.account_id == draft.account_id,
+            Transaction.mirror_key == _key_of(draft),
+        )
+        .order_by(Transaction.id)
+        .limit(1)
+    )
+
+
+def _other_half(session: Session, transaction: Transaction) -> Transaction | None:
+    """The other half of a Transaction's pair, in the other Account's
+    ledger; None while the mirror is still a Draft, and once it is gone."""
+    if transaction.mirror_key is None:
+        return None
+    return session.scalar(
+        select(Transaction)
+        .where(
+            Transaction.mirror_key == transaction.mirror_key,
+            Transaction.account_id != transaction.account_id,
+        )
+        .order_by(Transaction.id)
+        .limit(1)
+    )
+
+
+def _changes_waiting(
+    session: Session, account_id: int, key: str, purpose: DraftPurpose | None = None
+) -> list[DraftTransaction]:
+    """The replacement and removal Drafts an Account holds for one pair."""
+    stmt = select(DraftTransaction).where(
+        DraftTransaction.account_id == account_id,
+        DraftTransaction.origin == DraftOrigin.MIRROR.value,
+        DraftTransaction.bundle_key == bundle_keys.of_mirror(key),
+        DraftTransaction.purpose.in_(
+            DRAFT_CHANGE_PURPOSES if purpose is None else (purpose.value,)
+        ),
+    )
+    return list(session.scalars(stmt.order_by(DraftTransaction.id)))
+
+
+def _day(transaction: Transaction) -> DateObj:
+    return DateObj.fromisoformat(to_rome_day(transaction.date))
+
+
+def _change_draft(
+    target: Transaction,
+    purpose: DraftPurpose,
+    *,
+    amount: Any,
+    day: DateObj,
+    follows: Transaction | None,
+    link_id: int,
+) -> DraftTransaction:
+    """A Draft proposing a change to `target`, in its own Account: the
+    Transaction as that Account has it — its Wallets, Category and
+    Description never left its ledger — with the amount and date the other
+    half now has, or, for a removal, its own."""
+    assert target.mirror_key is not None
+    return DraftTransaction(
+        account_id=target.account_id,
+        type=target.type,
+        amount=amount,
+        date=day,
+        wallet_id=target.wallet_id,
+        source_wallet_id=target.source_wallet_id,
+        destination_wallet_id=target.destination_wallet_id,
+        category_id=target.category_id,
+        recurring_cost_id=target.recurring_cost_id,
+        recurring_income_id=target.recurring_income_id,
+        description=target.description,
+        origin=DraftOrigin.MIRROR.value,
+        purpose=purpose.value,
+        bundle_key=bundle_keys.of_mirror(target.mirror_key),
+        mirror_transaction_id=follows.id if follows is not None else None,
+        contact_link_id=link_id,
+    )
+
+
+def _follow_pending(
+    session: Session, transaction: Transaction, *, moved: bool, described: bool
+) -> bool:
+    """Bring what is still pending about a Transaction with no other half
+    in line with it: the mirror not yet Approved — amount, date and, when
+    its shape carries one, the Description — and a removal proposed to
+    this very Account, which keeps saying what it would remove."""
+    shape = _shape(session, transaction)
+    carries_description = shape is not None and shape.with_description
+    if not moved and not (described and carries_description):
+        return False
+    touched = False
+    for draft in session.scalars(
+        select(DraftTransaction).where(
+            DraftTransaction.mirror_transaction_id == transaction.id,
+            DraftTransaction.purpose == DraftPurpose.NEW.value,
+        )
+    ):
+        draft.amount = transaction.amount
+        draft.date = _day(transaction)
+        if carries_description:
+            draft.description = transaction.description
+        touched = True
+    if moved:
+        assert transaction.mirror_key is not None
+        for draft in _changes_waiting(
+            session, transaction.account_id, transaction.mirror_key, DraftPurpose.REMOVAL
+        ):
+            draft.amount = transaction.amount
+            draft.date = _day(transaction)
+    return touched
+
+
+def follow_edit(
+    session: Session, transaction: Transaction, *, moved: bool, described: bool
+) -> bool:
+    """Carry an edit of a mirrored Transaction to the other side (issue
+    #158): `moved` when its amount or date changed, `described` when its
+    Description did. A mirror still pending is updated in place. In a pair
+    the other Account is proposed a replacement of its half — one Draft,
+    updated by a further edit and withdrawn when the two halves agree
+    again; its half is never touched, and a Description alone is not
+    proposed (the half keeps its own). Answers whether anything on the
+    other side changed. The caller commits."""
+    if transaction.mirror_key is None or transaction.mirror_link_id is None:
+        return False
+    key = transaction.mirror_key
+    other = _other_half(session, transaction)
+    if other is None:
+        return _follow_pending(session, transaction, moved=moved, described=described)
+    if not moved or other.mirror_link_id is None:
+        return False
+    theirs = _changes_waiting(session, other.account_id, key, DraftPurpose.REPLACEMENT)
+    if other.amount == transaction.amount and _day(other) == _day(transaction):
+        # The two halves agree: nothing is left to propose either way.
+        stale = theirs + _changes_waiting(
+            session, transaction.account_id, key, DraftPurpose.REPLACEMENT
+        )
+        for draft in stale:
+            session.delete(draft)
+        return bool(stale)
+    if theirs:
+        for draft in theirs:
+            draft.amount = transaction.amount
+            draft.date = _day(transaction)
+        return True
+    session.add(
+        _change_draft(
+            other,
+            DraftPurpose.REPLACEMENT,
+            amount=transaction.amount,
+            day=_day(transaction),
+            follows=transaction,
+            link_id=transaction.mirror_link_id,
+        )
+    )
+    return True
+
+
+def follow_delete(session: Session, transaction: Transaction) -> None:
+    """Carry the deletion of a mirrored Transaction to the other side
+    (issue #158), before it is deleted. A mirror still pending, and a
+    replacement that followed it, go with it by themselves (ON DELETE
+    CASCADE). In a pair the other Account is proposed the removal of its
+    half — only that half: a duplicate of the same expense is another pair
+    under another key — which stays until it Approves. What was proposed to
+    this Account about the Transaction has nothing left to change. The
+    caller deletes and commits."""
+    if transaction.mirror_key is None:
+        return
+    for draft in _changes_waiting(session, transaction.account_id, transaction.mirror_key):
+        session.delete(draft)
+    if transaction.mirror_link_id is None:
+        return
+    other = _other_half(session, transaction)
+    if other is None or other.mirror_link_id is None:
+        return
+    session.add(
+        _change_draft(
+            other,
+            DraftPurpose.REMOVAL,
+            amount=other.amount,
+            day=_day(other),
+            follows=None,
+            link_id=transaction.mirror_link_id,
+        )
+    )
+
+
+def edit_by_hand(
+    session: Session, account_id: int, transaction: Transaction, *, changes: dict
+) -> tuple[Transaction, set[int]]:
+    """Apply an edit from the Transaction form — the ledger's own rules —
+    and carry it to the other side, in one database transaction. Answers
+    the Transaction and the Accounts that saw something change (issue
+    #159): none when nothing that travels did."""
+    before = (transaction.amount, transaction.date, transaction.description)
+    try:
+        update_transaction(session, account_id, transaction, changes=changes, commit=False)
+        touched = follow_edit(
+            session,
+            transaction,
+            moved=(transaction.amount, transaction.date) != before[:2],
+            described=transaction.description != before[2],
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    session.refresh(transaction)
+    return transaction, other_side(session, transaction) if touched else set()
+
+
+def delete_by_hand(session: Session, transaction: Transaction) -> None:
+    """Delete a Transaction from the ledger and carry the deletion to the
+    other side of its mirror, in one database transaction."""
+    try:
+        follow_delete(session, transaction)
+        delete_transaction(session, transaction, commit=False)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def _restore_tie(session: Session, transaction: Transaction, key: str) -> None:
+    """Give a Transaction an Undo has just re-inserted its place in the
+    mirror back (issue #158). The other half still there: the two are a
+    pair again, and the removal proposed to the other Account is withdrawn.
+    No other half — the mirror was still pending, or the removal was
+    already Approved: it is proposed again, as when it was first recorded.
+    A key that is not believably its own — the Account already has a
+    Transaction with it, its other half is not across this Contact
+    Wallet's link, or the Transaction is not on a linked Contact Wallet at
+    all — is ignored."""
+    shape = _shape(session, transaction)
+    if shape is None:
+        return
+    link = contact_link_service.counterpart(session, shape.wallet)
+    if link is None:
+        return
+    taken = session.scalar(
+        select(Transaction.id)
+        .where(
+            Transaction.account_id == transaction.account_id,
+            Transaction.mirror_key == key,
+            Transaction.id != transaction.id,
+        )
+        .limit(1)
+    )
+    if taken is not None:
+        return
+    other = session.scalar(
+        select(Transaction)
+        .where(
+            Transaction.mirror_key == key,
+            Transaction.account_id != transaction.account_id,
+        )
+        .order_by(Transaction.id)
+        .limit(1)
+    )
+    if other is None:
+        propose(session, transaction, key=key)
+        return
+    if other.account_id != link.account_id or other.mirror_link_id != link.link_id:
+        return
+    transaction.mirror_key = key
+    transaction.mirror_role = (
+        MirrorRole.TWIN.value
+        if other.mirror_role == MirrorRole.ORIGIN.value
+        else MirrorRole.ORIGIN.value
+    )
+    transaction.mirror_link_id = link.link_id
+    for draft in _changes_waiting(session, other.account_id, key, DraftPurpose.REMOVAL):
+        session.delete(draft)
+    # Edited on the other side while this one was away: say so.
+    follow_edit(session, transaction, moved=True, described=False)
+
+
+def undo_by_hand(
+    session: Session, account_id: int, *, mirror_key: str | None, **fields: Any
+) -> Transaction:
+    """Undo the deletion of a Transaction (ADR-0031) and, when it was
+    mirrored, restore the pair or the pending mirror, in one database
+    transaction. `mirror_key` is the key the deleted Transaction carried,
+    sent back by the client with the rest of the row."""
+    try:
+        transaction = undo_transaction(session, account_id, commit=False, **fields)
+        if mirror_key is not None:
+            _restore_tie(session, transaction, mirror_key)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    session.refresh(transaction)
+    return transaction
+
+
+def apply_change(
+    session: Session, account_id: int, draft: DraftTransaction
+) -> Transaction | None:
+    """Apply a replacement or a removal proposed for the Account's half of
+    a pair (issue #158), as part of the Approve that removes the Draft. A
+    replacement gives the half the proposed amount and date and keeps
+    everything else the Account has on it — Category, Geographic Location,
+    Recurring link, Description: it is the same Transaction; a removal
+    deletes it. Both under the ledger's own rules (a frozen Wallet
+    refuses). Answers the Transaction that changed, or None. The caller
+    deletes the Draft and commits."""
+    key = _key_of(draft)
+    target = _own_half(session, draft)
+    changed: Transaction | None = None
+    if target is not None and draft.purpose == DraftPurpose.REMOVAL.value:
+        delete_transaction(session, target, commit=False)
+    elif target is not None:
+        assert draft.amount is not None and draft.date is not None
+        update_transaction(
+            session,
+            account_id,
+            target,
+            changes={"amount": draft.amount, "date": draft.date.isoformat()},
+            commit=False,
+        )
+        changed = target
+        # The halves agree now: what this Account had proposed the other
+        # way round is settled too.
+        other = _other_half(session, target)
+        if other is not None:
+            for stale in _changes_waiting(
+                session, other.account_id, key, DraftPurpose.REPLACEMENT
+            ):
+                session.delete(stale)
+    for waiting in _changes_waiting(session, account_id, key):
+        if waiting.id != draft.id:
+            session.delete(waiting)
+    return changed

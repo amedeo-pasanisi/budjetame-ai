@@ -124,6 +124,25 @@ export async function approveDraftTransaction(
   return (await response.json()) as Transaction
 }
 
+/** Approve a replacement or a removal (issue #158): another person
+ * corrected or deleted their half of a mirrored pair, and mine is changed
+ * in place — keeping my Category, Geographic Location, Recurring link and
+ * Description — or removed. Resolves to the changed Transaction, or to
+ * nothing after a removal. A refusal (a frozen Wallet) is a 422 whose
+ * code, when it has one, says which rule. */
+export async function approveDraftChange(
+  token: string,
+  draftId: number,
+): Promise<Transaction[]> {
+  const response = await request(`/draft-transactions/${draftId}/approve-change`, {
+    method: 'POST',
+    token,
+    errorMessage: 'Could not approve draft transaction',
+    readDetail: true,
+  })
+  return (await response.json()) as Transaction[]
+}
+
 /** Discard (ADR-0036): the Draft is removed, nothing is created, nothing
  * it referred to changes, and there is no Undo. */
 export async function discardDraftTransaction(token: string, draftId: number): Promise<void> {

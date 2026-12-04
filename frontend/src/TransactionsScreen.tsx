@@ -3,6 +3,7 @@ import { useIntl } from 'react-intl'
 
 import {
   PAGE_LIMIT,
+  approveDraftChange,
   approveDraftTransaction,
   discardDraftTransaction,
   exportTransactions,
@@ -29,7 +30,7 @@ import { useDataVersion, getDataVersion } from './api/dataVersion'
 import type { LedgerFilterRequest } from './App'
 import { CategoryModal } from './CategoryModal'
 import { DraftTransactionsBlock } from './DraftTransactionsBlock'
-import { draftIsMirror, draftOwnTransferLeg } from './draftTransactions'
+import { draftIsChange, draftIsMirror, draftOwnTransferLeg } from './draftTransactions'
 import { ImportScreen } from './ImportScreen'
 import type { ImportDraftController } from './importDraft'
 import { RecurringDefinitionModal } from './RecurringDefinitionModal'
@@ -747,6 +748,10 @@ export function TransactionsScreen({
   // a Draft that is gone goes here too.
   const handleApproveDraft = (draft: DraftTransaction) => {
     setDraftError(null)
+    if (draftIsChange(draft)) {
+      handleApproveChange(draft)
+      return
+    }
     approveDraftTransaction(token, draft.id)
       .then((transaction) => handleApproved(draft, transaction))
       .catch((error: unknown) => {
@@ -775,6 +780,28 @@ export function TransactionsScreen({
           return
         }
         setDraftError(formatMessage({ id: 'drafts.error.approve' }))
+        reload()
+      })
+  }
+
+  // A replacement or a removal (issue #158) is Approved as it stands: it
+  // changes or removes a Transaction I already have, so there is no form
+  // to open. The row goes and the ledger reloads; a refusal (a frozen
+  // Wallet) is said under the block, by its rule code when it has one,
+  // and the refetch puts back whatever is still pending.
+  const handleApproveChange = (draft: DraftTransaction) => {
+    approveDraftChange(token, draft.id)
+      .then((changed) => {
+        setDrafts((current) => current.filter((d) => d.id !== draft.id))
+        reload()
+        setSavedWarning(
+          changed.some((t) => t.warning)
+            ? formatMessage({ id: 'transactions.warning.negativeCash' })
+            : null,
+        )
+      })
+      .catch((error: unknown) => {
+        setDraftError(ruleErrorMessage(intl, error, formatMessage({ id: 'drafts.error.approve' })))
         reload()
       })
   }
@@ -1257,6 +1284,13 @@ export function TransactionsScreen({
                         {transaction.mirror_role === 'twin' && (
                           <span className="block truncate text-xs text-indigo-700">
                             {formatMessage({ id: 'transactions.mirror.twin' })}
+                          </span>
+                        )}
+                        {/* On either half, a correction of mine the other
+                        person has not Approved yet (issue #158). */}
+                        {transaction.mirror_state === 'change_pending' && (
+                          <span className="block truncate text-xs text-amber-700">
+                            {formatMessage({ id: 'transactions.mirror.change_pending' })}
                           </span>
                         )}
                       </span>

@@ -322,6 +322,11 @@ SIGNALLING: set[tuple[str, str]] = {
     ("DELETE", "/transactions/{transaction_id}"),
     ("POST", "/draft-transactions/{draft_id}/approve"),
     ("POST", "/draft-transactions/bundles/{bundle_key}/approve"),
+    # Edits, deletions and Undo (issue #158): cases at the bottom of
+    # test_mirror_changes.py.
+    ("PATCH", "/transactions/{transaction_id}"),
+    ("POST", "/transactions/undo"),
+    ("POST", "/draft-transactions/{draft_id}/approve-change"),
     # The other ends of a link (issue #160): cases in test_link_ends.py.
     ("DELETE", "/wallets/{wallet_id}"),
     ("DELETE", "/auth/me"),
@@ -368,9 +373,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/recurring-incomes/{definition_id}/freeze"),
     ("PUT", "/recurring-incomes/{definition_id}/occurrences/{occurrence_date}"),
     ("POST", "/recurring-incomes/{definition_id}/unfreeze"),
-    # #158 moves these two once an edit or an Undo reaches the other side.
-    ("POST", "/transactions/undo"),
-    ("PATCH", "/transactions/{transaction_id}"),
     ("POST", "/wallets"),
     ("POST", "/wallets/undo"),
     ("PATCH", "/wallets/{wallet_id}"),

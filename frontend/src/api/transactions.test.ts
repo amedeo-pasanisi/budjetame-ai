@@ -198,4 +198,16 @@ describe('undoTransaction', () => {
   it('restores a Transaction that never carried the mark as one typed by hand', async () => {
     expect(await undoBody({})).toMatchObject({ is_share: false })
   })
+
+  it('sends back the key of the mirrored pair, so the pair comes back (issue #158)', async () => {
+    expect(await undoBody({ mirror_key: 'abc123' })).toMatchObject({ mirror_key: 'abc123' })
+    requestMock.mockClear()
+    expect(await undoBody({})).toMatchObject({ mirror_key: null })
+  })
+
+  it('never sends the read-only mirror fields back', async () => {
+    const body = await undoBody({ mirror_role: 'origin', mirror_state: 'approved' })
+    expect(body).not.toHaveProperty('mirror_role')
+    expect(body).not.toHaveProperty('mirror_state')
+  })
 })
