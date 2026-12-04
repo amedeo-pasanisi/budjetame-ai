@@ -36,18 +36,33 @@ export function draftOwnTransferLeg(draft: DraftTransaction): 'source' | 'destin
   return null
 }
 
+/** True when the Draft proposes a change to a Transaction of a mirrored
+ * pair the Account already has (issue #147): the other person edited or
+ * deleted their half. It is the Account's own Transaction as it would
+ * become, or as it is before going: Approve only, nothing to pick. */
+export function draftIsMirrorChange(draft: DraftTransaction): boolean {
+  return (
+    draftIsMirror(draft) && (draft.purpose === 'replacement' || draft.purpose === 'removal')
+  )
+}
+
 /** One entry of the Drafts block: a Draft on its own (`bundleKey` null),
  * or the bundle of Drafts one Shared Expense means for the Account. */
 export type DraftItem = { bundleKey: string | null; drafts: DraftTransaction[] }
 
 /** The Drafts as the block shows them (issue #142, ADR-0039): the Drafts
  * of one Shared Expense gathered into one bundle, placed where its first
- * line stands, the lines in the order given; every other Draft alone. */
+ * line stands, the lines in the order given; every other Draft alone. A
+ * replacement or a removal of a mirrored Transaction is a bundle of one
+ * (issue #147): Approved from its card like any correction. */
 export function draftItems(drafts: DraftTransaction[]): DraftItem[] {
   const items: DraftItem[] = []
   const bundles = new Map<string, DraftItem>()
   for (const draft of drafts) {
-    const key = draft.origin === 'shared_expense' ? (draft.bundle_key ?? null) : null
+    const key =
+      draft.origin === 'shared_expense' || draftIsMirrorChange(draft)
+        ? (draft.bundle_key ?? null)
+        : null
     if (key === null) {
       items.push({ bundleKey: null, drafts: [draft] })
       continue

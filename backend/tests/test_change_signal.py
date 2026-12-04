@@ -777,6 +777,92 @@ async def test_deleting_a_mirrored_transaction_signals_the_account_it_was_propos
     assert notifier.take() == []
 
 
+async def test_editing_and_undoing_a_mirrored_transaction_signal_the_other_account(
+    recorded: tuple[AsyncClient, RecordingNotifier],
+) -> None:
+    """A new amount reaches the other Account's Draft, or is proposed to it
+    as a replacement; an undone deletion gives it its Draft back, or takes
+    the removal away (issue #147). What does not travel tells nobody."""
+    client, notifier = recorded
+    group, ame, bea, _cleo = await _group_of_three(client)
+    bank = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    bea_bank = await _wallet(client, bea, f"Signal conto {next(_UNIQUE)}")
+    mirrored = await _pay(client, ame, bank, _member(group, "Bea")["wallet_id"])
+    other = await _wallet(client, ame, f"Signal conto {next(_UNIQUE)}")
+    private = await _pay(client, ame, bank, other)
+    notifier.take()
+
+    async def edit(who: Person, transaction: dict, **changes: object) -> None:
+        response = await client.patch(
+            f"/transactions/{transaction['id']}", json=changes, headers=who.auth
+        )
+        assert response.status_code == 200, response.text
+
+    async def undo(who: Person, transaction: dict) -> None:
+        keep = set(transaction) - {
+            "shared_expense_id",
+            "locked_by_shared_expense",
+            "mirror_role",
+            "mirror_state",
+            "warning",
+            "created_at",
+        }
+        response = await client.post(
+            "/transactions/undo",
+            json={field: transaction[field] for field in keep},
+            headers=who.auth,
+        )
+        assert response.status_code == 201, response.text
+
+    # Still pending on Bea's side.
+    await edit(ame, mirrored, description="Dinner")
+    assert notifier.take() == []
+    await edit(ame, mirrored, amount="21.00")
+    assert notifier.take() == [{bea.id}]
+    await edit(ame, private, amount="21.00")
+    assert notifier.take() == []
+    await client.delete(f"/transactions/{mirrored['id']}", headers=ame.auth)
+    notifier.take()
+    await undo(ame, {**mirrored, "amount": "21.00"})
+    assert notifier.take() == [{bea.id}]
+
+    # A pair: Bea Approves, then each change is proposed.
+    (draft,) = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    approved = await client.post(
+        f"/draft-transactions/{draft['id']}/approve",
+        json={
+            "type": "transfer",
+            "amount": "21.00",
+            "date": "2026-03-02",
+            "source_wallet_id": draft["source_wallet_id"],
+            "destination_wallet_id": bea_bank,
+        },
+        headers=bea.auth,
+    )
+    assert approved.status_code == 201, approved.text
+    twin = approved.json()
+    notifier.take()
+
+    await edit(ame, mirrored, amount="22.00")
+    assert notifier.take() == [{bea.id}]
+    (replacement,) = (await client.get("/draft-transactions", headers=bea.auth)).json()
+    settled = await client.post(
+        "/draft-transactions/approve-bundle",
+        json={"bundle_key": replacement["bundle_key"]},
+        headers=bea.auth,
+    )
+    assert settled.status_code == 201, settled.text
+    assert notifier.take() == [{ame.id}]
+
+    await edit(bea, twin, amount="23.00")
+    assert notifier.take() == [{ame.id}]
+    gone = await client.delete(f"/transactions/{twin['id']}", headers=bea.auth)
+    assert gone.status_code == 200, gone.text
+    assert notifier.take() == [{ame.id}]
+    await undo(bea, {**twin, "amount": "23.00"})
+    assert notifier.take() == [{ame.id}]
+
+
 async def test_a_restore_signals_the_accounts_holding_a_mirror_of_what_it_replaced(
     recorded: tuple[AsyncClient, RecordingNotifier],
 ) -> None:
@@ -858,9 +944,12 @@ SIGNALLING = {
     ("DELETE", "/auth/me"),
     # Only when the Transaction is mirrored to another Account (issue #146):
     # recorded on a claimed Member's Contact Wallet, deleted while its
-    # mirror is pending or Approved, or replaced by a Restore.
+    # mirror is pending or Approved, or replaced by a Restore; and when its
+    # amount or date is edited or its deletion undone (issue #147).
     ("POST", "/transactions"),
     ("DELETE", "/transactions/{transaction_id}"),
+    ("PATCH", "/transactions/{transaction_id}"),
+    ("POST", "/transactions/undo"),
     ("POST", "/backup/restore"),
 }
 
@@ -905,8 +994,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("POST", "/recurring-incomes/{definition_id}/freeze"),
     ("PUT", "/recurring-incomes/{definition_id}/occurrences/{occurrence_date}"),
     ("POST", "/recurring-incomes/{definition_id}/unfreeze"),
-    ("POST", "/transactions/undo"),
-    ("PATCH", "/transactions/{transaction_id}"),
     ("POST", "/wallets"),
     ("POST", "/wallets/undo"),
     ("DELETE", "/wallets/{wallet_id}"),

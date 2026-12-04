@@ -41,8 +41,13 @@ export type Transaction = {
   // recorded by hand that was proposed to the other Account, with
   // `mirror_state` saying whether their side is still a Draft or was
   // Approved; `twin` on the Approved mirror of a Transaction of theirs.
+  // On either half `mirror_state` is `change_pending` while a change of
+  // amount or date I made waits for their Approve (issue #147).
+  // `mirror_key` is the pair's opaque key: sent back by Undo, so that the
+  // pair or the pending mirror comes back with the Transaction.
   mirror_role?: 'origin' | 'twin' | null
-  mirror_state?: 'pending' | 'approved' | null
+  mirror_state?: 'pending' | 'approved' | 'change_pending' | null
+  mirror_key?: string | null
   warning: boolean
   created_at: string
 }
@@ -349,6 +354,8 @@ export async function undoTransaction(
       longitude: transaction.longitude,
       place_name: transaction.place_name,
       place_id: transaction.place_id,
+      // A mirrored Transaction comes back mirrored (issue #147).
+      mirror_key: transaction.mirror_key ?? null,
     },
     errorMessage: 'Could not undo transaction',
     readDetail: true,

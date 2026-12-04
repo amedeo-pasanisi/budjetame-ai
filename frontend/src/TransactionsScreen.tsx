@@ -1325,7 +1325,9 @@ export function TransactionsScreen({
                         see (issue #146, ADR-0037): whether their side of
                         what I recorded is still a Draft or was Approved;
                         and, on their Approved mirror in mine, that it is
-                        one. */}
+                        one. On either, that a change I made to its amount
+                        or date still waits for their Approve (issue
+                        #147). */}
                         {transaction.mirror_role === 'origin' &&
                           (transaction.mirror_state === 'pending' ||
                             transaction.mirror_state === 'approved') && (
@@ -1338,6 +1340,11 @@ export function TransactionsScreen({
                         {transaction.mirror_role === 'twin' && (
                           <span className="block truncate text-xs text-indigo-700">
                             {formatMessage({ id: 'transactions.mirror.twin' })}
+                          </span>
+                        )}
+                        {transaction.mirror_state === 'change_pending' && (
+                          <span className="block truncate text-xs text-amber-700">
+                            {formatMessage({ id: 'transactions.mirror.change_pending' })}
                           </span>
                         )}
                       </span>

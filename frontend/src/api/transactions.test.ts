@@ -7,8 +7,10 @@ import {
   createTransaction,
   fetchTransactions,
   PAGE_LIMIT,
+  undoTransaction,
   updateTransaction,
 } from './transactions'
+import type { Transaction } from './transactions'
 
 vi.mock('./transport', () => ({
   request: vi.fn(),
@@ -176,6 +178,33 @@ describe('updateTransaction', () => {
         method: 'PATCH',
         json: expect.objectContaining({ place_name: null, place_id: null }),
       }),
+    )
+  })
+})
+
+describe('undoTransaction', () => {
+  it('sends the key of the mirrored pair back, so the pair is restored (issue #147)', async () => {
+    requestMock.mockResolvedValue(jsonResponse(transaction))
+    const kept = { ...transaction, mirror_role: 'origin', mirror_key: 'abc123' }
+
+    await undoTransaction('token', kept as unknown as Transaction)
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/transactions/undo',
+      expect.objectContaining({
+        json: expect.objectContaining({ id: 1, mirror_key: 'abc123' }),
+      }),
+    )
+  })
+
+  it('sends no key for a Transaction that was never mirrored', async () => {
+    requestMock.mockResolvedValue(jsonResponse(transaction))
+
+    await undoTransaction('token', transaction as unknown as Transaction)
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/transactions/undo',
+      expect.objectContaining({ json: expect.objectContaining({ mirror_key: null }) }),
     )
   })
 })

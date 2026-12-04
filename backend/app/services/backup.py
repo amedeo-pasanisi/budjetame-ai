@@ -40,6 +40,7 @@ from app.models import (
     WalletType,
 )
 from app.services import groups
+from app.services import mirrors as mirror_service
 
 TRANSACTIONS_HEADER = [
     "date",
@@ -626,6 +627,10 @@ def restore_from_backup(
         session.execute(
             delete(Transaction).where(Transaction.account_id == account.id)
         )
+        # The replacements and removals other Accounts proposed for the
+        # mirrored Transactions just deleted have nothing left to change
+        # (issue #147).
+        mirror_service.forget_changes_after_restore(session, account.id)
         # 2. Skips (owned via recurring definitions)
         cost_ids = select(RecurringCost.id).where(RecurringCost.account_id == account.id)
         income_ids = select(RecurringIncome.id).where(RecurringIncome.account_id == account.id)

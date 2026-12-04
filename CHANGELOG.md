@@ -9,6 +9,27 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Groups: edits and deletions of a mirrored Transaction** (#147,
+  ADR-0039). Editing the amount or date of a Transaction you recorded on a
+  Member's Contact Wallet updates their mirrored Draft in place while it
+  is still pending, and deleting it removes that Draft. Once they Approved
+  it, nothing of theirs changes by itself: an edit reaches them as a
+  **correction** card and a deletion as a **withdrawn** card in their
+  Drafts — their own Transaction as it would become, or as it is before
+  going — with Approve and nothing else: no Discard, nothing to edit.
+  Approving a correction changes the amount and date of their Transaction
+  and keeps its Wallets, Category and Description; approving a withdrawal
+  removes it. The same holds the other way round, when they edit or delete
+  their Approved mirror. While a change of yours waits for their Approve,
+  your Transaction says "Their side: your change is pending"; editing back
+  withdraws the proposal. Undoing the deletion of a mirrored Transaction
+  restores the pair (the withdrawal proposed to the other Account is taken
+  back) or the pending mirror. A proposal still pending goes when the two
+  Accounts stop sharing a Group, with the Account that made it, and with a
+  Restore of the Account it was made to. A Transaction's Wallets cannot be
+  edited, so nothing moves a Transaction off a Contact Wallet other than
+  deleting it.
+
 - **Groups: late claim, leaving a Group, deleting an Account** (#145,
   slice of #138; ADR-0037, ADR-0039): an Account that claims a Member
   after Shared Expenses already name it receives one bundle of Draft
