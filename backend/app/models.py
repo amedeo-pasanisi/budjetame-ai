@@ -617,3 +617,29 @@ class ContactLink(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class DeletedMirror(Base):
+    """What an Undo needs to believe a mirror key (issue #152): a mirrored
+    Transaction an Account deleted, by id, the key it held and the Contact
+    link its pair ran over. Undo restores the tie only when the client
+    sends back that key for that Transaction and the Contact Wallet still
+    carries that very link; a key the server never handed out, or one from
+    under an earlier link, is ignored — mirroring starts when a link is
+    made (issues #156, #160). The row goes with the link (ON DELETE
+    CASCADE), so a later link between the same two people finds nothing,
+    and with the Undo that uses it."""
+
+    __tablename__ = "deleted_mirrors"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    # Not a foreign key: the Transaction is gone, and Undo brings it back
+    # with this same id (ADR-0031).
+    transaction_id: Mapped[int] = mapped_column(index=True)
+    mirror_key: Mapped[str] = mapped_column(String(32))
+    contact_link_id: Mapped[int] = mapped_column(
+        ForeignKey("contact_links.id", ondelete="CASCADE"), index=True
+    )

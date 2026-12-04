@@ -13,7 +13,7 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
-from account_helpers import Auth, create_category, link, register_person
+from account_helpers import Auth, accept, create_category, invite, link, register_person
 from conftest import RecordingNotifier
 from test_mirrors import (
     _approve,
@@ -775,6 +775,52 @@ async def test_an_undo_cannot_tie_a_transaction_to_a_pair_it_is_not_a_half_of(
     assert undone.status_code == 201, undone.text
     assert undone.json()["mirror_role"] is None
     assert fresh not in await _drafts(client, pair.marco)
+
+
+async def test_an_undo_after_the_link_was_cut_and_made_again_proposes_nothing(
+    client: AsyncClient,
+) -> None:
+    """Mirroring starts when a link is made (issues #156, #160): a
+    Transaction first recorded under an earlier link is never proposed
+    over a later one, Undo or not."""
+    pair = await _pending(client, "undo-relink")
+    assert (await _delete(client, pair.ame, pair.mine["id"])).status_code == 200
+    cut = await client.delete(f"/wallets/{pair.to_marco}/link", headers=pair.ame)
+    assert cut.status_code == 200, cut.text
+    token = await invite(client, pair.ame, pair.to_marco)
+    await accept(client, pair.marco, token, wallet_id=pair.from_ame)
+
+    undone = await _undo(client, pair.ame, pair.mine)
+
+    assert undone.status_code == 201, undone.text
+    assert (undone.json()["mirror_role"], undone.json()["mirror_state"]) == (None, None)
+    assert await _drafts(client, pair.marco) == []
+    # It is an ordinary Transaction now: an edit proposes nothing either.
+    await _edit(client, pair.ame, pair.mine["id"], amount="21.00")
+    assert await _drafts(client, pair.marco) == []
+
+
+async def test_an_undo_with_a_key_no_deleted_transaction_held_proposes_nothing(
+    client: AsyncClient,
+) -> None:
+    """A client can send any key: one that never belonged to this
+    Transaction on this link is ignored, even when no pair has it."""
+    ame, marco, to_marco, _from_ame = await _pair(client, "chg-undo-unused-key")
+    bank = await _bank(client, ame)
+    savings = await _bank(client, ame, "Savings")
+    private = await _transfer(client, ame, bank, savings, amount="5.00")
+    assert (await _delete(client, ame, private["id"])).status_code == 200
+
+    # Brought back onto the Contact Wallet with a made-up key.
+    forged = await _undo(
+        client,
+        ame,
+        {**private, "destination_wallet_id": to_marco, "mirror_key": "f" * 32},
+    )
+
+    assert forged.status_code == 201, forged.text
+    assert (forged.json()["mirror_role"], forged.json()["mirror_state"]) == (None, None)
+    assert await _drafts(client, marco) == []
 
 
 # --- after the link is cut ----------------------------------------------------

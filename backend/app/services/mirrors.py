@@ -46,12 +46,13 @@ from datetime import date as DateObj
 from typing import Any, Literal
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.dates import to_rome_day
 from app.models import (
     DRAFT_CHANGE_PURPOSES,
+    DeletedMirror,
     DraftOrigin,
     DraftPurpose,
     DraftTransaction,
@@ -395,15 +396,20 @@ def _own_half(session: Session, draft: DraftTransaction) -> Transaction | None:
     )
 
 
-def _other_half(session: Session, transaction: Transaction) -> Transaction | None:
+def _other_half(
+    session: Session, transaction: Transaction, *, key: str | None = None
+) -> Transaction | None:
     """The other half of a Transaction's pair, in the other Account's
-    ledger; None while the mirror is still a Draft, and once it is gone."""
-    if transaction.mirror_key is None:
+    ledger; None while the mirror is still a Draft, and once it is gone.
+    `key` stands for the Transaction's own while an Undo has yet to give
+    it back."""
+    key = key if key is not None else transaction.mirror_key
+    if key is None:
         return None
     return session.scalar(
         select(Transaction)
         .where(
-            Transaction.mirror_key == transaction.mirror_key,
+            Transaction.mirror_key == key,
             Transaction.account_id != transaction.account_id,
         )
         .order_by(Transaction.id)
@@ -579,13 +585,25 @@ def follow_delete(session: Session, transaction: Transaction) -> None:
     half — only that half: a duplicate of the same expense is another pair
     under another key — which stays until it Approves. What was proposed to
     this Account about the Transaction has nothing left to change. The
-    caller deletes and commits."""
+    caller deletes and commits. While the link lasts, the key and the link
+    are kept for an Undo to believe (`DeletedMirror`)."""
     if transaction.mirror_key is None:
         return
     for draft in _changes_waiting(session, transaction.account_id, transaction.mirror_key):
         session.delete(draft)
     if transaction.mirror_link_id is None:
         return
+    session.execute(
+        delete(DeletedMirror).where(DeletedMirror.transaction_id == transaction.id)
+    )
+    session.add(
+        DeletedMirror(
+            account_id=transaction.account_id,
+            transaction_id=transaction.id,
+            mirror_key=transaction.mirror_key,
+            contact_link_id=transaction.mirror_link_id,
+        )
+    )
     other = _other_half(session, transaction)
     if other is None or other.mirror_link_id is None:
         return
@@ -644,36 +662,29 @@ def _restore_tie(session: Session, transaction: Transaction, key: str) -> None:
     pair again, and the removal proposed to the other Account is withdrawn.
     No other half — the mirror was still pending, or the removal was
     already Approved: it is proposed again, as when it was first recorded.
-    A key that is not believably its own — the Account already has a
-    Transaction with it, its other half is not across this Contact
-    Wallet's link, or the Transaction is not on a linked Contact Wallet at
-    all — is ignored."""
+    The key is believed only when this very Transaction held it when it was
+    deleted, over the link its Contact Wallet still carries (issue #152):
+    a key the server never handed out for it, one from under an earlier
+    link, or one whose other half is not across this link is ignored — the
+    Transaction comes back an ordinary one, proposed to nobody."""
     shape = _shape(session, transaction)
     if shape is None:
         return
     link = contact_link_service.counterpart(session, shape.wallet)
     if link is None:
         return
-    taken = session.scalar(
-        select(Transaction.id)
-        .where(
-            Transaction.account_id == transaction.account_id,
-            Transaction.mirror_key == key,
-            Transaction.id != transaction.id,
+    deleted = session.scalar(
+        select(DeletedMirror).where(
+            DeletedMirror.account_id == transaction.account_id,
+            DeletedMirror.transaction_id == transaction.id,
+            DeletedMirror.mirror_key == key,
+            DeletedMirror.contact_link_id == link.link_id,
         )
-        .limit(1)
     )
-    if taken is not None:
+    if deleted is None:
         return
-    other = session.scalar(
-        select(Transaction)
-        .where(
-            Transaction.mirror_key == key,
-            Transaction.account_id != transaction.account_id,
-        )
-        .order_by(Transaction.id)
-        .limit(1)
-    )
+    session.delete(deleted)
+    other = _other_half(session, transaction, key=key)
     if other is None:
         propose(session, transaction, key=key)
         return
