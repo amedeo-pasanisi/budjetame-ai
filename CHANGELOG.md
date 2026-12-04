@@ -9,6 +9,16 @@ here and on GitHub Releases.
 
 ### Added
 
+- **Every ledger rule names itself** (#152): a refusal by a Transaction
+  rule — a Category of the wrong type, a Frozen Wallet, a Transfer's
+  legs, a recurring link — now answers `{"detail","code","params"}` like
+  the Shared Expense and Contact link rules, on every Transaction, Draft,
+  Shared Expense and bundle route. The Shared Expense form, the
+  Assistant's Shared Expense card and the Approve of a correction say it
+  from the catalog in English and Italian (`rule.transaction.*`,
+  `rule.draft.*_required`) instead of a generic message.
+  `GET /draft-transactions` rows gain `bundle_kind` (`shared_expense`,
+  `mirror` or null): what the Drafts sharing a `bundle_key` are about.
 - **The Assistant records a Shared Expense** (#161, ADR-0040). "I paid 60
   for dinner with Chicca and Marco" becomes the Draft Transactions the
   Shared Expense form would write — your Share as an Expense and a
@@ -44,7 +54,11 @@ here and on GitHub Releases.
   modifica: in attesa dall'altra parte") until they Approve. Undo of a
   deleted mirrored Transaction brings back the pair, or the pending
   Draft; deleting one of two identical entries takes back only its own
-  mirror. Every such write signals the other Account's open app.
+  mirror. Undo trusts the key it is sent only for the Transaction that
+  held it and over the link it was deleted from: after a cut and a new
+  link, or with a key the server never gave that Transaction, it comes
+  back an ordinary Transaction proposed to nobody (new table
+  `deleted_mirrors`, migration 0025). Every such write signals the other Account's open app.
   `TransactionOut` and the Undo request carry `mirror_key`; new route
   `POST /draft-transactions/{id}/approve-change` (answers the changed
   Transaction, or `[]` after a removal); `mirror_state` gains
