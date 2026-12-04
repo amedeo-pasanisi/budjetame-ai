@@ -41,6 +41,8 @@ type TransactionModalProps = {
    * form wrote. Setting it offers Shared Expense in the Type picker of a
    * new Transaction. */
   onSharedExpenseSaved?: (result: SharedExpenseResult) => void
+  /** Passed through to the form: who the Shared Expense form suggests. */
+  recentContactIds?: number[]
   /** Called with the deleted Transaction after a successful single-tap delete
    * (ADR-0031). The screen pushes it into the undo buffer. */
   onDeleted: (deleted: Transaction) => void
@@ -90,6 +92,7 @@ export function TransactionModal({
   fixedByMirror = false,
   onSaved,
   onSharedExpenseSaved,
+  recentContactIds,
   onDeleted,
   onClose,
   onAddCategory,
@@ -120,6 +123,7 @@ export function TransactionModal({
         fixedByMirror={fixedByMirror}
         onSaved={onSaved}
         onSharedExpenseSaved={onSharedExpenseSaved}
+        recentContactIds={recentContactIds}
         onDeleted={onDeleted}
         onCancel={onClose}
         onAddCategory={onAddCategory}

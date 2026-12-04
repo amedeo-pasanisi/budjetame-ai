@@ -126,3 +126,60 @@ export function sharedExpenseStart(
     typedShares: equal ? null : typedShares,
   }
 }
+
+/** The ledger fields `recentShareContacts` reads. */
+type LedgerLine = {
+  id: number
+  type: string
+  date: string
+  wallet_id: number | null
+  destination_wallet_id: number | null
+  is_share?: boolean
+}
+
+/** The Contact Wallets among `contactWallets` the user shared an expense
+ * with, the latest first, each once: the Transfer of a Share (`is_share`)
+ * names who it was for, an Expense on a Contact Wallet who paid. A
+ * Transfer typed by hand is no sharing and counts for nothing. */
+export function recentShareContacts(
+  transactions: LedgerLine[],
+  contactWallets: { id: number }[],
+): number[] {
+  const contactIds = new Set(contactWallets.map((wallet) => wallet.id))
+  const latestFirst = [...transactions].sort((a, b) =>
+    a.date === b.date ? b.id - a.id : b.date.localeCompare(a.date),
+  )
+  const found: number[] = []
+  for (const line of latestFirst) {
+    const id =
+      line.type === 'transfer'
+        ? line.is_share === true
+          ? line.destination_wallet_id
+          : null
+        : line.type === 'expense'
+          ? line.wallet_id
+          : null
+    if (id !== null && contactIds.has(id) && !found.includes(id)) found.push(id)
+  }
+  return found
+}
+
+/** How many people the "For" picker suggests before anything is typed. */
+const SUGGESTED = 5
+
+/** Who the "For" picker suggests before anything is typed: the recent
+ * ones first, then the other Contact Wallets in the form's order, leaving
+ * out who is already in — so with a few contacts all of them are one tap
+ * away, and with many the usual ones are. */
+export function suggestedContacts<W extends { id: number }>(
+  contactWallets: W[],
+  recentIds: number[],
+  chosen: Set<number>,
+): W[] {
+  const free = contactWallets.filter((wallet) => !chosen.has(wallet.id))
+  const recent = recentIds
+    .map((id) => free.find((wallet) => wallet.id === id))
+    .filter((wallet): wallet is W => wallet !== undefined)
+  const others = free.filter((wallet) => !recent.includes(wallet))
+  return [...recent, ...others].slice(0, SUGGESTED)
+}

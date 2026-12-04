@@ -75,7 +75,7 @@ here and on GitHub Releases.
   Wallets come back unlinked. After any end, a new invitation links the
   two Contact Wallets again and mirroring starts from that moment.
 - **A Share reaches a linked person as an Expense with its Description**
-  (#157, ADR-0040). When you save a Shared Expense you paid, each ticked
+  (#157, ADR-0040). When you save a Shared Expense you paid, each
   Contact Wallet that carries a Contact link proposes that person a Draft
   Expense of their Share on their Contact Wallet for you, with the date
   and the Description; the Category is theirs to choose, and nothing
@@ -114,21 +114,25 @@ here and on GitHub Releases.
   re-reads once when it is back. Nothing is shown for it and there is no
   new string. Deleting a linked Wallet or an Account and a Restore
   signal too (#160).
-- **Shared Expense is a fourth choice in the Transaction form** (#153,
-  ADR-0040): beside Expense, Income and Transfer, "Shared expense" ("Spesa
-  condivisa") enters something paid for several people in one go — the
-  date, the amount, a Description, the Wallet paid with, the Contact
-  Wallets it was also for and whether you are included, with the Category
-  of your own Share ("Quota"). The split is equal, to the cent: each
+- **Shared Expense: "Split with others" on an Expense** (#153,
+  ADR-0040): a switch under the Transaction form's three types, shown on
+  an Expense ("Dividi con altri"), enters something paid for several
+  people in one go — the date, the amount, a Description, the Wallet paid
+  with, the Contact Wallets it was also for and whether you are included,
+  with the Category of your own Share ("Quota"). People are added one by
+  one: up to five one-tap suggestions — the Contact Wallets you shared
+  with lately first — or a search by name, and each one added shows as a
+  chip with their Share and a × to take them out, so with many Contact
+  Wallets the ones in stay in sight. The split is equal, to the cent: each
   Share floored, the leftover cents one each in the order the form lists
   the people, you first, shown beside each name before Save. Save writes
   ordinary Transactions, all or nothing — an Expense for your Share on
-  the paying Wallet and a Transfer from it to each ticked Contact Wallet —
+  the paying Wallet and a Transfer from it to each Contact Wallet added —
   and stores nothing else: each is then edited, deleted and undone like
   any other. An amount too small to give everyone a cent, no Contact
-  Wallet ticked or no paying Wallet is a Field Error; Frozen Wallets are
+  Wallet added or no paying Wallet is a Field Error; Frozen Wallets are
   not offered; the Cash-negative warning is the Transaction form's. The
-  choice is offered for a new Transaction only, never while editing one
+  switch is offered for a new Transaction only, never while editing one
   or completing a Draft. Served by the new `POST /shared-expenses`, whose
   rule errors carry a stable `code` (and `params`) beside the English
   `detail`, which the web app says from its catalog in English and

@@ -1,5 +1,6 @@
 /** Shared Expense in the Transaction form (issue #153, ADR-0040): the
- * fourth choice of the Type picker, in both Locales; the equal split
+ * "Split with others" switch of an Expense, in both Locales; the people
+ * added one by one, from suggestions or a search; the equal split
  * previewed to the cent; Save sending the form's content once; the Field
  * Errors; and a refused Save said from the catalog. The API barrel is
  * mocked; the form is reached the way the user reaches it, through the
@@ -96,6 +97,7 @@ function renderForm({
   onSharedExpenseSaved?: (result: SharedExpenseResult) => void
   editing?: Transaction | null
   initialValues?: { amount: string } | null
+  recentContactIds?: number[]
 } = {}) {
   renderWithIntl(
     <TransactionForm
@@ -124,32 +126,66 @@ function renderForm({
 }
 
 const pickSharedExpense = () =>
-  fireEvent.click(screen.getByRole('button', { name: 'Shared expense' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Split with others' }))
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
-/** A person's checkbox in the "For" list: its name starts with the
- * person's and goes on with their Share once there is one. */
-const box = (name: string) => screen.getByRole('checkbox', { name: new RegExp(`^${name}\\b`) })
-const tick = (name: string) => fireEvent.click(box(name))
+/** My own tick in the "For" list: its name starts with mine and goes on
+ * with my Share once there is one. */
+const meBox = () => screen.getByRole('checkbox', { name: /^(Me|Io)\b/ })
+const tickMe = () => fireEvent.click(meBox())
+/** Adds a Contact Wallet to the "For" list the way one among many is
+ * found: typing in the search, then picking the match. */
+const search = () => screen.getByRole('combobox', { name: /^(Add someone|Aggiungi qualcuno)$/ })
+/** The matches of the search: the selects have options of their own. */
+const matches = () => within(screen.getByRole('listbox'))
+const add = (name: string) => {
+  fireEvent.change(search(), { target: { value: name.slice(0, 3) } })
+  fireEvent.click(matches().getByRole('option', { name }))
+}
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-/** The row of one person in the "For" list, where their Share shows. */
-const person = (name: string) => box(name).closest('label') as HTMLElement
+/** The entry of one person in the "For" list, where their Share shows. */
+const person = (name: string) =>
+  name === 'Me'
+    ? (meBox().closest('label') as HTMLElement)
+    : (screen.getByRole('button', { name: `Remove ${name}` }).closest('li') as HTMLElement)
 
-describe('Shared Expense in the Type picker', () => {
-  it('is offered beside Expense, Income and Transfer for a new Transaction', () => {
+describe('Shared Expense as a switch of an Expense', () => {
+  it('leaves the Type picker its three types and offers the switch on an Expense', () => {
     renderForm()
 
     expect(
-      ['Expense', 'Income', 'Transfer', 'Shared expense'].map(
-        (name) => screen.getByRole('button', { name }).textContent,
-      ),
-    ).toEqual(['Expense', 'Income', 'Transfer', 'Shared expense'])
+      screen
+        .getAllByRole('button', { pressed: false })
+        .concat(screen.getAllByRole('button', { pressed: true }))
+        .map((button) => button.textContent)
+        .sort(),
+    ).toEqual(['Expense', 'Income', 'Transfer'])
+    expect(screen.getByRole('switch', { name: 'Split with others' })).not.toBeChecked()
+
+    pickSharedExpense()
+
+    expect(screen.getByRole('switch', { name: 'Split with others' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Expense' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Paid with')).toBeInTheDocument()
   })
 
-  it('is offered in Italian as "Spesa condivisa", with the form in Italian', () => {
+  it('is not offered on an Income or a Transfer, and picking one ends the split', () => {
+    renderForm()
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expense' }))
+    pickSharedExpense()
+    fireEvent.click(screen.getByRole('button', { name: 'Transfer' }))
+
+    expect(screen.queryByLabelText('Paid with')).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  })
+
+  it('is offered in Italian as "Dividi con altri", with the form in Italian', () => {
     renderForm({ locale: 'it' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Dividi con altri' }))
 
     expect(screen.getByLabelText('Pagata con')).toBeInTheDocument()
     expect(screen.getByLabelText('Categoria della tua quota')).toBeInTheDocument()
@@ -158,12 +194,12 @@ describe('Shared Expense in the Type picker', () => {
 
   it('is not offered while editing a Transaction or completing a Draft', () => {
     renderForm({ editing })
-    expect(screen.queryByRole('button', { name: 'Shared expense' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
 
   it('is not offered for a Draft Transaction opened pre-filled', () => {
     renderForm({ initialValues: { amount: '10.00' } })
-    expect(screen.queryByRole('button', { name: 'Shared expense' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
 
   it('keeps the amount, date and description typed before it was picked', () => {
@@ -178,9 +214,9 @@ describe('Shared Expense in the Type picker', () => {
     expect(screen.getByLabelText('Date')).toHaveValue('2026-12-01')
     expect(screen.getByLabelText('Description')).toHaveValue('Dinner')
 
-    // …and going back to another type loses nothing either.
+    // …and switching it off again loses nothing either.
     type('Amount (€)', '61')
-    fireEvent.click(screen.getByRole('button', { name: 'Expense' }))
+    pickSharedExpense()
     expect(screen.getByLabelText('Amount (€)')).toHaveValue('61')
     expect(screen.queryByLabelText('Paid with')).not.toBeInTheDocument()
   })
@@ -196,24 +232,73 @@ describe('the Shared Expense form', () => {
       'Checking (€200.00)',
       'Cash (€50.00)',
     ])
-    expect(screen.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(
-      ['Me', 'Chicca', 'Marco'],
+    expect(screen.getByRole('checkbox', { name: 'Me' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Add Chicca' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add Marco' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add Old friend' })).not.toBeInTheDocument()
+
+    fireEvent.change(search(), { target: { value: 'old' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByText('No contact matches.')).toBeInTheDocument()
+  })
+
+  it('suggests the recent people first, five at most, and finds the others by name', () => {
+    const many = ['Anna', 'Bea', 'Carlo', 'Dario', 'Elsa', 'Fabio', 'Gino', 'Ugo'].map(
+      (name, index) => aWallet(20 + index, name, 'contact'),
     )
+    renderForm({ wallets: [checking, ...many], recentContactIds: [27, 22] })
+    pickSharedExpense()
+
+    expect(
+      screen.getAllByRole('button', { name: /^Add / }).map((button) => button.textContent),
+    ).toEqual(['Ugo', 'Carlo', 'Anna', 'Bea', 'Dario'])
+
+    fireEvent.change(search(), { target: { value: 'FAB' } })
+    expect(matches().getAllByRole('option').map((option) => option.textContent)).toEqual(['Fabio'])
+    fireEvent.click(matches().getByRole('option', { name: 'Fabio' }))
+
+    // In, out of the suggestions, and the search ready for the next one.
+    expect(person('Fabio')).toBeInTheDocument()
+    expect(search()).toHaveValue('')
+    expect(screen.getAllByRole('button', { name: /^Add / })).toHaveLength(5)
+    expect(screen.queryByRole('button', { name: 'Add Fabio' })).not.toBeInTheDocument()
+  })
+
+  it('takes someone out again with their Remove button', () => {
+    renderForm()
+    pickSharedExpense()
+    fireEvent.click(screen.getByRole('button', { name: 'Add Chicca' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Chicca' }))
+
+    expect(screen.queryByRole('button', { name: 'Remove Chicca' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add Chicca' })).toBeInTheDocument()
+  })
+
+  it('adds the first match on Enter, without saving', () => {
+    renderForm()
+    pickSharedExpense()
+    fireEvent.change(search(), { target: { value: 'mar' } })
+
+    fireEvent.keyDown(search(), { key: 'Enter' })
+
+    expect(person('Marco')).toBeInTheDocument()
+    expect(saveSharedExpenseMock).not.toHaveBeenCalled()
   })
 
   it('shows the equal split to the cent, the leftover cents in the listed order', () => {
     renderForm()
     pickSharedExpense()
     type('Amount (€)', '100')
-    // Ticked in the other order: the list's order decides, not the taps'.
-    tick('Marco')
-    tick('Chicca')
+    // Added in the other order: the list's order decides, not the taps'.
+    add('Marco')
+    add('Chicca')
 
     expect(person('Me')).toHaveTextContent('€33.34')
     expect(person('Chicca')).toHaveTextContent('€33.33')
     expect(person('Marco')).toHaveTextContent('€33.33')
 
-    tick('Me')
+    tickMe()
 
     expect(person('Me')).not.toHaveTextContent('€')
     expect(person('Chicca')).toHaveTextContent('€50.00')
@@ -228,8 +313,8 @@ describe('the Shared Expense form', () => {
     type('Description', ' Dinner ')
     type('Paid with', '1')
     type('Category of your share', '11')
-    tick('Chicca')
-    tick('Marco')
+    add('Chicca')
+    add('Marco')
 
     save()
 
@@ -252,9 +337,9 @@ describe('the Shared Expense form', () => {
     pickSharedExpense()
     type('Amount (€)', '60')
     type('Category of your share', '11')
-    tick('Chicca')
+    add('Chicca')
 
-    tick('Me')
+    tickMe()
 
     expect(screen.queryByLabelText('Category of your share')).not.toBeInTheDocument()
     save()
@@ -281,7 +366,7 @@ describe('the Shared Expense form', () => {
     renderForm()
     pickSharedExpense()
     type('Paid with', '1')
-    tick('Chicca')
+    add('Chicca')
 
     type('Amount (€)', '50')
     expect(screen.getByText(/Cash: €50.00 →/)).toHaveTextContent('€0.00')
@@ -303,7 +388,7 @@ describe('the Shared Expense form refuses a Save with Field Errors', () => {
 
     save()
 
-    expect(screen.getByText('Tick at least one contact.')).toBeInTheDocument()
+    expect(screen.getByText('Add at least one contact.')).toBeInTheDocument()
     expect(screen.getByText('Enter an amount')).toBeInTheDocument()
     expect(saveSharedExpenseMock).not.toHaveBeenCalled()
   })
@@ -312,8 +397,8 @@ describe('the Shared Expense form refuses a Save with Field Errors', () => {
     renderForm()
     pickSharedExpense()
     type('Amount (€)', '0.02')
-    tick('Chicca')
-    tick('Marco')
+    add('Chicca')
+    add('Marco')
 
     save()
 
@@ -327,7 +412,7 @@ describe('the Shared Expense form refuses a Save with Field Errors', () => {
     renderForm({ wallets: [chicca, frozenBank] })
     pickSharedExpense()
     type('Amount (€)', '10')
-    tick('Chicca')
+    add('Chicca')
 
     save()
 
@@ -360,6 +445,8 @@ describe('Shares typed one by one (issue #154)', () => {
     type('Date', '2026-12-01')
     type('Category of your share', '11')
     byAmount()
+    add('Marco')
+    add('Chicca')
     typeShare('Marco', '14,50')
     typeShare('Me', '10')
     typeShare('Chicca', '35.5')
@@ -386,6 +473,8 @@ describe('Shares typed one by one (issue #154)', () => {
     pickSharedExpense()
     type('Amount (€)', '60')
     byAmount()
+    add('Chicca')
+    add('Marco')
     typeShare('Marco', '60')
 
     expect(screen.queryByLabelText('Category of your share')).not.toBeInTheDocument()
@@ -406,6 +495,7 @@ describe('Shares typed one by one (issue #154)', () => {
     pickSharedExpense()
     type('Amount (€)', '60')
     byAmount()
+    add('Chicca')
     typeShare('Me', '10')
     typeShare('Chicca', '49.99')
 
@@ -428,23 +518,25 @@ describe('Shares typed one by one (issue #154)', () => {
     save()
     expect(screen.getByText('Type the share of at least one contact.')).toBeInTheDocument()
 
+    add('Chicca')
     typeShare('Chicca', 'abc')
     save()
     expect(screen.getByText('Each share must be an amount above zero.')).toBeInTheDocument()
     expect(saveSharedExpenseMock).not.toHaveBeenCalled()
   })
 
-  it('keeps both the ticks and the typed Shares when switching between the two', () => {
+  it('keeps the people and the typed Shares when switching between the two', () => {
     renderForm()
     pickSharedExpense()
     type('Amount (€)', '60')
-    tick('Chicca')
+    add('Chicca')
     byAmount()
+    add('Marco')
     typeShare('Marco', '20')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Equally' }))
-    expect(box('Chicca')).toBeChecked()
-    expect(box('Marco')).not.toBeChecked()
+    expect(person('Chicca')).toHaveTextContent('€20.00')
+    expect(person('Marco')).toHaveTextContent('€20.00')
 
     byAmount()
     expect(shareOf('Marco')).toHaveValue('20')
@@ -452,8 +544,9 @@ describe('Shares typed one by one (issue #154)', () => {
 
   it('is offered in Italian', () => {
     renderForm({ locale: 'it' })
-    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Dividi con altri' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Per importo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aggiungi Chicca' }))
 
     expect(screen.getByLabelText('Quota di Chicca')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'In parti uguali' })).toBeInTheDocument()
@@ -523,6 +616,7 @@ describe('Paid by a Contact Wallet (issue #154)', () => {
     type('Amount (€)', '60')
     type('Paid with', '1')
     byAmount()
+    add('Chicca')
     typeShare('Chicca', '25')
 
     paidBy('3')
@@ -537,7 +631,7 @@ describe('Paid by a Contact Wallet (issue #154)', () => {
 
   it('is offered in Italian', () => {
     renderForm({ locale: 'it' })
-    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Dividi con altri' }))
     fireEvent.change(screen.getByLabelText('Pagata da'), { target: { value: '3' } })
 
     expect(screen.getByLabelText('La tua quota (€)')).toBeInTheDocument()
@@ -551,16 +645,16 @@ describe('a Save the server refuses', () => {
 
   const fillAndSave = () => {
     type('Amount (€)', '60')
-    tick('Chicca')
+    add('Chicca')
     fireEvent.click(screen.getByRole('button', { name: /^(Save|Salva)$/ }))
   }
 
   it('is said from the catalog by the rule code, in the Account Locale', async () => {
     saveSharedExpenseMock.mockRejectedValue(refusal('wallet.frozen'))
     const { onSharedExpenseSaved } = renderForm({ locale: 'it' })
-    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Dividi con altri' }))
     fireEvent.change(screen.getByLabelText('Importo (€)'), { target: { value: '60' } })
-    tick('Chicca')
+    add('Chicca')
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
 
     expect(
@@ -604,9 +698,9 @@ describe('a Save the server refuses', () => {
   it('says a ledger rule in Italian', async () => {
     saveSharedExpenseMock.mockRejectedValue(refusal('transaction.category_type'))
     renderForm({ locale: 'it' })
-    fireEvent.click(screen.getByRole('button', { name: 'Spesa condivisa' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Dividi con altri' }))
     fireEvent.change(screen.getByLabelText('Importo (€)'), { target: { value: '60' } })
-    tick('Chicca')
+    add('Chicca')
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
 
     expect(

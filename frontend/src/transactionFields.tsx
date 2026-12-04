@@ -28,49 +28,32 @@ export type TransactionFormType = 'expense' | 'income' | 'transfer'
  * auto-selects it into the exact field — the only one that changes. */
 export type WalletTarget = 'wallet' | 'source' | 'destination'
 
-/** What the Type picker offers: the three Transaction types and, for a new
- * Transaction, Shared Expense (issue #153, ADR-0040) — a way of entering
- * that writes Transactions of the other types, not a fourth type. */
-export type TypeChoice = TransactionFormType | 'shared_expense'
-
-const TYPE_LABELS: Record<TypeChoice, string> = {
+const TYPE_LABELS: Record<TransactionFormType, string> = {
   expense: 'txForm.type.expense',
   income: 'txForm.type.income',
   transfer: 'txForm.type.transfer',
-  shared_expense: 'txForm.type.sharedExpense',
 }
 
 export function TypeSelector({
   active,
   disabled,
   onSelect,
-  onSelectSharedExpense,
 }: {
-  active: TypeChoice
+  active: TransactionFormType
   disabled: boolean
   onSelect: (type: TransactionFormType) => void
-  /** Setting it makes Shared Expense a choice: only where a new
-   * Transaction is entered from nothing, never while editing one,
-   * completing a Draft or correcting an import row. */
-  onSelectSharedExpense?: () => void
 }) {
   const { formatMessage } = useIntl()
-  const offerSharedExpense = onSelectSharedExpense !== undefined
-  const choices: TypeChoice[] = offerSharedExpense
-    ? ['expense', 'income', 'transfer', 'shared_expense']
-    : ['expense', 'income', 'transfer']
+  const choices: TransactionFormType[] = ['expense', 'income', 'transfer']
   return (
-    // Four choices do not fit one row on a phone: two rows of two there.
-    <div className={offerSharedExpense ? 'grid grid-cols-2 gap-2 sm:grid-cols-4' : 'flex gap-2'}>
+    <div className="flex gap-2">
       {choices.map((choice) => (
         <button
           key={choice}
           type="button"
           disabled={disabled}
           aria-pressed={active === choice}
-          onClick={() =>
-            choice === 'shared_expense' ? onSelectSharedExpense?.() : onSelect(choice)
-          }
+          onClick={() => onSelect(choice)}
           className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium ${
             active === choice ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
           } disabled:opacity-60`}
@@ -79,6 +62,42 @@ export function TypeSelector({
         </button>
       ))}
     </div>
+  )
+}
+
+/** The "Split with others" switch under an Expense's Type picker (issue
+ * #153, ADR-0040): on, the form becomes the Shared Expense form. A Shared
+ * Expense is a way of entering an Expense with Contact Wallets, which
+ * writes Transactions of the three types — not a fourth type, so not a
+ * fourth button. */
+export function SplitSwitch({
+  checked,
+  onChange,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const { formatMessage } = useIntl()
+  return (
+    <label className="flex items-center justify-between gap-3 text-sm font-medium text-slate-700">
+      {formatMessage({ id: 'txForm.split' })}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={formatMessage({ id: 'txForm.split' })}
+        onClick={() => onChange(!checked)}
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+          checked ? 'bg-indigo-600' : 'bg-slate-300'
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+            checked ? 'translate-x-5' : ''
+          }`}
+        />
+      </button>
+    </label>
   )
 }
 

@@ -21,6 +21,7 @@ import {
   CategoryField,
   RecurringCostField,
   RecurringIncomeField,
+  SplitSwitch,
   TransferBalancePreview,
   TransferWalletFields,
   TypeSelector,
@@ -103,10 +104,13 @@ type TransactionFormProps = {
   fixedByMirror?: boolean
   onSaved: (transaction: Transaction) => void
   /** Called with what the Shared Expense form wrote (issue #153,
-   * ADR-0040). Shared Expense is offered in the Type picker only when
-   * this is set and the form enters a new Transaction from nothing —
+   * ADR-0040). An Expense's "Split with others" switch is offered only
+   * when this is set and the form enters a new Transaction from nothing —
    * never while editing one or completing a Draft. */
   onSharedExpenseSaved?: (result: SharedExpenseResult) => void
+  /** The Contact Wallets the user shared with lately, the latest first:
+   * the Shared Expense form suggests them before anything is typed. */
+  recentContactIds?: number[]
   /** Called with the full Transaction after a successful single-tap delete
    * (ADR-0031). The screen uses it to populate the undo buffer. */
   onDeleted: (deleted: Transaction) => void
@@ -240,6 +244,7 @@ export function TransactionForm({
   fixedByMirror: mirrored = false,
   onSaved,
   onSharedExpenseSaved,
+  recentContactIds = [],
   onDeleted,
   onCancel,
   onAddCategory,
@@ -252,10 +257,10 @@ export function TransactionForm({
   recurringIncomeToSelect,
 }: TransactionFormProps) {
   const { formatMessage } = useIntl()
-  // Shared Expense (issue #153, ADR-0040) is the Type picker's fourth
-  // choice for a new Transaction entered from nothing. Picking it swaps
-  // this form's fields for the Shared Expense form's; the amount, date
-  // and Description typed so far are one draft across the four choices.
+  // Shared Expense (issue #153, ADR-0040) is an Expense's "Split with
+  // others" switch, for a new Transaction entered from nothing. Turning it
+  // on swaps this form's fields for the Shared Expense form's; the amount,
+  // date and Description typed so far are one draft across both.
   const offerSharedExpense =
     onSharedExpenseSaved !== undefined &&
     editing === null &&
@@ -703,15 +708,20 @@ export function TransactionForm({
   }
 
   const typeSelector = (
-    <TypeSelector
-      active={sharedExpense ? 'shared_expense' : type}
-      disabled={isEditing || fixedByMirror}
-      onSelect={(picked) => {
-        setSharedExpense(false)
-        setType(picked)
-      }}
-      onSelectSharedExpense={offerSharedExpense ? () => setSharedExpense(true) : undefined}
-    />
+    <>
+      <TypeSelector
+        active={type}
+        disabled={isEditing || fixedByMirror}
+        onSelect={(picked) => {
+          // Only an Expense is split: another type ends the split.
+          if (picked !== 'expense') setSharedExpense(false)
+          setType(picked)
+        }}
+      />
+      {offerSharedExpense && type === 'expense' && (
+        <SplitSwitch checked={sharedExpense} onChange={setSharedExpense} />
+      )}
+    </>
   )
 
   if (sharedExpense && onSharedExpenseSaved !== undefined) {
@@ -727,6 +737,7 @@ export function TransactionForm({
         description={description}
         onDescriptionChange={setDescription}
         defaultWalletId={walletId}
+        recentContactIds={recentContactIds}
         onSaved={onSharedExpenseSaved}
         onCancel={onCancel}
       />

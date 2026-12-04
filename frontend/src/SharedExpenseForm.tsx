@@ -17,6 +17,7 @@ import {
   centsToAmount,
   eurosToCents,
   splitEqually,
+  suggestedContacts,
   type SharedExpenseStart,
 } from './sharedExpenses'
 import { WalletBalancePreview } from './transactionFields'
@@ -24,8 +25,9 @@ import { NON_CONTACT_WALLET_TYPES } from './transactions'
 import { fieldErrorProps, parseAmount, type FieldErrors } from './validation'
 
 type SharedExpenseFormProps = {
-  /** The Transaction form's Type picker, with Shared Expense active: this
-   * form is one of its four choices, not a screen of its own. */
+  /** The Transaction form's Type picker, with Expense active and its
+   * "Split with others" switch on: this form is an Expense split, not a
+   * screen of its own. */
   typeSelector: ReactNode
   /** The Account's Wallets, Frozen ones included: the form offers only
    * the active ones (ADR-0002). */
@@ -43,6 +45,9 @@ type SharedExpenseFormProps = {
   /** The Wallet the Transaction form had picked: the paying Wallet starts
    * from it when it is one of the user's own. */
   defaultWalletId?: number
+  /** The Contact Wallets the user shared with lately, the latest first:
+   * suggested before anything is typed in the "For" search. */
+  recentContactIds?: number[]
   /** Where the form starts instead of empty (issue #161): a Shared Expense
    * the Assistant wrote, opened after its one-tap Approve was refused. The
    * amount, date and Description come through their own props. */
@@ -67,13 +72,14 @@ function parseCents(text: string): number | null {
   return parsed === null ? null : eurosToCents(parsed)
 }
 
-/** The Shared Expense form (issues #153, #154, ADR-0040): the fourth
- * choice of the Transaction form's Type picker. The day, a Description and
- * who paid.
+/** The Shared Expense form (issues #153, #154, ADR-0040): an Expense of
+ * the Transaction form with "Split with others" on. The day, a Description
+ * and who paid.
  *
- * When the user paid: the euro amount, the Wallet the user paid with, the
- * people it was for — split equally among the ones ticked, the user among
- * them or not, or each Share typed by hand ("By amount", where an empty
+ * When the user paid: the euro amount, the  * Wallet the user paid with, the
+ * people it was for — the user, ticked or not, and the Contact Wallets
+ * added one by one from the suggestions or the search, so that among many
+ * the ones in are always in sight — split equally, or each Share typed by hand ("By amount", where an empty
  * Share is someone it was not for) — and the Category of the user's own
  * Share. Save writes an Expense for the user's Share and a Transfer to
  * each Contact Wallet for theirs.
@@ -104,6 +110,7 @@ export function SharedExpenseForm({
   description,
   onDescriptionChange,
   defaultWalletId,
+  recentContactIds = [],
   start,
   initialError = null,
   save,
@@ -154,12 +161,14 @@ export function SharedExpenseForm({
 
   const cents = parseCents(amount)
   const typedOf = (key: string) => (typedShares[key] ?? '').trim()
-  // The Contact Wallets it was for, in the order the form lists them
-  // whatever the order they were ticked or typed in: the leftover cents
+  // The Contact Wallets added, and those it was for: the ones added,
+  // less — by amount — whoever has no Share typed. Both in the order of
+  // the Wallets whatever the order they were added in: the leftover cents
   // and the typed Shares follow it.
-  const forContacts = contactWallets.filter((wallet) =>
-    typed ? typedOf(String(wallet.id)) !== '' : tickedIds.has(wallet.id),
-  )
+  const chosen = contactWallets.filter((wallet) => tickedIds.has(wallet.id))
+  const forContacts = typed
+    ? chosen.filter((wallet) => typedOf(String(wallet.id)) !== '')
+    : chosen
   const forMe = typed ? typedOf(ME) !== '' : includeMe
   const people = forContacts.length + (forMe ? 1 : 0)
 
@@ -196,14 +205,13 @@ export function SharedExpenseForm({
           editedAmount: null,
         })
 
-  const toggle = (id: number) => {
+  const addPerson = (id: number) => setTickedIds((current) => new Set(current).add(id))
+  const removePerson = (id: number) =>
     setTickedIds((current) => {
       const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      next.delete(id)
       return next
     })
-  }
 
   const amountError = (text: string): string | undefined => {
     const trimmed = text.trim()
@@ -347,6 +355,16 @@ export function SharedExpenseForm({
     />
   )
   const meLabel = formatMessage({ id: 'sharedExpenseForm.me' })
+  const removeButton = (wallet: Wallet) => (
+    <button
+      type="button"
+      onClick={() => removePerson(wallet.id)}
+      aria-label={formatMessage({ id: 'sharedExpenseForm.remove' }, { name: wallet.name })}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-base text-slate-500 hover:bg-slate-200"
+    >
+      ×
+    </button>
+  )
 
   return (
     <form
@@ -519,44 +537,52 @@ export function SharedExpenseForm({
                 <li className={personClass}>
                   <span className="min-w-0 flex-1 truncate">{meLabel}</span>
                   {typedShare(ME, formatMessage({ id: 'sharedExpenseForm.share.me' }))}
+                  <span className="w-7 shrink-0" />
                 </li>
-                {contactWallets.map((wallet) => (
+                {chosen.map((wallet) => (
                   <li key={wallet.id} className={personClass}>
                     <span className="min-w-0 flex-1 truncate">{wallet.name}</span>
                     {typedShare(
                       String(wallet.id),
                       formatMessage({ id: 'sharedExpenseForm.share' }, { name: wallet.name }),
                     )}
+                    {removeButton(wallet)}
                   </li>
                 ))}
               </ul>
             ) : (
-              <ul className="mt-2 space-y-1">
-                <li>
-                  <label className={personClass}>
-                    <input
-                      type="checkbox"
-                      checked={includeMe}
-                      onChange={() => setIncludeMe((current) => !current)}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{meLabel}</span>
-                    {share(myShare)}
-                  </label>
-                </li>
-                {contactWallets.map((wallet) => (
-                  <li key={wallet.id}>
-                    <label className={personClass}>
-                      <input
-                        type="checkbox"
-                        checked={tickedIds.has(wallet.id)}
-                        onChange={() => toggle(wallet.id)}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{wallet.name}</span>
-                      {share(shareOf(wallet.id))}
-                    </label>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <label className={`mt-2 ${personClass}`}>
+                  <input
+                    type="checkbox"
+                    checked={includeMe}
+                    onChange={() => setIncludeMe((current) => !current)}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{meLabel}</span>
+                  {share(myShare)}
+                </label>
+                {chosen.length > 0 && (
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {chosen.map((wallet) => (
+                      <li
+                        key={wallet.id}
+                        className="flex max-w-full items-center gap-1.5 rounded-full bg-indigo-50 py-1 pr-1 pl-3 text-sm text-indigo-900"
+                      >
+                        <span className="min-w-0 truncate">{wallet.name}</span>
+                        {share(shareOf(wallet.id))}
+                        {removeButton(wallet)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+            {contactWallets.length > 0 && (
+              <PeoplePicker
+                candidates={contactWallets.filter((wallet) => !tickedIds.has(wallet.id))}
+                suggested={suggestedContacts(contactWallets, recentContactIds, tickedIds)}
+                onAdd={addPerson}
+              />
             )}
             {typed && cents !== null && !typedInvalid && (
               <p className="mt-1 text-xs text-slate-500">
@@ -625,5 +651,94 @@ export function SharedExpenseForm({
         </button>
       </div>
     </form>
+  )
+}
+
+/** The "For" search (issue #153): the Contact Wallets not yet in, found by
+ * name, and before anything is typed a few one-tap suggestions — the
+ * people shared with lately first. Enter adds the first match instead of
+ * saving the form. */
+function PeoplePicker({
+  candidates,
+  suggested,
+  onAdd,
+}: {
+  candidates: Wallet[]
+  suggested: Wallet[]
+  onAdd: (walletId: number) => void
+}) {
+  const { formatMessage } = useIntl()
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLocaleLowerCase()
+  const matches =
+    needle === ''
+      ? []
+      : candidates.filter((wallet) => wallet.name.toLocaleLowerCase().includes(needle))
+  const pick = (walletId: number) => {
+    onAdd(walletId)
+    setQuery('')
+  }
+  return (
+    <div className="mt-3">
+      <input
+        type="text"
+        role="combobox"
+        aria-label={formatMessage({ id: 'sharedExpenseForm.add.label' })}
+        aria-expanded={matches.length > 0}
+        aria-controls="shared-people-matches"
+        aria-autocomplete="list"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return
+          event.preventDefault()
+          if (matches[0] !== undefined) pick(matches[0].id)
+        }}
+        placeholder={formatMessage({ id: 'sharedExpenseForm.add' })}
+        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none"
+      />
+      {needle !== '' &&
+        (matches.length > 0 ? (
+          <ul
+            id="shared-people-matches"
+            role="listbox"
+            className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-sm"
+          >
+            {matches.map((wallet) => (
+              <li
+                key={wallet.id}
+                role="option"
+                aria-selected={false}
+                onClick={() => pick(wallet.id)}
+                className="cursor-pointer truncate px-3 py-2 text-sm text-slate-900 hover:bg-slate-100"
+              >
+                {wallet.name}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-xs text-slate-500">
+            {formatMessage({ id: 'sharedExpenseForm.add.none' })}
+          </p>
+        ))}
+      {needle === '' && suggested.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-xs text-slate-500">
+            {formatMessage({ id: 'sharedExpenseForm.suggested' })}
+          </span>
+          {suggested.map((wallet) => (
+            <button
+              key={wallet.id}
+              type="button"
+              onClick={() => pick(wallet.id)}
+              aria-label={formatMessage({ id: 'sharedExpenseForm.add.person' }, { name: wallet.name })}
+              className="max-w-full truncate rounded-full border border-dashed border-slate-300 px-3 py-1 text-sm text-slate-700 hover:bg-slate-50"
+            >
+              {wallet.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

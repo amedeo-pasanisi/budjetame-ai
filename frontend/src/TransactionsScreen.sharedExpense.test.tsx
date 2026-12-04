@@ -119,16 +119,16 @@ describe('a Shared Expense from the Transactions tab', () => {
     renderWithIntl(<Harness />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'New transaction' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Shared expense' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Split with others' }))
     fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '60' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: /^Marco/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Marco' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(
       await screen.findByText('Saved — this made a Cash wallet negative.'),
     ).toBeInTheDocument()
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Shared expense' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument(),
     )
     expect(saveSharedExpenseMock).toHaveBeenCalledWith(
       '',

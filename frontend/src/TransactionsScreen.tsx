@@ -50,6 +50,7 @@ import type { TransactionFormType, WalletTarget } from './transactionFields'
 import { useUndo } from './undoContext'
 import { WalletModal } from './WalletModal'
 import { signedAmount, locationSuffix, transactionTitle } from './transactions'
+import { recentShareContacts } from './sharedExpenses'
 
 const ALL_CATEGORIES = -1
 /** The Category filter's second sentinel (issue #136): Uncategorized — the
@@ -1415,6 +1416,12 @@ export function TransactionsScreen({
           onSharedExpenseSaved={
             form.kind === 'create' ? (result) => handleWritten(result.warning) : undefined
           }
+          // Who the Shared Expense form suggests first: read from the
+          // ledger the screen holds, so nothing extra is fetched.
+          recentContactIds={recentShareContacts(
+            transactions ?? [],
+            wallets.filter((wallet) => wallet.type === 'contact'),
+          )}
           onDeleted={handleDeleted}
           onClose={closeForm}
           onAddCategory={(type) => {

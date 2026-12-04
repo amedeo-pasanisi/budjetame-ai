@@ -230,6 +230,8 @@ describe('a Shared Expense the Assistant wrote', () => {
     // Typed Shares: mine is 15, the person still to choose had 25.
     expect(within(dialog).getByLabelText('La tua quota')).toHaveValue('15.00')
 
+    // The person still to choose is added, then gets their Share.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Aggiungi Marco' }))
     fireEvent.change(within(dialog).getByLabelText('Quota di Marco'), {
       target: { value: '25' },
     })
