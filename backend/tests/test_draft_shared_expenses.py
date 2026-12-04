@@ -915,3 +915,54 @@ async def test_it_is_corrected_by_hand_under_the_same_checks(app: Scripted) -> N
         response = await app.client.patch(path, json=body, headers=ame.auth)
         assert response.status_code == 403, response.text
     assert app.notifier.signalled == []
+
+
+# --- Leaving the Group (issue #145) ---------------------------------------------
+
+
+async def test_after_its_author_leaves_the_group_the_draft_has_no_group_and_approve_asks_for_one(
+    app: Scripted,
+) -> None:
+    """A Draft Shared Expense is its author's own and is not dropped by a
+    leave; but the Group is foreign now, so the Draft says nothing of it
+    and cannot enter it."""
+    ame, bea, group = await _sardinia(app.client)
+    wallet = await _wallet(app.client, ame)
+    await _dictate(
+        app,
+        ame,
+        group_id=group["id"],
+        amount=60,
+        date="2026-07-14",
+        description="Dinner",
+        payer_member_id=_member(group, "Ame")["id"],
+        member_ids=[_member(group, "Ame")["id"], _member(group, "Bea")["id"]],
+        wallet_id=wallet,
+    )
+    [before] = await _drafts(app.client, ame)
+    assert (before["group_id"], before["group_name"]) == (group["id"], "Sardinia")
+
+    left = await app.client.post(f"/groups/{group['id']}/leave", headers=ame.auth)
+    assert left.status_code == 204, left.text
+
+    [draft] = await _drafts(app.client, ame)
+    assert draft["id"] == before["id"]
+    assert (draft["group_id"], draft["group_name"]) == (None, None)
+    assert (draft["payer_member_id"], draft["payer_name"]) == (None, None)
+    assert (draft["member_ids"], draft["member_names"]) == (None, None)
+    # What is the author's own stays on it.
+    assert (draft["amount"], draft["description"], draft["wallet_id"]) == (
+        "60.00",
+        "Dinner",
+        wallet,
+    )
+    refused = await _approve(app, ame, draft["id"])
+    assert refused.status_code == 422
+    assert refused.json() == {"detail": "Choose the Group"}
+    # Nothing reached the Group or anyone's Drafts, and it can still be Discarded.
+    assert (await _read_group(app.client, bea, group["id"]))["shared_expenses"] == []
+    assert await _draft_transactions(app.client, bea) == []
+    discarded = await app.client.delete(
+        f"/draft-shared-expenses/{draft['id']}", headers=ame.auth
+    )
+    assert discarded.status_code == 204

@@ -508,6 +508,120 @@ def create_shared_expense(
     return shared_expense
 
 
+def _side_stands(
+    session: Session,
+    account_id: int,
+    group: Group,
+    shared_expense: SharedExpense,
+    shares: dict[int, Decimal],
+    member: GroupMember,
+) -> bool:
+    """Whether the Transactions an Account holds for a Shared Expense are
+    still what it means for the Member: the same lines — type, amount, day
+    and the Contact Wallet each touches. The Description, the Category and
+    the paying Wallet are the Account's own and say nothing here. A Contact
+    Wallet the Account has not named for a Member matches any."""
+    contacts = _contact_wallets(session, account_id, group)
+    day = shared_expense.date.isoformat()
+    want = list(
+        (
+            line.type.value,
+            line.amount,
+            day,
+            contacts.get(line.contact_member_id)
+            if line.contact_member_id is not None
+            else None,
+            line.contact_member_id is not None,
+        )
+        for line in bundle_for(shared_expense, shares, member.id)
+    )
+    held = []
+    for transaction in transactions_from(session, account_id, shared_expense.id):
+        wallet_id = (
+            transaction.destination_wallet_id
+            if transaction.type == TransactionType.TRANSFER.value
+            else transaction.wallet_id
+        )
+        wallet = session.get(Wallet, wallet_id) if wallet_id is not None else None
+        on_contact = wallet is not None and wallet.type == WalletType.CONTACT.value
+        held.append(
+            (
+                transaction.type,
+                transaction.amount,
+                to_rome_day(transaction.date),
+                wallet_id if on_contact else None,
+                on_contact,
+            )
+        )
+    held.sort(key=lambda line: (line[0], line[1], line[2], line[4], line[3] or 0))
+    want.sort(key=lambda line: (line[0], line[1], line[2], line[4], line[3] or 0))
+    if len(held) != len(want):
+        return False
+    return all(
+        have[:3] == wanted[:3]
+        and have[4] == wanted[4]
+        and (wanted[3] is None or have[3] == wanted[3])
+        for have, wanted in zip(held, want)
+    )
+
+
+def propose_history(session: Session, group: Group, member: GroupMember) -> None:
+    """A late claim (issue #145, ADR-0039): the Account that has just
+    claimed `member` is brought in line with the Group's history by
+    `_sync_side` with nobody's hand behind it, so nothing is ever written
+    to its ledger — it is only proposed bundles:
+
+    - a new one for every Shared Expense that already concerns the Member,
+      exactly as if it had been entered with the Member claimed;
+    - for an Account that Approved, left and came back: nothing where its
+      Transactions still say what the Shared Expense means for the Member,
+      a replacement where it was corrected meanwhile, a removal where it
+      was deleted or no longer gives the Member a Share.
+
+    A deleted Shared Expense the Account holds nothing for is skipped. The
+    caller holds the Group lock and commits."""
+    account_id = member.account_id
+    assert account_id is not None  # a claim was just made
+    members = _members_by_id(session, group)
+    held = set(
+        session.scalars(
+            select(Transaction.shared_expense_id).where(
+                Transaction.account_id == account_id,
+                Transaction.shared_expense_id.is_not(None),
+            )
+        )
+    )
+    # Oldest first, so the bundles are listed in the order they were entered.
+    for view in reversed(shared_expenses_of(session, group)):
+        shares = {share.member_id: share.amount for share in view.shares}
+        if view.shared_expense.id in held and _side_stands(
+            session, account_id, group, view.shared_expense, shares, member
+        ):
+            continue
+        _sync_side(
+            session,
+            group,
+            view.shared_expense,
+            shares,
+            member,
+            members,
+            actor_account_id=None,
+        )
+    deleted = session.scalars(
+        select(SharedExpense)
+        .where(
+            SharedExpense.group_id == group.id,
+            SharedExpense.deleted_at.is_not(None),
+            SharedExpense.id.in_(held),
+        )
+        .order_by(SharedExpense.id)
+    )
+    for shared_expense in deleted:
+        _sync_side(
+            session, group, shared_expense, {}, member, members, actor_account_id=None
+        )
+
+
 def shared_expense_or_raise(
     session: Session, group: Group, shared_expense_id: int
 ) -> SharedExpense:

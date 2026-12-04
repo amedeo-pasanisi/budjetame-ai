@@ -316,6 +316,27 @@ def revoke_invitation(
     return _group_out(session, account, group)
 
 
+@router.post("/{group_id}/leave", status_code=204)
+def leave_group(
+    group_id: int,
+    account: Account = Depends(get_current_account),
+    session: Session = Depends(get_session),
+    signal: ChangeSignal = Depends(),
+) -> Response:
+    """Leave the Group by releasing one's claim (issue #145, ADR-0037). The
+    Member stays as a name with its Shares and payments; the caller keeps
+    its Wallets and Transactions, loses its pending Drafts from this Group
+    and gets 403 for it from now on. The last Account to leave ends the
+    Group — there is no other way to delete one. The others see a claim
+    go: they are collected before the write, since afterwards the caller
+    is no longer in the Group, and signalled after it (issue #148)."""
+    group = _claimed_group_or_403(session, account, group_id)
+    others = group_service.others_in_group(session, group.id, account.id)
+    group_service.leave_group(session, account.id, group)
+    signal.accounts(others)
+    return Response(status_code=204)
+
+
 @router.post("/{group_id}/shared-expenses", response_model=GroupOut, status_code=201)
 def create_shared_expense(
     group_id: int,
