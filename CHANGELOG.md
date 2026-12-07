@@ -15,6 +15,15 @@ here and on GitHub Releases.
   on pull requests, on `main`, and inside the CD workflows — instead of on
   every push. A branch with no pull request is no longer tested by CI
   (`docs/deploy-oracle.md`).
+- **Recurring links are stored in their own relation** (#164, ADR-0041):
+  nothing changes on screen or in the API. A link was three columns of
+  the Transaction; it is now a row of `recurring_links` — the
+  Transaction, one Recurring Cost or Recurring Income, the pinned
+  Occurrence date — so that a Transaction can later carry several
+  (#163). Migration `0026` copies every existing link with its pin and
+  drops the columns; "one payer per Occurrence" is still enforced by the
+  database, per kind. Its downgrade restores the columns and keeps one
+  link per Transaction.
 
 ## [v1.15.0] — 2026-12-04
 

@@ -36,7 +36,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import RecurringSkip, Transaction
+from app.models import RecurringLink, RecurringSkip
 from app.recurrence import (
     Period,
     backlog_count,
@@ -259,16 +259,17 @@ def timeline_for(
     *,
     exclude_transaction_id: int | None = None,
 ) -> Timeline:
-    """The definition's Timeline, its pins and skips loaded in two queries.
-    `exclude_transaction_id` drops one link's own pin: the Transaction being
+    """The definition's Timeline, its pins — the Recurring links to it
+    (issue #164) — and skips loaded in two queries.
+    `exclude_transaction_id` drops one Transaction's own pin: the Transaction being
     relinked judges itself as not yet paid, so it can re-pin the very
     Occurrence it already covers."""
     kind = kind_of(definition)
-    pins = select(Transaction.occurrence_date).where(
-        kind.pin_column == definition.id, Transaction.occurrence_date.is_not(None)
+    pins = select(RecurringLink.occurrence_date).where(
+        kind.pin_column == definition.id, RecurringLink.occurrence_date.is_not(None)
     )
     if exclude_transaction_id is not None:
-        pins = pins.where(Transaction.id != exclude_transaction_id)
+        pins = pins.where(RecurringLink.transaction_id != exclude_transaction_id)
     paid = frozenset(
         value for value in session.scalars(pins).all() if value is not None
     )

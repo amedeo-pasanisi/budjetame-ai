@@ -16,6 +16,7 @@ from app.models import (
     Category,
     RecurringCost,
     RecurringIncome,
+    RecurringLink,
     Transaction,
     TransactionType,
     Wallet,
@@ -94,6 +95,9 @@ def _transaction_out(
         source_wallet_id = None
         destination_wallet_id = None
         category_id = transaction.category_id
+    # The wire still carries one link as three fields (issue #164 moved only
+    # the storage; the list of links is issue #165).
+    link = transaction.link
     return TransactionOut(
         id=transaction.id,
         type=TransactionType(transaction.type),
@@ -103,11 +107,11 @@ def _transaction_out(
         source_wallet_id=source_wallet_id,
         destination_wallet_id=destination_wallet_id,
         category_id=category_id,
-        recurring_cost_id=transaction.recurring_cost_id,
-        recurring_income_id=transaction.recurring_income_id,
+        recurring_cost_id=link.recurring_cost_id if link is not None else None,
+        recurring_income_id=link.recurring_income_id if link is not None else None,
         occurrence_date=(
-            transaction.occurrence_date.isoformat()
-            if transaction.occurrence_date is not None
+            link.occurrence_date.isoformat()
+            if link is not None and link.occurrence_date is not None
             else None
         ),
         description=transaction.description,
@@ -273,10 +277,16 @@ def _apply_ledger_filters(
             raise HTTPException(
                 status_code=403, detail="Recurring Cost not found"
             ) from None
-        # The Recurring link filter (issue #86): rows pinned to exactly this
-        # definition. The same shape as the Wallet/Category filters, so a
+        # The Recurring link filter (issue #86): Transactions with a link to
+        # this definition (issue #164: the links are rows of their own). The same shape as the Wallet/Category filters, so a
         # missing or foreign definition answers 403 like they do.
-        stmt = stmt.where(Transaction.recurring_cost_id == recurring_cost_id)
+        stmt = stmt.where(
+            Transaction.id.in_(
+                select(RecurringLink.transaction_id).where(
+                    RecurringLink.recurring_cost_id == recurring_cost_id
+                )
+            )
+        )
     if recurring_income_id is not None:
         try:
             scoping.owned_or_raise(session, RecurringIncome, account.id, recurring_income_id)
@@ -284,7 +294,13 @@ def _apply_ledger_filters(
             raise HTTPException(
                 status_code=403, detail="Recurring Income not found"
             ) from None
-        stmt = stmt.where(Transaction.recurring_income_id == recurring_income_id)
+        stmt = stmt.where(
+            Transaction.id.in_(
+                select(RecurringLink.transaction_id).where(
+                    RecurringLink.recurring_income_id == recurring_income_id
+                )
+            )
+        )
     if from_date is not None:
         stmt = stmt.where(Transaction.date >= _rome_day_or_422(from_date))
     if to_date is not None:

@@ -13,7 +13,8 @@ module differed by their noun alone. This module holds that lifecycle once
 and takes the kind as a value: `Kind` is the whole difference between a
 Recurring Cost and a Recurring Income as the code sees it (the model, the
 noun in messages, the label in HTTP details, and the two foreign-key
-columns the Occurrence Timeline reads pins and skips through), and
+columns the Occurrence Timeline reads pins and skips through — on the
+Recurring links and on the skips), and
 `kind_of` recovers it from any definition row.
 
 Derived Occurrences are not this module's business: the Occurrence
@@ -36,8 +37,8 @@ from app.models import (
     IntervalUnit,
     RecurringCost,
     RecurringIncome,
+    RecurringLink,
     RecurringSkip,
-    Transaction,
 )
 from app.recurrence import rome_today
 from app.services import scoping
@@ -52,8 +53,8 @@ class Kind:
     the Costs side and the Incomes side (ADR-0011): the mapped model, the
     noun the rule messages use ("recurring cost"), the label the HTTP
     details use ("Recurring Cost"), and how the kind hangs off the shared
-    tables — the link column on Transactions that carries its pins and the
-    column on RecurringSkip that carries its skips, plus the keyword that
+    tables — the column on RecurringLink that carries its pins (issue #164)
+    and the column on RecurringSkip that carries its skips, plus the keyword that
     sets the latter on a new skip row. Identity-compared: the two kinds are
     the module's singletons."""
 
@@ -73,7 +74,7 @@ COST = Kind(
     model=RecurringCost,
     noun="cost",
     label="Recurring Cost",
-    pin_column=Transaction.recurring_cost_id,
+    pin_column=RecurringLink.recurring_cost_id,
     skip_column=RecurringSkip.recurring_cost_id,
 )
 
@@ -81,7 +82,7 @@ INCOME = Kind(
     model=RecurringIncome,
     noun="income",
     label="Recurring Income",
-    pin_column=Transaction.recurring_income_id,
+    pin_column=RecurringLink.recurring_income_id,
     skip_column=RecurringSkip.recurring_income_id,
 )
 
@@ -246,9 +247,9 @@ def linked_transaction_count(session: Session, definition: Definition) -> int:
     has no history (ADR-0034): skips are not history — freezing already
     removed them."""
     count = session.scalar(
-        select(func.count())
-        .select_from(Transaction)
-        .where(kind_of(definition).pin_column == definition.id)
+        select(func.count(RecurringLink.transaction_id.distinct())).where(
+            kind_of(definition).pin_column == definition.id
+        )
     )
     return int(count or 0)
 
@@ -258,8 +259,8 @@ def delete(session: Session, definition: Definition) -> None:
     a frozen definition qualifies — Freeze stays the one action on an active
     row — and only one no Transaction is linked to: a delete never severs a
     link, so a paid Occurrence never silently becomes Discretionary. The
-    foreign keys' set-null and the skip cascade never fire on real data;
-    they are not relied upon."""
+    link and skip cascades never fire on real data; they are not relied
+    upon."""
     kind = kind_of(definition)
     if not definition.frozen:
         raise RecurringRuleError(

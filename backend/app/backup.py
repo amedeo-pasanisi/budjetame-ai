@@ -96,12 +96,27 @@ def export_backup(
             description=t.description,
             latitude=t.latitude,
             longitude=t.longitude,
-            recurring_cost=recurring_cost_names.get(t.recurring_cost_id) if t.recurring_cost_id else None,
-            recurring_income=recurring_income_names.get(t.recurring_income_id) if t.recurring_income_id else None,
-            occurrence_date=t.occurrence_date.isoformat() if t.occurrence_date else None,
+            recurring_cost=(
+                recurring_cost_names.get(link.recurring_cost_id)
+                if link is not None and link.recurring_cost_id
+                else None
+            ),
+            recurring_income=(
+                recurring_income_names.get(link.recurring_income_id)
+                if link is not None and link.recurring_income_id
+                else None
+            ),
+            occurrence_date=(
+                link.occurrence_date.isoformat()
+                if link is not None and link.occurrence_date
+                else None
+            ),
             id=t.id,
         )
         for t in transactions
+        # The one link of each Transaction (issue #164); the Backup still
+        # writes it as three columns of the Transactions sheet.
+        for link in (t.link,)
     ]
 
     # --- Build BackupWallet rows ---

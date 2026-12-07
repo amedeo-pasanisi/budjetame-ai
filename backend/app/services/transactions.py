@@ -16,6 +16,10 @@ a Transfer never carries a link (ADR-0010/0011) — except one crossing exactly 
 (non-Contact) Wallet and one Contact Wallet, which may carry the matching-direction link
 (ADR-0027): a Transfer whose source is a Contact Wallet may pin a Recurring Income, a
 Transfer whose destination is a Contact Wallet may pin a Recurring Cost.
+
+A Recurring link is a row of its own, a `RecurringLink` in the Transaction's
+`links` (issue #164, ADR-0041): this module is the only writer of those rows
+besides Restore. Still one per Transaction; issue #165 lets it carry several.
 """
 
 from datetime import date as DateObj, datetime
@@ -29,13 +33,14 @@ from app.models import (
     Category,
     RecurringCost,
     RecurringIncome,
+    RecurringLink,
     Transaction,
     TransactionType,
     Wallet,
     WalletType,
 )
 from app.services.occurrences import timeline_for
-from app.services.recurring import Definition, kind_of
+from app.services.recurring import COST, INCOME, Definition, Kind, kind_of
 from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
 
@@ -54,7 +59,7 @@ def _pin_for(
     exclude_transaction_id: int | None = None,
 ) -> DateObj:
     """The Occurrence a new link pays — the definition's oldest Unpaid one
-    on its Occurrence Timeline (issues #57 and #61) — stored on the row at
+    on its Occurrence Timeline (issues #57 and #61) — stored on the link at
     this moment and never recomputed by later edits. The Transaction's own
     pin is excluded when relinking, so it can re-pin the very Occurrence it
     already covers. A frozen definition's Timeline has nothing to pay
@@ -98,6 +103,44 @@ def _check_pin_free(
             "This Occurrence was already paid by another Transaction",
             code="transaction.occurrence_paid",
         )
+
+
+def _link_to(definition: Definition, occurrence_date: DateObj | None) -> RecurringLink:
+    """A new Recurring link to the definition, pinned on the Occurrence
+    (issue #164). The definition's kind picks the column."""
+    return RecurringLink(
+        **{kind_of(definition).pin_column.key: definition.id},
+        occurrence_date=occurrence_date,
+    )
+
+
+def _set_link(session: Session, transaction: Transaction, definition: Definition) -> None:
+    """Link the Transaction to the definition, paying its oldest Unpaid
+    Occurrence right now — the Transaction's own pin excluded, so a relink
+    can re-pin the very Occurrence it already covers. The assignment is
+    pinned at this moment: a later date edit never reassigns it (issues
+    #57 and #61). A Transaction carries one link, so a relink rewrites its
+    row in place: replacing the row would insert the new pin before the
+    old one is deleted, and trip the one-payer-per-Occurrence index when
+    the two are the same Occurrence."""
+    pin = _pin_for(session, definition, exclude_transaction_id=transaction.id)
+    link = transaction.link
+    if link is None:
+        transaction.links.append(_link_to(definition, pin))
+        return
+    kind = kind_of(definition)
+    link.recurring_cost_id = definition.id if kind is COST else None
+    link.recurring_income_id = definition.id if kind is INCOME else None
+    link.occurrence_date = pin
+
+
+def _unlink(transaction: Transaction, kind: Kind) -> None:
+    """Remove the Transaction's link of `kind`, if it has one: the row is
+    deleted, which frees its Occurrence. A link of the other kind is left
+    alone."""
+    transaction.links[:] = [
+        link for link in transaction.links if getattr(link, kind.pin_column.key) is None
+    ]
 
 
 def ensure_wallet_writable(wallet: Wallet) -> None:
@@ -412,19 +455,19 @@ def create_transaction(
     )
     # The link pays the oldest Unpaid Occurrence at link time (issues #57
     # and #61) — on a Transfer too, when its pair and direction qualify
-    # (ADR-0027). The pin is stored on the row — never recomputed by later
-    # edits — and the partial unique index on (recurring_income_id,
-    # occurrence_date) (mirroring the cost index) guards the "one payer per
-    # Occurrence" invariant against a concurrent double-link race.
-    occurrence_date = None
+    # (ADR-0027). The pin is stored on the link — never recomputed by later
+    # edits — and the partial unique indexes on the links (definition,
+    # Occurrence date, one per kind) guard the "one payer per Occurrence"
+    # invariant against a concurrent double-link race.
+    link: RecurringLink | None = None
     if recurring_cost_id is not None:
         cost = session.get(RecurringCost, recurring_cost_id)
         assert cost is not None  # _check_create_rules just validated ownership
-        occurrence_date = _pin_for(session, cost)
+        link = _link_to(cost, _pin_for(session, cost))
     elif recurring_income_id is not None:
         income = session.get(RecurringIncome, recurring_income_id)
         assert income is not None  # _check_create_rules just validated ownership
-        occurrence_date = _pin_for(session, income)
+        link = _link_to(income, _pin_for(session, income))
     # Lock the touched Wallets in ascending id order and enforce the freeze
     # rule under the lock, so the write serializes with a concurrent freeze
     # (whose Balance check must not see a stale sum).
@@ -439,11 +482,6 @@ def create_transaction(
             date=from_rome_day(date),
             source_wallet_id=source_wallet_id,
             destination_wallet_id=destination_wallet_id,
-            # A qualifying Transfer carries its link and pin exactly like an
-            # Expense or Income does (ADR-0027).
-            recurring_cost_id=recurring_cost_id,
-            recurring_income_id=recurring_income_id,
-            occurrence_date=occurrence_date,
             description=description,
             latitude=latitude,
             longitude=longitude,
@@ -458,15 +496,16 @@ def create_transaction(
             amount=amount,
             date=from_rome_day(date),
             category_id=category_id,
-            recurring_cost_id=recurring_cost_id,
-            recurring_income_id=recurring_income_id,
-            occurrence_date=occurrence_date,
             description=description,
             latitude=latitude,
             longitude=longitude,
             place_name=place_name,
             place_id=place_id,
         )
+    if link is not None:
+        # A qualifying Transfer carries its link and pin exactly like an
+        # Expense or Income does (ADR-0027).
+        transaction.links.append(link)
     session.add(transaction)
     if commit:
         # The import pipeline (T13) calls this with commit=False to insert many
@@ -521,47 +560,27 @@ def update_transaction(
             # immutable on edit, so the stored legs are the pair the write
             # leaves in place.
             if recurring_cost_id is None:
-                if transaction.recurring_cost_id is not None:
-                    # Unlinking frees the Occurrence: the row's pin is
-                    # cleared. The pin column is shared, so the guard keeps
-                    # an income link's pin intact if one ever rode along.
-                    transaction.recurring_cost_id = None
-                    if transaction.recurring_income_id is None:
-                        transaction.occurrence_date = None
+                # Unlinking frees the Occurrence; an income link, if the
+                # Transfer carries that one, is left alone.
+                _unlink(transaction, COST)
             else:
                 source, destination = _transfer_leg_wallets(session, transaction)
                 _check_transfer_cost_link_legs(source, destination)
-                # Linking (or relinking) pays the oldest Unpaid Occurrence
-                # right now — the Transaction's own pin excluded, so it can
-                # re-pin the very Occurrence it already covers. The
-                # assignment is pinned at this moment: a later date edit
-                # never reassigns it (issue #57).
                 cost = owned_or_raise(
                     session, RecurringCost, account_id, recurring_cost_id
                 )
-                transaction.recurring_cost_id = recurring_cost_id
-                transaction.occurrence_date = _pin_for(
-                    session, cost, exclude_transaction_id=transaction.id
-                )
+                _set_link(session, transaction, cost)
         elif transaction.type != TransactionType.EXPENSE.value:
             raise TransactionRuleError(
                 "Only Expenses can be linked to a Recurring Cost",
                 code="transaction.cost_link_expense_only",
             )
         elif recurring_cost_id is None:
-            # Unlinking frees the Occurrence: the row's pin is cleared.
-            transaction.recurring_cost_id = None
-            transaction.occurrence_date = None
+            # Unlinking frees the Occurrence: the link is removed.
+            _unlink(transaction, COST)
         else:
-            # Linking (or relinking) pays the oldest Unpaid Occurrence right
-            # now — the Transaction's own pin excluded, so it can re-pin the
-            # very Occurrence it already covers. The assignment is pinned at
-            # this moment: a later date edit never reassigns it (issue #57).
             cost = owned_or_raise(session, RecurringCost, account_id, recurring_cost_id)
-            transaction.recurring_cost_id = recurring_cost_id
-            transaction.occurrence_date = _pin_for(
-                session, cost, exclude_transaction_id=transaction.id
-            )
+            _set_link(session, transaction, cost)
     if "recurring_income_id" in changes:
         recurring_income_id = changes["recurring_income_id"]
         if transaction.type == TransactionType.TRANSFER.value:
@@ -571,49 +590,29 @@ def update_transaction(
             # unlinking always succeeds, a link-set on a pair that does not
             # qualify is rejected.
             if recurring_income_id is None:
-                if transaction.recurring_income_id is not None:
-                    # Unlinking frees the Occurrence: the row's pin is
-                    # cleared, guarded against a cost link's pin the same
-                    # way as the cost branch above.
-                    transaction.recurring_income_id = None
-                    if transaction.recurring_cost_id is None:
-                        transaction.occurrence_date = None
+                # Unlinking frees the Occurrence; a cost link is left
+                # alone, as in the cost branch above.
+                _unlink(transaction, INCOME)
             else:
                 source, destination = _transfer_leg_wallets(session, transaction)
                 _check_transfer_income_link_legs(source, destination)
-                # Linking (or relinking) pays the oldest Unpaid Occurrence
-                # right now — the Transaction's own pin excluded, so it can
-                # re-pin the very Occurrence it already covers. The
-                # assignment is pinned at this moment: a later date edit
-                # never reassigns it (issue #61).
                 income = owned_or_raise(
                     session, RecurringIncome, account_id, recurring_income_id
                 )
-                transaction.recurring_income_id = recurring_income_id
-                transaction.occurrence_date = _pin_for(
-                    session, income, exclude_transaction_id=transaction.id
-                )
+                _set_link(session, transaction, income)
         elif transaction.type != TransactionType.INCOME.value:
             raise TransactionRuleError(
                 "Only Incomes can be linked to a Recurring Income",
                 code="transaction.income_link_income_only",
             )
         elif recurring_income_id is None:
-            # Unlinking frees the Occurrence: the row's pin is cleared.
-            transaction.recurring_income_id = None
-            transaction.occurrence_date = None
+            # Unlinking frees the Occurrence: the link is removed.
+            _unlink(transaction, INCOME)
         else:
-            # Linking (or relinking) pays the oldest Unpaid Occurrence right
-            # now — the Transaction's own pin excluded, so it can re-pin the
-            # very Occurrence it already covers. The assignment is pinned at
-            # this moment: a later date edit never reassigns it (issue #61).
             income = owned_or_raise(
                 session, RecurringIncome, account_id, recurring_income_id
             )
-            transaction.recurring_income_id = recurring_income_id
-            transaction.occurrence_date = _pin_for(
-                session, income, exclude_transaction_id=transaction.id
-            )
+            _set_link(session, transaction, income)
     if "amount" in changes:
         transaction.amount = changes["amount"]
     if "date" in changes:
@@ -741,20 +740,15 @@ def undo_transaction(
     # The original pin comes back exactly (ADR-0031): the pinned Occurrence
     # must still be free on the definition's Timeline, or the undo fails
     # with an explicit message rather than re-linking elsewhere.
+    linked: list[Definition] = []
     if recurring_cost_id is not None:
-        _check_pin_free(
-            session,
-            owned_or_raise(session, RecurringCost, account_id, recurring_cost_id),
-            occurrence_date,
-            transaction_id,
-        )
+        linked.append(owned_or_raise(session, RecurringCost, account_id, recurring_cost_id))
     if recurring_income_id is not None:
-        _check_pin_free(
-            session,
-            owned_or_raise(session, RecurringIncome, account_id, recurring_income_id),
-            occurrence_date,
-            transaction_id,
+        linked.append(
+            owned_or_raise(session, RecurringIncome, account_id, recurring_income_id)
         )
+    for definition in linked:
+        _check_pin_free(session, definition, occurrence_date, transaction_id)
 
     # Lock wallets in ascending id order
     lock_wallets(session, *wallet_ids)
@@ -775,15 +769,13 @@ def undo_transaction(
                 """INSERT INTO transactions (
                     id, account_id, type, amount, date,
                     source_wallet_id, destination_wallet_id,
-                    category_id, recurring_cost_id, recurring_income_id,
-                    occurrence_date, description,
+                    category_id, description,
                     latitude, longitude, place_name, place_id,
                     is_share, created_at
                 ) VALUES (
                     :id, :account_id, :type, :amount, :date,
                     :source_wallet_id, :destination_wallet_id,
-                    :category_id, :recurring_cost_id, :recurring_income_id,
-                    :occurrence_date, :description,
+                    :category_id, :description,
                     :latitude, :longitude, :place_name, :place_id,
                     :is_share, NOW()
                 )"""
@@ -798,9 +790,6 @@ def undo_transaction(
                 "destination_wallet_id": destination_wallet_id,
                 "is_share": is_share,
                 "category_id": category_id,
-                "recurring_cost_id": recurring_cost_id,
-                "recurring_income_id": recurring_income_id,
-                "occurrence_date": occurrence_dt,
                 "description": description,
                 "latitude": latitude,
                 "longitude": longitude,
@@ -813,14 +802,12 @@ def undo_transaction(
             text(
                 """INSERT INTO transactions (
                     id, account_id, type, amount, date,
-                    wallet_id, category_id, recurring_cost_id,
-                    recurring_income_id, occurrence_date, description,
+                    wallet_id, category_id, description,
                     latitude, longitude, place_name, place_id,
                     created_at
                 ) VALUES (
                     :id, :account_id, :type, :amount, :date,
-                    :wallet_id, :category_id, :recurring_cost_id,
-                    :recurring_income_id, :occurrence_date, :description,
+                    :wallet_id, :category_id, :description,
                     :latitude, :longitude, :place_name, :place_id,
                     NOW()
                 )"""
@@ -833,9 +820,6 @@ def undo_transaction(
                 "date": rome_dt,
                 "wallet_id": wallet_id,
                 "category_id": category_id,
-                "recurring_cost_id": recurring_cost_id,
-                "recurring_income_id": recurring_income_id,
-                "occurrence_date": occurrence_dt,
                 "description": description,
                 "latitude": latitude,
                 "longitude": longitude,
@@ -843,6 +827,15 @@ def undo_transaction(
                 "place_id": place_id,
             },
         )
+
+    # The links come back as new rows on the original pin (issue #164): a
+    # link has no identity a client holds, so only its definition and
+    # Occurrence are replayed. Flushed here so the re-read below finds them.
+    for definition in linked:
+        link = _link_to(definition, occurrence_dt)
+        link.transaction_id = transaction_id
+        session.add(link)
+    session.flush()
 
     # Re-sync the sequence: set to max(id) so future auto-generated ids
     # never collide with the restored id

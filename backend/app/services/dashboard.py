@@ -17,7 +17,7 @@ import calendar
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app import budget
@@ -26,6 +26,7 @@ from app.models import (
     Category,
     RecurringCost,
     RecurringIncome,
+    RecurringLink,
     Transaction,
     TransactionType,
 )
@@ -287,7 +288,10 @@ def _discretionary_spent(
         select(func.sum(Transaction.amount)).where(
             Transaction.account_id == account_id,
             Transaction.type == TransactionType.EXPENSE.value,
-            Transaction.recurring_cost_id.is_(None),
+            ~exists().where(
+                RecurringLink.transaction_id == Transaction.id,
+                RecurringLink.recurring_cost_id.is_not(None),
+            ),
             Transaction.date >= from_rome_day(first_day.isoformat()),
             Transaction.date < end_exclusive,
         )

@@ -1,8 +1,9 @@
 import enum
 from datetime import date, datetime
 
-# The Transaction class has a column named `date`; the Occurrence pin's
-# annotation uses this alias so the class body doesn't shadow the import.
+# The Transaction and DraftTransaction classes have a column named `date`;
+# a calendar-day annotation in those bodies uses this alias so the class
+# body doesn't shadow the import.
 OccurrenceDate = date
 from decimal import Decimal
 from typing import Literal
@@ -22,7 +23,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -233,39 +234,6 @@ class Transaction(Base):
     # and cleared together; never without coordinates (frontend invariant).
     place_name: Mapped[str | None] = mapped_column(Text)
     place_id: Mapped[str | None] = mapped_column(Text)
-    # The optional Recurring Cost link (issue #57, ADR-0010): an Expense may
-    # pin one Recurring Cost, paying exactly one Occurrence — the oldest
-    # Unpaid one at link time. A Transfer whose destination is a Contact
-    # Wallet may carry the same link (ADR-0027): money leaving the user's own
-    # Wallet for a tracked person. `occurrence_date` is the paid Occurrence's
-    # own date, stored and never recomputed: later edits to the Transaction's
-    # date don't reassign it, and editing the cost's definition leaves
-    # already-Paid Occurrences as they were. Unlinking or deleting the
-    # Transaction nulls both columns (freeing the Occurrence); deleting the
-    # Recurring Cost severs the link via ON DELETE SET NULL, the Transaction
-    # surviving as an ordinary one. Income never carries a link.
-    recurring_cost_id: Mapped[int | None] = mapped_column(
-        ForeignKey("recurring_costs.id", ondelete="SET NULL"), index=True
-    )
-    # The pin of the paid Occurrence (issue #57): the occurrence's own date,
-    # stored at link time and never recomputed. Uses the OccurrenceDate
-    # alias: the column named `date` shadows the import in this class body.
-    occurrence_date: Mapped[OccurrenceDate | None] = mapped_column(Date)
-    # The optional Recurring Income link (issue #61, ADR-0010/0011): the
-    # mirror of the Recurring Cost link above — an Income may pin one
-    # Recurring Income, paying exactly one Occurrence (the oldest Unpaid one
-    # at link time) via the same shared `occurrence_date` pin. A Transfer
-    # whose source is a Contact Wallet may carry the same link (ADR-0027):
-    # money arriving from a tracked person. The same invariants hold: the
-    # pin is stored, never recomputed; unlinking or deleting the Transaction
-    # nulls both columns (freeing the Occurrence); deleting the Recurring
-    # Income severs the link via ON DELETE SET NULL.
-    # A Transaction is one type, so the two links never coexist: Expenses
-    # carry only recurring_cost_id, Incomes only recurring_income_id, and a
-    # Transfer only the one its pair's direction allows (ADR-0027).
-    recurring_income_id: Mapped[int | None] = mapped_column(
-        ForeignKey("recurring_incomes.id", ondelete="SET NULL"), index=True
-    )
     # The mirrored pair this Transaction belongs to (issue #156, ADR-0039):
     # a key its two halves share, each in its own Account's ledger. The one
     # an Account recorded on its linked Contact Wallet gets it when its
@@ -296,6 +264,24 @@ class Transaction(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # The Recurring links of the Transaction (issue #164, ADR-0041), oldest
+    # first. They are rows of their own and go with the Transaction: the
+    # database cascades the delete, and a link taken out of the list is
+    # deleted, which frees its Occurrence.
+    links: Mapped[list["RecurringLink"]] = relationship(
+        order_by="RecurringLink.id",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+    )
+
+    @property
+    def link(self) -> "RecurringLink | None":
+        """The one Recurring link of the Transaction, or None. The rules
+        still allow a single link (ADR-0010/0011/0027); issue #165 lets a
+        Transaction carry several, and every reader of this property then
+        reads `links`."""
+        return self.links[0] if self.links else None
 
     @property
     def in_live_pair(self) -> bool:
@@ -304,6 +290,64 @@ class Transaction(Base):
         #156, #158). Once the link is gone it keeps its key — so it is
         never mirrored anew — but is an ordinary Transaction again."""
         return self.mirror_key is not None and self.mirror_link_id is not None
+
+
+class RecurringLink(Base):
+    """One Recurring link (ADR-0041, issue #164): a Transaction paying one
+    Occurrence of a Recurring Cost or of a Recurring Income. Exactly one of
+    the two definition columns is set (the CHECK enforces it, as on
+    RecurringSkip). An Expense, or a Transfer whose destination is a
+    Contact Wallet, links a Recurring Cost; an Income, or a Transfer whose
+    source is a Contact Wallet, a Recurring Income (ADR-0027).
+
+    `occurrence_date` is the pin: the paid Occurrence's own date — the
+    oldest Unpaid one at link time (ADR-0010) — stored and never
+    recomputed, so a later edit to the Transaction's date does not reassign
+    it and editing the definition leaves already-Paid Occurrences as they
+    were. It is nullable only for what the old Transaction columns let in:
+    an Undo or a Restore naming a definition and no date. Such a link pays
+    no Occurrence, yet still keeps its Expense from being Discretionary.
+
+    An Occurrence is paid by at most one link: one partial unique index
+    per kind on (definition, Occurrence date). Removing the row frees the
+    Occurrence. It goes with its Transaction and with its definition (ON
+    DELETE CASCADE), the Transaction surviving the latter as an ordinary
+    one.
+    """
+
+    __tablename__ = "recurring_links"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(recurring_cost_id, recurring_income_id) = 1",
+            name="ck_recurring_links_one_definition",
+        ),
+        Index(
+            "uq_recurring_links_cost_occurrence",
+            "recurring_cost_id",
+            "occurrence_date",
+            unique=True,
+            postgresql_where=text("recurring_cost_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_recurring_links_income_occurrence",
+            "recurring_income_id",
+            "occurrence_date",
+            unique=True,
+            postgresql_where=text("recurring_income_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"), index=True
+    )
+    recurring_cost_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recurring_costs.id", ondelete="CASCADE")
+    )
+    recurring_income_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recurring_incomes.id", ondelete="CASCADE")
+    )
+    occurrence_date: Mapped[date | None] = mapped_column(Date)
 
 
 class RecurringSkip(Base):
@@ -318,8 +362,7 @@ class RecurringSkip(Base):
     the definition is edited: a skipped month becomes its year when the
     interval turns yearly, a skipped year becomes its month when it turns
     monthly, and a period holding no Occurrence lies dormant. Exactly one
-    of the two definition FKs is set (the CHECK enforces it, mirroring the
-    Transaction link columns); deleting a definition cascades its skips
+    of the two definition FKs is set (the CHECK enforces it, as on RecurringLink); deleting a definition cascades its skips
     away (ON DELETE CASCADE). Un-skipping deletes the row.
     """
 

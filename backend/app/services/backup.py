@@ -34,6 +34,7 @@ from app.models import (
     Category,
     RecurringCost,
     RecurringIncome,
+    RecurringLink,
     RecurringSkip,
     Transaction,
     Wallet,
@@ -774,9 +775,6 @@ def restore_from_backup(
                     source_wallet_id=source_wallet_id,
                     destination_wallet_id=destination_wallet_id,
                     category_id=None,
-                    recurring_cost_id=recurring_cost_id,
-                    recurring_income_id=recurring_income_id,
-                    occurrence_date=occurrence_date_obj,
                     description=tx.description,
                     latitude=tx.latitude,
                     longitude=tx.longitude,
@@ -789,12 +787,26 @@ def restore_from_backup(
                     date=from_rome_day(tx.date),
                     wallet_id=wallet_id,
                     category_id=category_id,
-                    recurring_cost_id=recurring_cost_id,
-                    recurring_income_id=recurring_income_id,
-                    occurrence_date=occurrence_date_obj,
                     description=tx.description,
                     latitude=tx.latitude,
                     longitude=tx.longitude,
+                )
+            # The link is a row of its own (issue #164): the three columns
+            # of the Transactions sheet become one RecurringLink per
+            # definition named, on the Occurrence date the sheet carries.
+            if recurring_cost_id is not None:
+                t.links.append(
+                    RecurringLink(
+                        recurring_cost_id=recurring_cost_id,
+                        occurrence_date=occurrence_date_obj,
+                    )
+                )
+            if recurring_income_id is not None:
+                t.links.append(
+                    RecurringLink(
+                        recurring_income_id=recurring_income_id,
+                        occurrence_date=occurrence_date_obj,
+                    )
                 )
             session.add(t)
 

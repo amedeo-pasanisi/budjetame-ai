@@ -471,6 +471,7 @@ def _change_draft(
     left its ledger — with the amount, date and Description proposed, or,
     for a removal, its own."""
     assert target.mirror_key is not None
+    link = target.link
     return DraftTransaction(
         account_id=target.account_id,
         type=target.type,
@@ -480,8 +481,8 @@ def _change_draft(
         source_wallet_id=target.source_wallet_id,
         destination_wallet_id=target.destination_wallet_id,
         category_id=target.category_id,
-        recurring_cost_id=target.recurring_cost_id,
-        recurring_income_id=target.recurring_income_id,
+        recurring_cost_id=link.recurring_cost_id if link is not None else None,
+        recurring_income_id=link.recurring_income_id if link is not None else None,
         description=description,
         origin=DraftOrigin.MIRROR.value,
         purpose=purpose.value,
