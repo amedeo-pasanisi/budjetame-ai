@@ -235,7 +235,7 @@ The Settings action that replaces the Account's current data — Transactions, W
 _Avoid_: re-import, import a backup, rollback
 
 **Undo**:
-The 10-second window after deleting a Transaction, a Frozen Wallet or a frozen Recurring definition in which that deletion can be reversed: one stack of up to three toasts (newest first) sits at the bottom of the screen on every tab, each naming what was deleted and running its own countdown, and tapping Undo re-creates the very same entity — same id; for a Transaction the same Recurring pin, for a Wallet or definition still frozen — through a dedicated endpoint. If the pinned Occurrence was already paid by another Transaction in the meantime, or the deleted Wallet's or definition's name was taken, the undo fails with a specific message rather than silently re-linking or renaming. The window is client-enforced and dies with the session.
+The 10-second window after deleting a Transaction, a Frozen Wallet or a frozen Recurring definition in which that deletion can be reversed: one stack of up to three toasts (newest first) sits at the bottom of the screen on every tab, each naming what was deleted and running its own countdown, and tapping Undo re-creates the very same entity — same id; for a Transaction every Recurring link on the Occurrence it paid, for a Wallet or definition still frozen — through a dedicated endpoint. If one of those Occurrences was already paid by another Transaction in the meantime, or the deleted Wallet's or definition's name was taken, the undo fails as a whole with a specific message rather than silently re-linking, renaming, or restoring only some of the links. The window is client-enforced and dies with the session.
 _Avoid_: undo history, redo, soft delete, trash
 
 ### Forms

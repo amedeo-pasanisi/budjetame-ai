@@ -3,14 +3,54 @@
  *
  * Uses fake timers for the countdown and display helpers (queryByText,
  * getByRole) to assert what the user sees. The component seam is the
- * props: stack, onUndo, onDismiss — no API mocking needed. */
+ * props: stack, onUndo, onDismiss — no API mocking needed.
+ *
+ * The last block drives the toast through the provider that owns the stack
+ * (issue #170): there the Undo button reaches the api, so the barrel is
+ * mocked for it — the four undo calls the provider knows. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { renderWithIntl } from "./test/renderWithIntl"
-import type { RecurringDefinition, Transaction, Wallet } from './api'
+import { ApiError, undoTransaction } from './api'
+import type { RecurringDefinition, RecurringLink, Transaction, Wallet } from './api'
+import { useUndo } from './undoContext'
+import { UndoProvider } from './UndoProvider'
 import { entryKey } from './undoStack'
 import { UndoToastStack, type UndoEntry } from './UndoToastStack'
+
+vi.mock('./api', () => {
+  class ApiError extends Error {
+    status: number
+    detail: unknown
+    code?: string
+    params?: Record<string, string>
+
+    constructor(
+      message: string,
+      status: number,
+      detail?: unknown,
+      code?: string,
+      params?: Record<string, string>,
+    ) {
+      super(message)
+      this.status = status
+      this.detail = detail
+      this.code = code
+      this.params = params
+    }
+  }
+  return {
+    ApiError,
+    TOKEN_KEY: 'budjetame.token',
+    undoTransaction: vi.fn(),
+    undoWalletDelete: vi.fn(),
+    undoRecurringCostDelete: vi.fn(),
+    undoRecurringIncomeDelete: vi.fn(),
+  }
+})
+
+const undoTransactionMock = vi.mocked(undoTransaction)
 
 const baseTransaction: Transaction = {
   id: 1,
@@ -254,5 +294,95 @@ describe('UndoToastStack', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss undo error' }))
     expect(onDismissError).toHaveBeenCalled()
+  })
+})
+
+describe('Undo of a Transaction that paid several Occurrences (issue #170)', () => {
+  // One Transfer from a contact that settled two bills, one of them for
+  // two months: three links, two definitions.
+  const links: RecurringLink[] = [
+    { id: 31, kind: 'income', definition_id: 4, occurrence_date: '2026-07-01' },
+    { id: 32, kind: 'income', definition_id: 9, occurrence_date: '2026-07-15' },
+    { id: 33, kind: 'income', definition_id: 4, occurrence_date: '2026-08-01' },
+  ]
+  const paid: Transaction = { ...baseTransaction, id: 7, description: 'Chiara', links }
+
+  /** A screen as the provider sees one: it reports a delete, and shows what
+   * an Undo gave it back. */
+  function Ledger() {
+    const { pushDeleted, restored } = useUndo()
+    return (
+      <>
+        <button onClick={() => pushDeleted({ kind: 'transaction', entity: paid })}>
+          Delete
+        </button>
+        {restored?.kind === 'transaction' && (
+          <p>
+            Back:{' '}
+            {restored.entity.links
+              .map((link) => `${link.definition_id}@${link.occurrence_date}`)
+              .join(' ')}
+          </p>
+        )}
+      </>
+    )
+  }
+
+  const deleteThenUndo = async (locale: 'en' | 'it', undo: string) => {
+    renderWithIntl(
+      <UndoProvider>
+        <Ledger />
+      </UndoProvider>,
+      { locale },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(await screen.findByRole('button', { name: undo }))
+  }
+
+  beforeEach(() => {
+    undoTransactionMock.mockReset()
+  })
+
+  it('Undo sends the Transaction back with every link, and the screen gets them all back', async () => {
+    // The server answers with new link ids on the same Occurrences.
+    undoTransactionMock.mockResolvedValue({
+      ...paid,
+      links: links.map((link) => ({ ...link, id: link.id + 100 })),
+    })
+
+    await deleteThenUndo('en', 'Undo')
+
+    await waitFor(() => expect(undoTransactionMock).toHaveBeenCalledTimes(1))
+    expect(undoTransactionMock.mock.calls[0][1].links).toEqual(links)
+    expect(await screen.findByText('Back: 4@2026-07-01 9@2026-07-15 4@2026-08-01')).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('says in the Language that an Occurrence was paid meanwhile, and brings nothing back', async () => {
+    undoTransactionMock.mockRejectedValue(
+      new ApiError(
+        'This Occurrence was already paid by another Transaction',
+        422,
+        'This Occurrence was already paid by another Transaction',
+        'transaction.occurrence_paid',
+      ),
+    )
+
+    await deleteThenUndo('it', 'Annulla')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Questa occorrenza è già stata pagata da un'altra transazione.",
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Back:/)).not.toBeInTheDocument()
+  })
+
+  it('still shows the message of a refusal that names no rule', async () => {
+    undoTransactionMock.mockRejectedValue(new ApiError('Could not undo transaction', 500))
+
+    await deleteThenUndo('en', 'Undo')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not undo transaction')
   })
 })

@@ -30,6 +30,13 @@ here and on GitHub Releases.
   New read: `GET /recurring-costs/{id}/next-unpaid-occurrences` (and
   `/recurring-incomes/…`) `?count=N&freed_link_id=…` answers the dates
   the next N new links would pay.
+- **Undo brings back every Recurring link** (#170, ADR-0031): undoing the
+  delete of a Transaction that paid several Occurrences returns it with
+  each link on the Occurrence it paid, in the same order. If one of them
+  was paid by another Transaction in the meantime, the undo fails as a
+  whole and the toast says so — now in the app's Language, like every
+  other rule an undo can meet. A replay naming one Occurrence twice is
+  refused (`transaction.link_occurrence_twice`).
 
 ### Changed
 

@@ -34,6 +34,7 @@ import {
   type DeletedEntity,
   type UndoEntry,
 } from './undoStack'
+import { ruleErrorMessage } from './ruleErrors'
 import { UndoContext, type RestoredEntity } from './undoContext'
 import { UndoToastStack } from './UndoToastStack'
 
@@ -60,7 +61,8 @@ async function replay(token: string, entry: UndoEntry): Promise<DeletedEntity> {
 }
 
 export function UndoProvider({ children }: { children: ReactNode }) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   // The stack (ADR-0031): in-memory, newest first, max three across kinds.
   const [stack, setStack] = useState<UndoEntry[]>([])
   const [restored, setRestored] = useState<RestoredEntity | null>(null)
@@ -77,8 +79,9 @@ export function UndoProvider({ children }: { children: ReactNode }) {
 
   // Undo (ADR-0031): call the kind's undo endpoint; the toast goes either
   // way — on success the restored entity reaches its screen, on failure
-  // (the name taken, the pin paid, a network error) the message shows
-  // above the toasts.
+  // (the name taken, a pin paid, a network error) the message shows
+  // above the toasts. A Transaction comes back with every link or not at
+  // all (issue #170), and the rule that refused it is said in the Language.
   const handleUndo = async (entry: UndoEntry) => {
     const token = localStorage.getItem(TOKEN_KEY) ?? ''
     const key = entryKey(entry)
@@ -92,7 +95,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       setStack((current) => removeEntry(current, key))
       setError(
         failure instanceof ApiError
-          ? failure.message
+          ? ruleErrorMessage(intl, failure, failure.message)
           : formatMessage({ id: 'undoToast.error' }),
       )
     }
