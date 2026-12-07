@@ -54,6 +54,16 @@ here and on GitHub Releases.
   whole and the toast says so — now in the app's Language, like every
   other rule an undo can meet. A replay naming one Occurrence twice is
   refused (`transaction.link_occurrence_twice`).
+- **The Assistant proposes several Recurring links** (#168, ADR-0041):
+  "Chiara paid me 200 for internet and gas" gives one Draft Transaction —
+  a Transfer from Chiara's Contact Wallet — listing both Recurring
+  Incomes in the order said, instead of one definition or two Drafts;
+  the same definition named twice ("two months of rent") is listed
+  twice. The Assistant now also links a Transfer with a Contact Wallet,
+  Recurring Costs when the money goes to the person and Recurring
+  Incomes when it comes from them, and is told what to change when a
+  definition is of the other kind, frozen or not the Account's. A
+  correction of another field of a Draft keeps every link it has.
 
 ### Changed
 
@@ -68,7 +78,7 @@ here and on GitHub Releases.
   new link, resolved); the kind is never sent. On `PATCH`, `links` left
   out keeps the stored links and an empty list removes them. Undo sends
   the links back as it received them. The Android app must be updated
-  with the server; the Assistant still carries one link (#168).
+  with the server.
 - **Breaking — the Draft Transaction API carries a list of Recurring
   definitions** (#167, ADR-0041), with no legacy fields:
   `recurring_cost_id` and `recurring_income_id` are gone from the Draft

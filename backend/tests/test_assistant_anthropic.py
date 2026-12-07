@@ -607,8 +607,8 @@ async def test_a_turn_for_an_anthropic_account_goes_through_the_adapter(
             "source_wallet_id": None,
             "destination_wallet_id": None,
             "category_id": category_id,
-            "recurring_cost_id": None,
-            "recurring_income_id": None,
+            "recurring_cost_ids": None,
+            "recurring_income_ids": None,
             "description": "Esselunga",
         }
 

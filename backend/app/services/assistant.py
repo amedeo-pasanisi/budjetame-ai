@@ -170,11 +170,12 @@ def admit_turn(account: Account, window: TurnWindow, *, now: float, bounds: Assi
 
 
 _DRAFT_TYPES = ("expense", "income", "transfer")
-# The Draft fields as the tools name them. The tools still speak of one
-# Recurring definition per kind, in two single fields, while a Draft stores
-# an ordered list (ADR-0041, issue #167): `_links_of_tool_fields` and
-# `_draft_payload` are the one translation between the two, until issue
-# #168 gives the tool schema the list.
+# The Draft fields as the tools name them. A Draft stores one ordered list
+# of Recurring definitions, each entry stating its kind (ADR-0041, issue
+# #167); the tools name them as one list of ids per kind (issue #168),
+# because the prompt lists Costs and Incomes apart and the two number
+# their ids apart: `_links_of_tool_fields` and `_draft_payload` are the
+# one translation between the two.
 _TOOL_DRAFT_FIELDS = (
     "type",
     "amount",
@@ -183,20 +184,20 @@ _TOOL_DRAFT_FIELDS = (
     "source_wallet_id",
     "destination_wallet_id",
     "category_id",
-    "recurring_cost_id",
-    "recurring_income_id",
+    "recurring_cost_ids",
+    "recurring_income_ids",
     "description",
 )
-# The tools' two single-link fields and the kind each names on a Draft.
-_LINK_FIELDS = {"recurring_cost_id": "cost", "recurring_income_id": "income"}
+# The tools' two lists of Recurring definitions and the kind each holds.
+_LINK_FIELDS = {"recurring_cost_ids": "cost", "recurring_income_ids": "income"}
 _ID_FIELDS = (
     "wallet_id",
     "source_wallet_id",
     "destination_wallet_id",
     "category_id",
-    "recurring_cost_id",
-    "recurring_income_id",
 )
+# The fields whose ids must be in the prompt's lists.
+_LISTED_FIELDS = (*_ID_FIELDS, *_LINK_FIELDS)
 _NULLISH = re.compile(r"^(|none|null|nil|n/a)$", re.IGNORECASE)
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _MAX_DESCRIPTION = 500
@@ -350,7 +351,7 @@ The user's active recurring costs and incomes:
 {recurring or "(none)"}
 
 Rules:
-- A Draft has: type (expense, income, transfer), amount, date, wallet (expense/income) or source and destination wallets (transfer), category (expense/income only, never transfer), an optional recurring link, an optional description.
+- A Draft has: type (expense, income, transfer), amount, date, wallet (expense/income) or source and destination wallets (transfer), category (expense/income only, never transfer), optional recurring links (a list: one payment can settle several), an optional description.
 - Create a Draft as soon as you caught at least an amount or a description of a movement. Never block a Draft on missing fields: leave what you do not know null. If the sentence contains no money movement at all, create nothing and say so briefly.
 - One sentence may contain several movements: one Draft each.
 - Defaults: date today unless the user says otherwise (relative dates count from today); type expense when money leaves the user; wallet null unless the user names one.
@@ -358,6 +359,8 @@ Rules:
 - Never invent wallets, categories or recurring definitions; you cannot create them.
 - Money moving between two of the user's wallets, or between the user and a contact wallet, is a transfer. A contact wallet (type contact) is a person: "Marco paid me back 20" is a transfer from Marco to the user's wallet; "I lent Marco 50" is a transfer to Marco.
 - Paying a recurring cost (e.g. rent) is an expense linked to that recurring cost, with its amount when the user gives none. Receiving a recurring income (e.g. salary) is an income linked to that recurring income.
+- One payment that settles several recurring definitions is one Draft listing them all, in the order the user said them, never one Draft each: "Chiara paid me 200 for internet and gas" is one transfer of 200 from Chiara's contact wallet with both recurring incomes in recurring_income_ids. List a definition once per occurrence paid ("two months of rent" lists rent twice). The amount is what the user said, never split among the links.
+- All the links of a Draft are one kind: recurring costs on an expense or on a transfer to a contact wallet, recurring incomes on an income or on a transfer from a contact wallet. A transfer between two of the user's own wallets has none.
 - Corrections ("no, it was 35", "the lunch was 14") update the matching Draft of this conversation; "forget it", "lascia stare", "scrap that" discard it. Never touch Drafts you did not create in this conversation.
 - Keep the description short: what the user said the movement was (shop, thing), in the user's words.
 - Your written reply lists each Draft you created or changed as one line: type, amount, date, wallet, category, link; mark missing fields as missing.
@@ -378,6 +381,10 @@ def _nullable(json_type: str, description: str) -> dict[str, Any]:
     return {"type": [json_type, "null"], "description": description}
 
 
+def _id_list(description: str) -> dict[str, Any]:
+    return {"type": ["array", "null"], "items": {"type": "integer"}, "description": description}
+
+
 # Every field required and nullable (strict schemas): a strict model must
 # name what it does not know, a lax one gets the missing keys filled by
 # `normalize_tool_input`.
@@ -393,8 +400,14 @@ _DRAFT_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
     "source_wallet_id": _nullable("integer", "Source wallet id for transfer"),
     "destination_wallet_id": _nullable("integer", "Destination wallet id for transfer"),
     "category_id": _nullable("integer", "Category id for expense/income"),
-    "recurring_cost_id": _nullable("integer", "Recurring cost id this expense pays"),
-    "recurring_income_id": _nullable("integer", "Recurring income id this income receives"),
+    "recurring_cost_ids": _id_list(
+        "Recurring cost ids this expense, or transfer to a contact wallet, pays, in the "
+        "order said; an id once per occurrence paid"
+    ),
+    "recurring_income_ids": _id_list(
+        "Recurring income ids this income, or transfer from a contact wallet, receives, in "
+        "the order said; an id once per occurrence received"
+    ),
     "description": _nullable("string", "Short free text"),
 }
 
@@ -457,8 +470,9 @@ TOOLS: tuple[ToolSpec, ...] = (
         description=(
             "Create one Draft Transaction. Every field you do not know is JSON null "
             '(never the string "None"). Expense/income: wallet_id and category_id; '
-            "transfer: source_wallet_id and destination_wallet_id, no category. A "
-            "recurring link only when the user is paying/receiving that definition."
+            "transfer: source_wallet_id and destination_wallet_id, no category. "
+            "Recurring ids only when the user is paying/receiving those definitions: "
+            "every one this payment settles, in one list of one kind."
         ),
         input_schema=_object_schema(_DRAFT_FIELD_SCHEMAS),
     ),
@@ -466,7 +480,8 @@ TOOLS: tuple[ToolSpec, ...] = (
         name=UPDATE_TOOL,
         description=(
             "Change fields of a Draft of this conversation. Null leaves a field unchanged; "
-            "changing the type drops the fields the new type does not carry."
+            "changing the type drops the fields the new type does not carry. A recurring "
+            "list is written whole: send every id it should end with, [] to remove them all."
         ),
         input_schema=_object_schema(
             {"id": {"type": "integer", "description": "Draft id"}, **_DRAFT_FIELD_SCHEMAS}
@@ -519,11 +534,26 @@ def _as_id(value: object) -> object:
     return value
 
 
+def _as_id_list(value: object) -> object:
+    """A list of ids cleaned entry by entry, its nullish entries dropped; a
+    bare id is a list of one, and a bare "none" (null, 0) stays null: only
+    a list the model wrote can be the empty list that clears. Anything
+    else is left for the validator to name."""
+    if isinstance(value, list):
+        ids = [None if _is_nullish(item) else _as_id(item) for item in value]
+        return [item for item in ids if item is not None]
+    if value is None or isinstance(value, dict):
+        return value
+    value = _as_id(value)
+    return None if value is None else [value]
+
+
 def normalize_tool_input(raw: dict[str, Any]) -> dict[str, Any]:
     """The draft fields of a tool input, cleaned before validation: absent
     keys and nullish strings become null, numeric strings become numbers
     for ids and the amount (`1,20` accepted), id 0 becomes null, `type` is
-    lowercased. Only the Draft fields: `id` is handled by the caller."""
+    lowercased, the lists of Recurring ids are cleaned alike. Only the
+    Draft fields: `id` is handled by the caller."""
     out: dict[str, Any] = {}
     for name in _TOOL_DRAFT_FIELDS:
         value = raw.get(name)
@@ -532,6 +562,8 @@ def normalize_tool_input(raw: dict[str, Any]) -> dict[str, Any]:
         out["amount"] = out["amount"].strip().replace(",", ".")
     for name in _ID_FIELDS:
         out[name] = _as_id(out[name])
+    for name in _LINK_FIELDS:
+        out[name] = _as_id_list(out[name])
     if out["type"] is not None:
         out["type"] = str(out["type"]).strip().lower()
     if out["description"] is not None and not isinstance(out["description"], str):
@@ -568,16 +600,50 @@ def _require_int(name: str, value: object) -> int:
     return value
 
 
+def _definition_ids(
+    catalog: Catalog, name: str, kind: str, value: object, *, listed: bool
+) -> list[int]:
+    """One of the tools' lists of Recurring ids (null is the empty list),
+    every entry an id and, when `listed`, an active definition of the
+    list's kind: one entry that is not refuses the whole list, named."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ToolError(
+            f"{name} must be a list of recurring {kind} ids; send a list of listed ids or "
+            "leave it empty"
+        )
+    ids = [_require_int(f"{name} entry", item) for item in value]
+    for definition_id in ids if listed else ():
+        if catalog.recurring_definition(kind, definition_id) is None:
+            raise ToolError(
+                f"{name} entry {definition_id} is not one of the user's active recurring "
+                f"{kind}s listed in the prompt; use listed recurring {kind} ids only or leave "
+                f"{name} empty"
+            )
+    return ids
+
+
+def _is_contact(catalog: Catalog, wallet_id: int | None) -> bool | None:
+    """Whether a Wallet is a Contact Wallet; None when the Draft names
+    none there or the Wallet is no longer listed."""
+    wallet = None if wallet_id is None else catalog.wallet(wallet_id)
+    return None if wallet is None else wallet.type == "contact"
+
+
 def validate_draft(
-    catalog: Catalog, draft: dict[str, Any], *, listed_ids: Sequence[str] = _ID_FIELDS
+    catalog: Catalog, draft: dict[str, Any], *, listed_ids: Sequence[str] = _LISTED_FIELDS
 ) -> dict[str, Any]:
     """The Draft fields checked against the catalogue and each other, in the
-    stored types (Decimal amount, "YYYY-MM-DD" day, ints). Every message
-    names the field to leave null, so the model can repair the input in one
-    step instead of filling junk (#122). `listed_ids` are the id fields that
-    must be in the prompt's lists: all of them for a create, only the ones
-    the patch names for an update (a Wallet frozen since the Draft was
-    created must not block a correction of its amount). Raises `ToolError`."""
+    stored types (Decimal amount, "YYYY-MM-DD" day, ints, lists of ints).
+    Every message names the field to leave null or empty, so the model can
+    repair the input in one step instead of filling junk (#122).
+    `listed_ids` are the fields whose ids must be in the prompt's lists:
+    all of them for a create, only the ones the patch names for an update
+    (a Wallet or a definition frozen since the Draft was created must not
+    block a correction of its amount). The Recurring definitions must be of
+    the kind that fits the Draft as far as it says (ADR-0041): the full
+    link rules are the Approve's. Raises `ToolError`."""
     out = dict(draft)
     listed = set(listed_ids)
     kind = out["type"]
@@ -607,21 +673,9 @@ def validate_draft(
                 f"category_id {out['category_id']} is not one of the user's categories listed "
                 "in the prompt; use a listed id or leave category_id null"
             )
-    if "recurring_cost_id" in listed and out["recurring_cost_id"] is not None and (
-        catalog.recurring_definition("cost", out["recurring_cost_id"]) is None
-    ):
-        raise ToolError(
-            f"recurring_cost_id {out['recurring_cost_id']} is not one of the user's active "
-            "recurring costs listed in the prompt; use a listed id or leave recurring_cost_id null"
-        )
-    if "recurring_income_id" in listed and out["recurring_income_id"] is not None and (
-        catalog.recurring_definition("income", out["recurring_income_id"]) is None
-    ):
-        raise ToolError(
-            f"recurring_income_id {out['recurring_income_id']} is not one of the user's active "
-            "recurring incomes listed in the prompt; use a listed id or leave "
-            "recurring_income_id null"
-        )
+    for name, link_kind in _LINK_FIELDS.items():
+        out[name] = _definition_ids(catalog, name, link_kind, out[name], listed=name in listed)
+    costs, incomes = out["recurring_cost_ids"], out["recurring_income_ids"]
 
     if kind in ("expense", "income"):
         if out["source_wallet_id"] is not None or out["destination_wallet_id"] is not None:
@@ -641,17 +695,33 @@ def validate_draft(
             )
         if out["category_id"] is not None:
             raise ToolError("a transfer never carries a category; leave category_id null")
-    if kind == "income" and out["recurring_cost_id"] is not None:
-        raise ToolError("an income cannot pay a recurring cost; leave recurring_cost_id null")
-    if kind == "expense" and out["recurring_income_id"] is not None:
+    if kind == "income" and costs:
+        raise ToolError("an income cannot pay recurring costs; leave recurring_cost_ids empty")
+    if kind == "expense" and incomes:
         raise ToolError(
-            "an expense cannot receive a recurring income; leave recurring_income_id null"
+            "an expense cannot receive recurring incomes; leave recurring_income_ids empty"
         )
-    if out["recurring_cost_id"] is not None and out["recurring_income_id"] is not None:
+    if costs and incomes:
         raise ToolError(
-            "a draft links to at most one recurring definition; leave recurring_cost_id or "
-            "recurring_income_id null"
+            "the recurring links of a draft are all one kind; leave recurring_cost_ids or "
+            "recurring_income_ids empty"
         )
+    if kind == "transfer" and (costs or incomes):
+        # Each leg the Draft already names is enough to tell (ADR-0027):
+        # a Cost is paid from an own Wallet to a Contact Wallet, an Income
+        # is received the other way round.
+        from_contact = _is_contact(catalog, out["source_wallet_id"])
+        to_contact = _is_contact(catalog, out["destination_wallet_id"])
+        if costs and (from_contact is True or to_contact is False):
+            raise ToolError(
+                "a transfer pays recurring costs only from one of the user's own wallets to "
+                "a contact wallet; leave recurring_cost_ids empty"
+            )
+        if incomes and (from_contact is False or to_contact is True):
+            raise ToolError(
+                "a transfer receives recurring incomes only from a contact wallet to one of "
+                "the user's own wallets; leave recurring_income_ids empty"
+            )
     if out["source_wallet_id"] is not None and out["source_wallet_id"] == out["destination_wallet_id"]:
         raise ToolError(
             "source_wallet_id and destination_wallet_id must differ; leave one null if unknown"
@@ -840,21 +910,20 @@ def bundle_keys_in_transcript(transcript: Sequence[Message]) -> set[str]:
 
 def _links_of_tool_fields(fields: dict[str, Any]) -> list[dict[str, Any]]:
     """The list of definitions a Draft stores (`draft_service.DraftLink`)
-    for the tools' two single-link fields: at most one of each kind."""
+    for the tools' two validated lists, each in its order. Only one of the
+    two has entries (`validate_draft`)."""
     return [
-        {"kind": kind, "definition_id": fields[name]}
+        {"kind": kind, "definition_id": definition_id}
         for name, kind in _LINK_FIELDS.items()
-        if fields[name] is not None
+        for definition_id in fields[name]
     ]
 
 
 def _draft_payload(draft: DraftTransaction) -> dict[str, Any]:
     """A Draft as the model reads it back: the wire fields, ids only (the
-    prompt holds the names). Of the definitions it lists, the first of
-    each kind (`_TOOL_DRAFT_FIELDS`)."""
-    first: dict[str, int] = {}
-    for link in draft_service.links_of(draft):
-        first.setdefault(link["kind"], link["definition_id"])
+    prompt holds the names). The definitions it lists come back whole, in
+    order, in the tools' list of their kind (`_TOOL_DRAFT_FIELDS`)."""
+    links = draft_service.links_of(draft)
     return {
         "id": draft.id,
         "type": draft.type,
@@ -864,7 +933,10 @@ def _draft_payload(draft: DraftTransaction) -> dict[str, Any]:
         "source_wallet_id": draft.source_wallet_id,
         "destination_wallet_id": draft.destination_wallet_id,
         "category_id": draft.category_id,
-        **{name: first.get(kind) for name, kind in _LINK_FIELDS.items()},
+        **{
+            name: [link["definition_id"] for link in links if link["kind"] == kind]
+            for name, kind in _LINK_FIELDS.items()
+        },
         "description": draft.description,
     }
 
@@ -873,11 +945,11 @@ def _fields_outside(draft_type: str) -> tuple[str, ...]:
     """The Draft fields a type never carries: what an update that switches
     to it must drop."""
     if draft_type == "transfer":
-        return ("wallet_id", "category_id", "recurring_cost_id", "recurring_income_id")
+        return ("wallet_id", "category_id", "recurring_cost_ids", "recurring_income_ids")
     if draft_type == "income":
-        return ("source_wallet_id", "destination_wallet_id", "recurring_cost_id")
+        return ("source_wallet_id", "destination_wallet_id", "recurring_cost_ids")
     if draft_type == "expense":
-        return ("source_wallet_id", "destination_wallet_id", "recurring_income_id")
+        return ("source_wallet_id", "destination_wallet_id", "recurring_income_ids")
     return ()
 
 
@@ -976,17 +1048,19 @@ class AccountTools:
         new_type = patch.get("type")
         if new_type is not None and new_type != stored["type"]:
             for name in _fields_outside(new_type):
-                if stored[name] is not None and name not in patch:
-                    patch[name] = None
+                if stored[name] not in (None, []) and name not in patch:
+                    patch[name] = [] if name in _LINK_FIELDS else None
         merged = validate_draft(
             self.catalog,
             {**stored, **patch},
-            listed_ids=[name for name in _ID_FIELDS if patch.get(name) is not None],
+            listed_ids=[name for name in _LISTED_FIELDS if patch.get(name) is not None],
         )
         changes = {name: merged[name] for name in patch if name not in _LINK_FIELDS}
         if any(name in patch for name in _LINK_FIELDS):
-            # A Draft's list is written whole: what the patch left alone of
-            # the two single fields is in `merged` as the Draft had it.
+            # A Draft's list is written whole, so only a patch that names a
+            # list writes it: any other update leaves every link the Draft
+            # has, however many (ADR-0041). The list the patch left alone
+            # is in `merged` as the Draft had it.
             changes["links"] = _links_of_tool_fields(merged)
         with _ids_must_be_listed():
             draft = draft_service.update_draft(

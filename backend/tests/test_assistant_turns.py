@@ -187,8 +187,8 @@ def _draft_input(**fields: Any) -> dict[str, Any]:
         "source_wallet_id": None,
         "destination_wallet_id": None,
         "category_id": None,
-        "recurring_cost_id": None,
-        "recurring_income_id": None,
+        "recurring_cost_ids": None,
+        "recurring_income_ids": None,
         "description": None,
     }
     return {**base, **fields}
@@ -319,50 +319,354 @@ async def test_second_turn_updates_the_draft_of_the_transcript(
     assert len(fake.calls[-1].messages) == len(transcript) + 3
 
 
-async def test_the_tools_recurring_definition_is_the_drafts_one_listed_definition(
+async def _draft(client: AsyncClient, token: str, draft_id: int) -> dict[str, Any]:
+    return {d["id"]: d for d in await _list_drafts(client, token)}[draft_id]
+
+
+def _result(turn: dict[str, Any], message: int = 2) -> dict[str, Any]:
+    """A tool result block of a turn's tail (the first one by default)."""
+    block: dict[str, Any] = turn["transcript_tail"][message]["content"][0]
+    return block
+
+
+async def test_a_turn_naming_several_definitions_yields_one_draft_listing_them_in_order(
     turn_client: tuple[AsyncClient, ScriptedAssistantModel],
 ) -> None:
-    """A Draft lists the definitions it is meant to pay (issue #167); the
-    tools still name one per kind until issue #168, so what the model
-    sends is the Draft's one entry, read back to it as it sent it. An
-    update that names no definition leaves the list alone, and one that
-    names another replaces it."""
+    """"Chiara paid me 200 for internet and gas" (ADR-0041, issue #168):
+    one Draft, a Transfer from Chiara's Contact Wallet, listing both
+    Recurring Incomes in the order the model named them; the result reads
+    the list back."""
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    mine = await _create_wallet(client, token, _name("Several mine"))
+    chiara = await _create_wallet(client, token, _name("Several Chiara"), "contact")
+    gas = await _create_recurring(client, token, "income", _name("Several gas"))
+    internet = await _create_recurring(client, token, "income", _name("Several internet"))
+
+    fake.script(
+        _tool_call(
+            "create_draft_transaction",
+            _draft_input(
+                type="transfer",
+                amount=200,
+                source_wallet_id=chiara,
+                destination_wallet_id=mine,
+                recurring_income_ids=[internet, gas],
+            ),
+        ),
+        _say("Trasferimento 200,00 da Chiara: internet, gas"),
+    )
+    result = await _turn(client, token, "Chiara mi ha dato 200 per internet e gas")
+
+    outcome = _result(result)
+    assert outcome["is_error"] is False, outcome
+    created = json.loads(outcome["content"])
+    assert created["recurring_income_ids"] == [internet, gas]
+    assert created["recurring_cost_ids"] == []
+    drafts = [d for d in await _list_drafts(client, token) if d["source_wallet_id"] == chiara]
+    assert len(drafts) == 1
+    assert drafts[0]["links"] == [
+        {"kind": "income", "definition_id": internet},
+        {"kind": "income", "definition_id": gas},
+    ]
+
+
+async def test_the_same_definition_twice_is_listed_twice(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    """Two months of rent in one payment: the definition is listed once per
+    Occurrence it pays, ids sent as a lax model sends them."""
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    wallet_id = await _create_wallet(client, token, _name("Twice wallet"))
+    rent = await _create_recurring(client, token, "cost", _name("Twice rent"))
+    gas = await _create_recurring(client, token, "cost", _name("Twice gas"))
+
+    draft_id, _ = await _create_turn(
+        client,
+        fake,
+        token,
+        type="expense",
+        amount=1600,
+        wallet_id=wallet_id,
+        recurring_cost_ids=[str(rent), gas, float(rent), None],
+        recurring_income_ids=[],
+    )
+
+    assert (await _draft(client, token, draft_id))["links"] == [
+        {"kind": "cost", "definition_id": rent},
+        {"kind": "cost", "definition_id": gas},
+        {"kind": "cost", "definition_id": rent},
+    ]
+
+
+async def test_a_single_id_where_a_list_is_asked_is_a_list_of_one(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    wallet_id = await _create_wallet(client, token, _name("Bare wallet"))
+    rent = await _create_recurring(client, token, "cost", _name("Bare rent"))
+
+    draft_id, _ = await _create_turn(
+        client, fake, token, type="expense", wallet_id=wallet_id, recurring_cost_ids=rent
+    )
+
+    assert (await _draft(client, token, draft_id))["links"] == [
+        {"kind": "cost", "definition_id": rent}
+    ]
+
+
+async def test_an_update_writes_the_list_it_names_and_leaves_alone_the_one_it_does_not(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    """Null leaves the list unchanged, as any field; a list is the whole
+    list to end with; an empty one clears it."""
     client, fake = turn_client
     token = await _login(client)
     await _configure(client, token)
     wallet_id = await _create_wallet(client, token, _name("Link wallet"))
     rent = await _create_recurring(client, token, "cost", _name("Link rent"))
     gas = await _create_recurring(client, token, "cost", _name("Link gas"))
+    water = await _create_recurring(client, token, "cost", _name("Link water"))
 
-    async def links() -> list[dict[str, Any]]:
-        return {d["id"]: d for d in await _list_drafts(client, token)}[draft_id]["links"]
+    def cost(definition_id: int) -> dict[str, Any]:
+        return {"kind": "cost", "definition_id": definition_id}
 
     draft_id, transcript = await _create_turn(
-        client, fake, token, type="expense", amount=30, wallet_id=wallet_id, recurring_cost_id=rent
+        client,
+        fake,
+        token,
+        type="expense",
+        amount=30,
+        wallet_id=wallet_id,
+        recurring_cost_ids=[rent, gas],
     )
-    created = json.loads(transcript[2]["content"][0]["content"])
-    assert (created["recurring_cost_id"], created["recurring_income_id"]) == (rent, None)
-    assert await links() == [{"kind": "cost", "definition_id": rent}]
 
     fake.script(
         _tool_call("update_draft_transaction", {"id": draft_id, **_draft_input(amount=35)}, "c2"),
         _say("ok"),
     )
-    await _turn(client, token, "no, erano 35", transcript)
-    assert await links() == [{"kind": "cost", "definition_id": rent}]
+    result = await _turn(client, token, "no, erano 35", transcript)
+    assert json.loads(_result(result)["content"])["recurring_cost_ids"] == [rent, gas]
+    assert (await _draft(client, token, draft_id))["links"] == [cost(rent), cost(gas)]
 
     fake.script(
         _tool_call(
             "update_draft_transaction",
-            {"id": draft_id, **_draft_input(recurring_cost_id=gas)},
+            {"id": draft_id, **_draft_input(recurring_cost_ids=[gas, water, gas])},
             "c3",
         ),
         _say("ok"),
     )
-    result = await _turn(client, token, "era il gas", transcript)
-    updated = json.loads(result["transcript_tail"][2]["content"][0]["content"])
-    assert updated["recurring_cost_id"] == gas
-    assert await links() == [{"kind": "cost", "definition_id": gas}]
+    result = await _turn(client, token, "era gas, acqua e ancora gas", transcript)
+    assert json.loads(_result(result)["content"])["recurring_cost_ids"] == [gas, water, gas]
+    assert (await _draft(client, token, draft_id))["links"] == [cost(gas), cost(water), cost(gas)]
+
+    fake.script(
+        _tool_call(
+            "update_draft_transaction",
+            {"id": draft_id, **_draft_input(recurring_cost_ids=[])},
+            "c4",
+        ),
+        _say("ok"),
+    )
+    await _turn(client, token, "non era una ricorrente", transcript)
+    draft = await _draft(client, token, draft_id)
+    assert draft["links"] == []
+    assert draft["amount"] == "35.00"
+
+
+async def test_an_update_keeps_the_links_the_form_gave_the_draft(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    """A Draft of the conversation the person gave three links in the form:
+    a correction of another field keeps all three, the same definition
+    twice included, and the model reads them back whole."""
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    wallet_id = await _create_wallet(client, token, _name("Kept wallet"))
+    rent = await _create_recurring(client, token, "cost", _name("Kept rent"))
+    gas = await _create_recurring(client, token, "cost", _name("Kept gas"))
+    draft_id, transcript = await _create_turn(
+        client, fake, token, type="expense", amount=30, wallet_id=wallet_id
+    )
+    links = [
+        {"kind": "cost", "definition_id": rent},
+        {"kind": "cost", "definition_id": gas},
+        {"kind": "cost", "definition_id": rent},
+    ]
+    response = await client.patch(
+        f"/draft-transactions/{draft_id}", json={"links": links}, headers=_auth(token)
+    )
+    assert response.status_code == 200, response.text
+
+    fake.script(
+        _tool_call(
+            "update_draft_transaction",
+            {"id": draft_id, **_draft_input(amount=35, description="affitto e gas")},
+            "k2",
+        ),
+        _say("ok"),
+    )
+    result = await _turn(client, token, "no, erano 35", transcript)
+
+    outcome = _result(result)
+    assert outcome["is_error"] is False, outcome
+    assert json.loads(outcome["content"])["recurring_cost_ids"] == [rent, gas, rent]
+    draft = await _draft(client, token, draft_id)
+    assert draft["links"] == links
+    assert draft["amount"] == "35.00"
+
+
+async def test_an_update_corrects_a_draft_whose_definition_was_frozen_since(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    """Only the lists an update names must be in the prompt: a definition
+    frozen since stays on the Draft through a correction of the amount (the
+    Approve judges it), and naming it again is refused."""
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    wallet_id = await _create_wallet(client, token, _name("Thawed wallet"))
+    rent = await _create_recurring(client, token, "cost", _name("Thawed rent"))
+    gas = await _create_recurring(client, token, "cost", _name("Thawed gas"))
+    draft_id, transcript = await _create_turn(
+        client, fake, token, type="expense", amount=30, wallet_id=wallet_id,
+        recurring_cost_ids=[rent, gas],
+    )
+    response = await client.post(f"/recurring-costs/{rent}/freeze", headers=_auth(token))
+    assert response.status_code == 200, response.text
+
+    fake.script(
+        _tool_call("update_draft_transaction", {"id": draft_id, **_draft_input(amount=35)}, "z1"),
+        _tool_call(
+            "update_draft_transaction",
+            {"id": draft_id, **_draft_input(recurring_cost_ids=[gas, rent])},
+            "z2",
+        ),
+        _say("ok"),
+    )
+    result = await _turn(client, token, "no, erano 35", transcript)
+
+    assert _result(result)["is_error"] is False, _result(result)
+    refused = _result(result, 4)
+    assert refused["is_error"] is True
+    assert f"recurring_cost_ids entry {rent}" in refused["content"]
+    draft = await _draft(client, token, draft_id)
+    assert draft["amount"] == "35.00"
+    assert draft["links"] == [
+        {"kind": "cost", "definition_id": rent},
+        {"kind": "cost", "definition_id": gas},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        # Money coming in from a person receives Recurring Incomes only.
+        (
+            {"source_wallet_id": "CONTACT", "destination_wallet_id": "OWN", "recurring_cost_ids": ["COST"]},
+            "leave recurring_cost_ids empty",
+        ),
+        # Money going out to a person pays Recurring Costs only.
+        (
+            {"source_wallet_id": "OWN", "destination_wallet_id": "CONTACT", "recurring_income_ids": ["INCOME"]},
+            "leave recurring_income_ids empty",
+        ),
+        # Between two of the user's own Wallets nothing is paid.
+        (
+            {"source_wallet_id": "OWN", "destination_wallet_id": "OTHER", "recurring_cost_ids": ["COST"]},
+            "leave recurring_cost_ids empty",
+        ),
+        # One leg is enough to tell: an income never comes from an own Wallet.
+        ({"source_wallet_id": "OWN", "recurring_income_ids": ["INCOME"]}, "leave recurring_income_ids empty"),
+    ],
+)
+async def test_a_transfer_lists_only_the_kind_its_direction_fits(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+    fields: dict[str, Any],
+    expected: str,
+) -> None:
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    ids = {
+        "OWN": await _create_wallet(client, token, _name("Fit own")),
+        "OTHER": await _create_wallet(client, token, _name("Fit other")),
+        "CONTACT": await _create_wallet(client, token, _name("Fit Chiara"), "contact"),
+        "COST": await _create_recurring(client, token, "cost", _name("Fit cost")),
+        "INCOME": await _create_recurring(client, token, "income", _name("Fit income")),
+    }
+
+    def resolve(value: Any) -> Any:
+        if isinstance(value, list):
+            return [resolve(item) for item in value]
+        return ids.get(value, value) if isinstance(value, str) else value
+
+    raw = {name: resolve(value) for name, value in fields.items()}
+
+    outcome = await _tool_outcome(client, fake, token, _draft_input(type="transfer", **raw))
+
+    assert outcome["is_error"] is True, outcome
+    assert expected in outcome["content"], outcome["content"]
+    assert await _list_drafts(client, token) == []
+
+
+async def test_a_transfer_to_a_contact_wallet_lists_the_recurring_costs_it_pays(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    mine = await _create_wallet(client, token, _name("Pays mine"))
+    marco = await _create_wallet(client, token, _name("Pays Marco"), "contact")
+    rent = await _create_recurring(client, token, "cost", _name("Pays rent"))
+    gas = await _create_recurring(client, token, "cost", _name("Pays gas"))
+
+    draft_id, _ = await _create_turn(
+        client,
+        fake,
+        token,
+        type="transfer",
+        amount=900,
+        source_wallet_id=mine,
+        destination_wallet_id=marco,
+        recurring_cost_ids=[rent, gas],
+    )
+
+    assert (await _draft(client, token, draft_id))["links"] == [
+        {"kind": "cost", "definition_id": rent},
+        {"kind": "cost", "definition_id": gas},
+    ]
+
+
+async def test_the_draft_tools_ask_for_two_lists_of_recurring_definitions(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    """What the model is told (issue #168): a list of ids per kind on both
+    Draft tools, and that one payment settling several definitions is one
+    Draft."""
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    fake.script(_say("Nessun movimento."))
+    await _turn(client, token, "ciao")
+
+    tools = {tool.name: tool.input_schema for tool in fake.calls[0].tools}
+    for name in ("create_draft_transaction", "update_draft_transaction"):
+        properties = tools[name]["properties"]
+        for field in ("recurring_cost_ids", "recurring_income_ids"):
+            assert properties[field]["type"] == ["array", "null"]
+            assert properties[field]["items"] == {"type": "integer"}
+            assert field in tools[name]["required"]
+        assert "recurring_cost_id" not in properties
+        assert "recurring_income_id" not in properties
+    assert "internet and gas" in fake.calls[0].system
 
 
 async def test_second_turn_discards_the_draft_of_the_transcript(
@@ -464,8 +768,8 @@ async def test_hygiene_coerces_strings_before_validation(
             "source_wallet_id": "",
             "destination_wallet_id": "null",
             "category_id": 0,
-            "recurring_cost_id": "n/a",
-            "recurring_income_id": "nil",
+            "recurring_cost_ids": "n/a",
+            "recurring_income_ids": "nil",
         },
     )
 
@@ -496,11 +800,14 @@ async def test_hygiene_coerces_strings_before_validation(
         ({"type": "transfer", "wallet_id": "SRC"}, "leave wallet_id null"),
         ({"type": "transfer", "category_id": "EXPENSE_CAT"}, "leave category_id null"),
         ({"type": "income", "category_id": "EXPENSE_CAT"}, "leave category_id null"),
-        ({"type": "income", "recurring_cost_id": "COST"}, "leave recurring_cost_id null"),
-        ({"type": "expense", "recurring_income_id": "INCOME"}, "leave recurring_income_id null"),
+        ({"type": "income", "recurring_cost_ids": ["COST"]}, "leave recurring_cost_ids empty"),
         (
-            {"recurring_cost_id": "COST", "recurring_income_id": "INCOME"},
-            "at most one recurring definition",
+            {"type": "expense", "recurring_income_ids": ["INCOME"]},
+            "leave recurring_income_ids empty",
+        ),
+        (
+            {"recurring_cost_ids": ["COST"], "recurring_income_ids": ["INCOME"]},
+            "are all one kind",
         ),
         (
             {"type": "transfer", "source_wallet_id": "SRC", "destination_wallet_id": "SRC"},
@@ -511,8 +818,19 @@ async def test_hygiene_coerces_strings_before_validation(
         ({"wallet_id": "FROZEN"}, "leave wallet_id null"),
         ({"wallet_id": 999999}, "leave wallet_id null"),
         ({"category_id": 999999}, "leave category_id null"),
-        ({"recurring_cost_id": "FROZEN_COST"}, "leave recurring_cost_id null"),
-        ({"recurring_income_id": 999999}, "leave recurring_income_id null"),
+        # One entry that cannot be listed refuses the whole list, named.
+        (
+            {"recurring_cost_ids": ["COST", "FROZEN_COST"]},
+            "recurring_cost_ids entry FROZEN_COST is not one of the user's active recurring costs",
+        ),
+        ({"recurring_income_ids": [999999]}, "recurring_income_ids entry 999999 is not one of"),
+        # A Cost's id in the Incomes' list: the two kinds number apart.
+        (
+            {"type": "income", "recurring_income_ids": ["INCOME", "LONE_COST"]},
+            "recurring_income_ids entry LONE_COST is not one of the user's active recurring incomes",
+        ),
+        ({"recurring_cost_ids": ["rent"]}, "is not an integer id"),
+        ({"recurring_cost_ids": {"id": 1}}, "recurring_cost_ids must be a list"),
     ],
 )
 async def test_contradictions_are_refused_naming_what_to_leave_null(
@@ -532,7 +850,20 @@ async def test_contradictions_are_refused_naming_what_to_leave_null(
     }
     ids["FROZEN"] = await _create_frozen_wallet(client, token, _name("Frozen"))
     ids["FROZEN_COST"] = await _create_frozen_cost(client, token, _name("Frozen cost"))
-    raw = {k: ids.get(v, v) if isinstance(v, str) else v for k, v in fields.items()}
+    # A Cost whose id is no Income of the Account's (the two kinds number
+    # their ids apart, so the Account's one Income may share a Cost's id).
+    ids["LONE_COST"] = ids["INCOME"]
+    while ids["LONE_COST"] == ids["INCOME"]:
+        ids["LONE_COST"] = await _create_recurring(client, token, "cost", _name("Lone cost"))
+
+    def resolve(value: Any) -> Any:
+        if isinstance(value, list):
+            return [resolve(item) for item in value]
+        return ids.get(value, value) if isinstance(value, str) else value
+
+    raw = {name: resolve(value) for name, value in fields.items()}
+    for name in sorted(ids, key=len, reverse=True):
+        expected = expected.replace(name, str(ids[name]))
     before = {d["id"] for d in await _list_drafts(client, token)}
 
     outcome = await _tool_outcome(client, fake, token, _draft_input(**raw))
