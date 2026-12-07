@@ -29,8 +29,12 @@ A Transaction that increases a Wallet's balance — money comes into the user's 
 _Avoid_: earning, incoming, deposit
 
 **Transfer**:
-A Transaction that moves money from a Source Wallet to a Destination Wallet. Net Worth never changes, it never carries a Category, and the source and destination must be different Wallets — when the pair is exactly one own (non-Contact) Wallet and one Contact Wallet, it may also carry the matching-direction recurring link: from a Contact Wallet one links a Recurring Income, to a Contact Wallet one links a Recurring Cost (ADR-0027).
+A Transaction that moves money from a Source Wallet to a Destination Wallet. Net Worth never changes, it never carries a Category, and the source and destination must be different Wallets — when the pair is exactly one own (non-Contact) Wallet and one Contact Wallet, it may also carry Recurring links of the matching direction: from a Contact Wallet they pay Recurring Income Occurrences, to a Contact Wallet they pay Recurring Cost Occurrences (ADR-0027).
 _Avoid_: internal transfer, move
+
+**Recurring link**:
+The tie between one Transaction and one Occurrence it pays. A Transaction may carry several, all of one kind — an Expense or a Transfer to a Contact Wallet pays Recurring Cost Occurrences, an Income or a Transfer from a Contact Wallet pays Recurring Income Occurrences — and they may pay Occurrences of different definitions or several Occurrences of the same one. An Occurrence is paid by at most one Recurring link. A link carries no amount: the Transaction's amount is never divided among the Occurrences it pays, nor checked against theirs.
+_Avoid_: recurring reference, payment allocation, split
 
 **Recurring definition**:
 A Recurring Cost or a Recurring Income, when the kind does not matter: the name, amount, interval and start date one of them carries, with the same lifecycle — created, edited, frozen, unfrozen — and the same derived Occurrences on both sides. The two kinds stay two resources and two screen sides (ADR-0011); the code behind them is one implementation that takes the kind as a value (ADR-0033).
@@ -93,7 +97,7 @@ What a month's Budget left over: the Monthly Spendable minus all of that month's
 _Avoid_: savings (alone), net, cash flow, profit, loss (as a separate thing), savings rate
 
 **Discretionary Expense**:
-An Expense that does not pay a Recurring Cost Occurrence — i.e. it is not linked to a Recurring Cost. The only thing that drains Spendable Today.
+An Expense that does not pay a Recurring Cost Occurrence — i.e. it carries no Recurring link. An Expense with at least one Recurring link is not Discretionary for its whole amount, whatever that amount is. The only thing that drains Spendable Today.
 _Avoid_: free spending, unlinked expense, fun spending
 
 **Category**:
