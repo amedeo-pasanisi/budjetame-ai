@@ -2618,10 +2618,8 @@ async def test_undo_restores_recurring_pin_and_fails_when_occurrence_taken(
         headers=_auth(token),
     )
     assert undo.status_code == 422
-    assert (
-        undo.json()["detail"]
-        == "This Occurrence was already paid by another Transaction"
-    )
+    assert "was already paid by another Transaction" in undo.json()["detail"]
+    assert undo.json()["code"] == "transaction.occurrence_paid"
 
     # Verify nothing was created: the listing does not contain the undo id
     all_txs = await _list_all(client, token)
@@ -2826,10 +2824,8 @@ async def test_undo_recurring_income_pin_fails_when_occurrence_taken(
         headers=_auth(token),
     )
     assert undo.status_code == 422
-    assert (
-        undo.json()["detail"]
-        == "This Occurrence was already paid by another Transaction"
-    )
+    assert "was already paid by another Transaction" in undo.json()["detail"]
+    assert undo.json()["code"] == "transaction.occurrence_paid"
 
     # Verify nothing was created: the listing does not contain the undo id
     all_txs = await _list_all(client, token)

@@ -1000,7 +1000,23 @@ async def test_approve_is_refused_whole_when_one_link_cannot_be_made(
         response = await _approve(client, token, draft["id"])
         assert response.status_code == 422, response.text
         assert response.json()["code"] == code
+        # The refusal names the one link that cannot be made (story 24).
+        (named,) = response.json()["params"].values()
+        assert ("Whole Frozen" if draft is with_frozen else "Whole Salary") in named
         assert await _draft(client, token, draft["id"]) == draft
+
+    # The form's Save after a refused Approve sends the fields back: a
+    # definition that is not the Account's is the 403 of any missing row
+    # (ADR-0003), naming the rule so the form says it at the links.
+    missing = await _approve(
+        client,
+        token,
+        with_frozen["id"],
+        {**fields, "links": [{"definition_id": rent}, {"definition_id": 999_999_999}]},
+    )
+    assert missing.status_code == 403, missing.text
+    assert missing.json()["code"] == "transaction.recurring_cost_not_found"
+    assert await _draft(client, token, with_frozen["id"]) == with_frozen
 
     assert await _next_unpaid(client, token, rent) == "2030-03-01"
     assert await _next_unpaid(client, token, salary, "incomes") == "2030-03-27"

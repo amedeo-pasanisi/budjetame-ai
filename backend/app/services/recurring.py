@@ -34,6 +34,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.models import (
+    DraftRecurringLink,
     IntervalUnit,
     RecurringCost,
     RecurringIncome,
@@ -102,6 +103,45 @@ def owned(session: Session, kind: Kind, account_id: int, definition_id: int) -> 
     is narrowed back to a definition row: the generic ownership check sees
     the two models' common base."""
     return cast(Definition, scoping.owned_or_raise(session, kind.model, account_id, definition_id))
+
+
+@dataclass(frozen=True)
+class LinkEntry:
+    """A Recurring link as the modules hand it to each other (ADR-0041):
+    the definition it names, by kind and id, and the Occurrence it pays.
+    `occurrence_date` is None for what pins nothing: a definition a Draft
+    Transaction lists, to be pinned at Approve (issue #167), or a link
+    stored without a date (issue #164)."""
+
+    kind: Kind
+    definition_id: int
+    occurrence_date: date | None = None
+
+    @property
+    def column(self) -> dict[str, int]:
+        """The keyword that names the definition on a new row of either
+        link table: the kind's column, set to the id."""
+        return {self.kind.pin_column.key: self.definition_id}
+
+
+def link_entry(row: RecurringLink | DraftRecurringLink) -> LinkEntry:
+    """What a stored row links: exactly one of its two definition columns
+    is set (a CHECK on both tables), and which one says the kind. The one
+    place that reads the kind off the columns."""
+    for kind in (COST, INCOME):
+        definition_id = getattr(row, kind.pin_column.key)
+        if definition_id is not None:
+            return LinkEntry(kind, definition_id, getattr(row, "occurrence_date", None))
+    raise AssertionError("a Recurring link names exactly one definition")
+
+
+def linked_definition(session: Session, row: RecurringLink | DraftRecurringLink) -> Definition:
+    """The definition a stored row links. It always exists: the row goes
+    with its definition (ON DELETE CASCADE)."""
+    entry = link_entry(row)
+    definition = cast(Definition | None, session.get(entry.kind.model, entry.definition_id))
+    assert definition is not None
+    return definition
 
 
 def list_for(

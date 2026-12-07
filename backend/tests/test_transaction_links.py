@@ -408,6 +408,8 @@ async def test_foreign_or_missing_cost_link_is_rejected(
                 headers=_auth(token),
             )
             assert response.status_code == 403, cost_id
+            # Foreign and missing answer alike (ADR-0003), by the same rule.
+            assert response.json()["code"] == "transaction.recurring_cost_not_found"
     finally:
         delete_account(database_url, account_id)
 
@@ -744,6 +746,11 @@ async def test_transfer_cost_link_rules_reject_non_qualifying_pairs(
         )
         assert response.status_code == 422, (source_id, destination_id)
         assert message in response.json()["detail"], response.json()["detail"]
+        # Only the wrong direction is about this definition: the other
+        # two pairs carry no link at all, whatever it names.
+        assert response.json()["params"] == (
+            {"name": "Rule Rent"} if source_id == contact_id and destination_id == wallet_id else {}
+        )
 
 
 async def test_editing_a_cost_link_onto_a_transfer_follows_the_pair_rule(
@@ -1078,16 +1085,20 @@ async def test_one_link_that_cannot_be_made_refuses_the_whole_edit(
 
     refusals = (
         # a frozen definition takes no new link (ADR-0028)
-        ([{"definition_id": gas}, {"definition_id": gym}], 422, "transaction.frozen_recurring_cost"),
+        # — and the refusal names it (story 24)
+        ([{"definition_id": gas}, {"definition_id": gym}], 422,
+         "transaction.frozen_recurring_cost", {"name": "Atomic Gym"}),
         # a link of another Transaction
         ([kept, {"definition_id": gas}, {"link_id": other["links"][0]["id"]}], 422,
-         "transaction.link_not_on_transaction"),
-        # the same link named twice
-        ([kept, kept], 422, "transaction.link_not_on_transaction"),
-        # a definition that does not exist (ADR-0003)
-        ([kept, {"definition_id": gas}, {"definition_id": 999_999_999}], 403, None),
+         "transaction.link_not_on_transaction", {}),
+        # the same link named twice: its own rule, naming what it pays
+        ([kept, kept], 422, "transaction.link_listed_twice", {"name": "Atomic Internet"}),
+        # a definition that does not exist (ADR-0003): still a 403, and
+        # the rule names itself so the form can say it at the links
+        ([kept, {"definition_id": gas}, {"definition_id": 999_999_999}], 403,
+         "transaction.recurring_cost_not_found", {}),
     )
-    for links, status, code in refusals:
+    for links, status, code, params in refusals:
         response = await client.patch(
             f"/transactions/{recorded['id']}",
             json={"links": links, "amount": "999.00"},
@@ -1095,6 +1106,7 @@ async def test_one_link_that_cannot_be_made_refuses_the_whole_edit(
         )
         assert response.status_code == status, (links, response.text)
         assert response.json().get("code") == code
+        assert response.json().get("params") == params
         # Nothing was saved in part: the amount, the link and its pin are
         # as they were, the dropped link was not freed, Gas is not paid.
         after = await _read(client, token, wallet_id, recorded["id"])
@@ -1114,13 +1126,14 @@ async def test_one_link_that_cannot_be_made_refuses_the_whole_create(
     await client.post(f"/recurring-costs/{gym}/freeze", headers=_auth(token))
     existing = await _record(client, token, wallet_id, _new(internet))
 
-    for links, status, code in (
+    for links, status, code, params in (
         ([{"definition_id": internet}, {"definition_id": gym}], 422,
-         "transaction.frozen_recurring_cost"),
+         "transaction.frozen_recurring_cost", {"name": "Atomic Create Gym"}),
         # a new Transaction has no link of its own to keep
         ([{"definition_id": internet}, {"link_id": existing["links"][0]["id"]}], 422,
-         "transaction.link_not_on_transaction"),
-        ([{"definition_id": internet}, {"definition_id": 999_999_999}], 403, None),
+         "transaction.link_not_on_transaction", {}),
+        ([{"definition_id": internet}, {"definition_id": 999_999_999}], 403,
+         "transaction.recurring_cost_not_found", {}),
     ):
         response = await client.post(
             "/transactions",
@@ -1135,6 +1148,7 @@ async def test_one_link_that_cannot_be_made_refuses_the_whole_create(
         )
         assert response.status_code == status, (links, response.text)
         assert response.json().get("code") == code
+        assert response.json().get("params") == params
         ledger = await client.get(
             "/transactions", params={"wallet_id": wallet_id}, headers=_auth(token)
         )
@@ -1199,6 +1213,7 @@ async def test_a_definition_of_the_other_kind_is_refused_by_name(
 
     assert response.status_code == 422
     assert response.json()["code"] == "transaction.income_link_income_only"
+    assert response.json()["params"] == {"name": "Kind Stray"}
 
 
 async def test_a_transaction_linked_to_a_frozen_definition_still_gains_and_loses_links(

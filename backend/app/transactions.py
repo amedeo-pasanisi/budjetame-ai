@@ -23,7 +23,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
-from app.rule_errors import rule_violation
+from app.rule_errors import not_owned, rule_violation
 from app.schemas import (
     RecurringLinkOut,
     TransactionCreate,
@@ -511,11 +511,10 @@ def create_transaction(
             place_name=payload.place_name,
             place_id=payload.place_id,
         )
-    except scoping.NotOwned:
-        raise HTTPException(
-            status_code=403,
-            detail="Wallet, Category, Recurring Cost, or Recurring Income not found",
-        )
+    except scoping.NotOwned as error:
+        raise not_owned(
+            error, "Wallet, Category, Recurring Cost, or Recurring Income not found"
+        ) from None
     except transaction_service.TransactionRuleError as error:
         raise rule_violation(error) from None
     signal.accounts(mirror_service.other_side(session, transaction))
@@ -547,11 +546,10 @@ def update_transaction(
             transaction,
             changes=payload.model_dump(exclude_unset=True),
         )
-    except scoping.NotOwned:
-        raise HTTPException(
-            status_code=403,
-            detail="Wallet, Category, Recurring Cost, or Recurring Income not found",
-        )
+    except scoping.NotOwned as error:
+        raise not_owned(
+            error, "Wallet, Category, Recurring Cost, or Recurring Income not found"
+        ) from None
     except transaction_service.TransactionRuleError as error:
         raise rule_violation(error) from None
     signal.accounts(told)
@@ -632,11 +630,8 @@ def undo_transaction(
             place_id=payload.place_id,
             is_share=payload.is_share,
         )
-    except scoping.NotOwned:
-        raise HTTPException(
-            status_code=403,
-            detail="Transaction not found",
-        )
+    except scoping.NotOwned as error:
+        raise not_owned(error, "Transaction not found") from None
     except transaction_service.TransactionRuleError as error:
         raise rule_violation(error) from None
     signal.accounts(mirror_service.other_side(session, transaction))

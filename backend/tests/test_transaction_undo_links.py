@@ -203,6 +203,8 @@ async def test_undo_fails_as_a_whole_when_one_occurrence_was_paid_meanwhile(
 
     assert undo.status_code == 422
     assert undo.json()["code"] == "transaction.occurrence_paid"
+    # Which of the three links it is (story 24).
+    assert undo.json()["params"] == {"name": "Gas", "date": "2030-03-01"}
     # Nothing of it is back: not the Transaction, not the links that were free.
     assert [row["id"] for row in await _in_ledger(client, auth, wallet_id)] == [other["id"]]
     assert await _next_unpaid(client, auth, internet) == "2030-03-01"
@@ -230,5 +232,66 @@ async def test_undo_refuses_the_same_occurrence_twice_in_one_transaction(
 
     assert undo.status_code == 422
     assert undo.json()["code"] == "transaction.link_occurrence_twice"
+    assert undo.json()["params"] == {"name": "Rent", "date": "2030-03-01"}
     assert await _in_ledger(client, auth, wallet_id) == []
     assert await _next_unpaid(client, auth, rent) == "2030-03-01"
+
+
+async def test_undo_says_which_definition_was_frozen_or_removed_meanwhile(
+    client: AsyncClient,
+) -> None:
+    """The definition one of the links paid no longer takes a link: the
+    refusal names it while it exists (story 24), and once it is gone it is
+    the 403 of any missing row (ADR-0003), with the rule's code."""
+    auth = await _fresh(client)
+    wallet_id = (await create_wallet(client, auth, "Bank", type="checking"))["id"]
+    internet = await _definition(client, auth, "Internet")
+    gas = await _definition(client, auth, "Gas")
+    deleted = await _record(
+        client, auth, type="expense", wallet_id=wallet_id, links=_new(internet, gas)
+    )
+    await _delete(client, auth, deleted)
+    frozen = await client.post(f"/recurring-costs/{gas}/freeze", headers=auth)
+    assert frozen.status_code == 200, frozen.text
+
+    undo = await _undo(client, auth, deleted)
+
+    assert undo.status_code == 422
+    assert undo.json()["code"] == "transaction.frozen_recurring_cost"
+    assert undo.json()["params"] == {"name": "Gas"}
+    assert await _in_ledger(client, auth, wallet_id) == []
+
+    removed = await client.delete(f"/recurring-costs/{gas}", headers=auth)
+    assert removed.status_code in (200, 204), removed.text
+    undo = await _undo(client, auth, deleted)
+
+    assert undo.status_code == 403
+    assert undo.json()["code"] == "transaction.recurring_cost_not_found"
+    assert await _in_ledger(client, auth, wallet_id) == []
+    assert await _next_unpaid(client, auth, internet) == "2030-03-01"
+
+
+async def test_undo_names_the_link_of_a_kind_the_transaction_cannot_carry(
+    client: AsyncClient,
+) -> None:
+    auth = await _fresh(client)
+    wallet_id = (await create_wallet(client, auth, "Bank", type="checking"))["id"]
+    salary = await _definition(client, auth, "Salary", side="incomes")
+    deleted = await _record(client, auth, type="expense", wallet_id=wallet_id)
+    await _delete(client, auth, deleted)
+
+    undo = await _undo(
+        client,
+        auth,
+        {
+            **deleted,
+            "links": [
+                {"kind": "income", "definition_id": salary, "occurrence_date": "2030-03-01"}
+            ],
+        },
+    )
+
+    assert undo.status_code == 422
+    assert undo.json()["code"] == "transaction.income_link_income_only"
+    assert undo.json()["params"] == {"name": "Salary"}
+    assert await _in_ledger(client, auth, wallet_id) == []

@@ -93,14 +93,49 @@ def link_requests(
     ]
 
 
+class LinkDefinitionNotFound(NotOwned, RuleError):
+    """The definition a new link names is another Account's, or does not
+    exist. It is `NotOwned`: every caller answers it as it answers any
+    foreign row, a 403 that tells the two apart no more than before
+    (ADR-0003). It is also a rule that names itself, because a write
+    refused for one of its links says so in the user's Language, at the
+    links (ADR-0041): the 403 carries the code (`app.rule_errors.not_owned`)."""
+
+    def __init__(self, kind: Kind) -> None:
+        RuleError.__init__(
+            self,
+            f"{kind.label} not found",
+            code=f"transaction.recurring_{kind.noun}_not_found",
+        )
+
+
+def _owned_definition(
+    session: Session, kind: Kind, account_id: int, definition_id: int
+) -> Definition:
+    """The Account's definition of `kind` a link names, or
+    `LinkDefinitionNotFound`."""
+    try:
+        return recurring_service.owned(session, kind, account_id, definition_id)
+    except NotOwned:
+        raise LinkDefinitionNotFound(kind) from None
+
+
+# A refusal about one link says which (issue #163, story 24): the rules
+# below carry the definition's `name` — and the Occurrence's `date`, an ISO
+# day, where one is at stake — as the params the catalogs put in the
+# sentence. A definition is only ever named to the Account that owns it.
+
+
 def _frozen_link_error(definition: Definition) -> TransactionRuleError:
     """The one rule error for a link on a frozen definition (ADR-0028): a
     frozen Recurring Cost or Recurring Income is read-only and generates
     no Occurrence a link could pay."""
     noun = kind_of(definition).noun
     return TransactionRuleError(
-        f"A frozen recurring {noun} cannot accept new links",
+        f'The recurring {noun} "{definition.name}" is frozen: a frozen '
+        f"recurring {noun} cannot accept new links",
         code=f"transaction.frozen_recurring_{noun}",
+        name=definition.name,
     )
 
 
@@ -116,8 +151,12 @@ def _check_pin_free(
         return
     if timeline_for(session, definition).is_paid(DateObj.fromisoformat(occurrence_date)):
         raise TransactionRuleError(
-            "This Occurrence was already paid by another Transaction",
+            f"The Occurrence of {occurrence_date} of the recurring "
+            f'{kind_of(definition).noun} "{definition.name}" was already paid '
+            "by another Transaction",
             code="transaction.occurrence_paid",
+            name=definition.name,
+            date=occurrence_date,
         )
 
 
@@ -184,12 +223,13 @@ def _fitting_kind(type: str, wallets: Sequence[Wallet]) -> Kind | None:
 
 
 def _refuse_kind(
-    attempted: Kind | None, type: str, wallets: Sequence[Wallet]
+    definition: Definition | None, type: str, wallets: Sequence[Wallet]
 ) -> TransactionRuleError:
     """The rule error for a link of a kind the Transaction cannot carry —
-    `attempted` when the request says which, None when all that is known is
-    that this Transfer carries no link. The error names the failing
-    condition: a link is refused, never silently dropped (ADR-0027)."""
+    `definition` when the link's definition is known, and then the error
+    names it; None when all that is known is that this Transfer carries no
+    link, whatever the link names. The error names the failing condition:
+    a link is refused, never silently dropped (ADR-0027)."""
     if type == TransactionType.TRANSFER.value:
         source, destination = wallets
         if _is_contact(source) and _is_contact(destination):
@@ -197,31 +237,40 @@ def _refuse_kind(
                 "Transfers between two Contact Wallets never carry a recurring link",
                 code="transaction.contact_to_contact_link",
             )
-        if attempted is COST:
+        if definition is None:
             return TransactionRuleError(
-                "A Transfer may carry a Recurring Cost link only when its "
-                "destination is a Contact Wallet",
+                "A Transfer carries Recurring links only between one of your own "
+                "Wallets and a Contact Wallet",
+                code="transaction.link_transfer_pair",
+            )
+        if kind_of(definition) is COST:
+            return TransactionRuleError(
+                f'"{definition.name}" is a Recurring Cost: a Transfer may carry '
+                "a Recurring Cost link only when its destination is a Contact Wallet",
                 code="transaction.cost_link_destination",
-            )
-        if attempted is INCOME:
-            return TransactionRuleError(
-                "A Transfer may carry a Recurring Income link only when its "
-                "source is a Contact Wallet",
-                code="transaction.income_link_source",
+                name=definition.name,
             )
         return TransactionRuleError(
-            "A Transfer carries Recurring links only between one of your own "
-            "Wallets and a Contact Wallet",
-            code="transaction.link_transfer_pair",
+            f'"{definition.name}" is a Recurring Income: a Transfer may carry '
+            "a Recurring Income link only when its source is a Contact Wallet",
+            code="transaction.income_link_source",
+            name=definition.name,
         )
-    if attempted is COST:
+    # An Expense or an Income has a kind of its own, so the link refused
+    # is always one whose definition was found.
+    assert definition is not None
+    if kind_of(definition) is COST:
         return TransactionRuleError(
-            "Only Expenses can be linked to a Recurring Cost",
+            f'"{definition.name}" is a Recurring Cost: only Expenses can be '
+            "linked to a Recurring Cost",
             code="transaction.cost_link_expense_only",
+            name=definition.name,
         )
     return TransactionRuleError(
-        "Only Incomes can be linked to a Recurring Income",
+        f'"{definition.name}" is a Recurring Income: only Incomes can be '
+        "linked to a Recurring Income",
         code="transaction.income_link_income_only",
+        name=definition.name,
     )
 
 
@@ -236,31 +285,34 @@ def _definition_for(
     it is of the Transaction's kind, the Account's own, and not frozen
     (ADR-0028). An id sent without a kind is read as one of the fitting
     kind; when the Account has no such definition but has one of the other
-    kind under that id, the kind rule says so. Foreign or absent raises
-    `NotOwned` (403, ADR-0003)."""
+    kind under that id, the kind rule says so, by name. Foreign or absent
+    raises `LinkDefinitionNotFound` (403, ADR-0003) — before the kind rule,
+    which names the definition and so only ever judges the Account's own."""
     assert request.definition_id is not None
     fitting = _fitting_kind(type, wallets)
     if request.kind is not None:
-        if request.kind is not fitting:
-            raise _refuse_kind(request.kind, type, wallets)
-        definition = recurring_service.owned(
+        definition = _owned_definition(
             session, request.kind, account_id, request.definition_id
         )
+        if request.kind is not fitting:
+            raise _refuse_kind(definition, type, wallets)
     elif fitting is None:
         raise _refuse_kind(None, type, wallets)
     else:
         try:
-            definition = recurring_service.owned(
+            definition = _owned_definition(
                 session, fitting, account_id, request.definition_id
             )
-        except NotOwned:
+        except LinkDefinitionNotFound:
             other = INCOME if fitting is COST else COST
             try:
-                recurring_service.owned(session, other, account_id, request.definition_id)
+                stray = recurring_service.owned(
+                    session, other, account_id, request.definition_id
+                )
             except NotOwned:
                 pass
             else:
-                raise _refuse_kind(other, type, wallets) from None
+                raise _refuse_kind(stray, type, wallets) from None
             raise
     if definition.frozen:
         raise _frozen_link_error(definition)
@@ -286,16 +338,26 @@ def _resolve_links(
     Occurrences and remove-and-re-add lands on the same one. Writes
     nothing: any entry that cannot be made raises before anything changes.
     A link id that is not one of `existing` — another Transaction's, or any
-    at all on a create — is refused."""
+    at all on a create — is refused, and so is one listed twice: a link is
+    one row, kept once."""
     by_id = {link.id: link for link in existing}
     kept: set[int] = set()
     for request in requests:
         if request.link_id is None:
             continue
-        if request.link_id not in by_id or request.link_id in kept:
+        if request.link_id not in by_id:
             raise TransactionRuleError(
                 "That Recurring link does not belong to this Transaction",
                 code="transaction.link_not_on_transaction",
+            )
+        if request.link_id in kept:
+            name = recurring_service.linked_definition(
+                session, by_id[request.link_id]
+            ).name
+            raise TransactionRuleError(
+                f'The Recurring link to "{name}" is listed twice',
+                code="transaction.link_listed_twice",
+                name=name,
             )
         kept.add(request.link_id)
     definitions = [
@@ -801,17 +863,18 @@ def undo_transaction(
     seen: set[tuple[Kind, int, str]] = set()
     for entry in links:
         kind = _KINDS[entry["kind"]]
+        definition = _owned_definition(session, kind, account_id, entry["definition_id"])
         if kind is not _fitting_kind(type, wallets):
-            raise _refuse_kind(kind, type, wallets)
-        definition = recurring_service.owned(
-            session, kind, account_id, entry["definition_id"]
-        )
+            raise _refuse_kind(definition, type, wallets)
         pinned: str | None = entry.get("occurrence_date")
         if pinned is not None:
             if (kind, definition.id, pinned) in seen:
                 raise TransactionRuleError(
-                    "A Transaction cannot pay the same Occurrence twice",
+                    f"A Transaction cannot pay the same Occurrence twice: the "
+                    f'recurring {kind.noun} "{definition.name}" on {pinned}',
                     code="transaction.link_occurrence_twice",
+                    name=definition.name,
+                    date=pinned,
                 )
             seen.add((kind, definition.id, pinned))
         _check_pin_free(session, definition, pinned)

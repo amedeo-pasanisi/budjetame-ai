@@ -21,7 +21,7 @@ from app.models import (
     DraftTransaction,
     TransactionType,
 )
-from app.rule_errors import rule_violation
+from app.rule_errors import not_owned, rule_violation
 from app.schemas import (
     DraftLink,
     DraftTransactionOut,
@@ -174,8 +174,8 @@ def approve_draft_transaction(
             draft,
             override=payload.model_dump() if payload is not None else None,
         )
-    except scoping.NotOwned:
-        raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
+    except scoping.NotOwned as error:
+        raise not_owned(error, _REFERENCE_NOT_FOUND) from None
     except (
         transaction_service.TransactionRuleError,
         draft_service.DraftRuleError,
