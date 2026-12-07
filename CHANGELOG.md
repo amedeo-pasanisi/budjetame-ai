@@ -29,6 +29,13 @@ here and on GitHub Releases.
   changing nothing, a Backup that pays one Occurrence twice or whose
   link names a Transaction or a definition the file does not hold, and
   says which. The ledger Export and the Import are unchanged.
+- **Undo brings back every Recurring link** (#170, ADR-0031): undoing the
+  delete of a Transaction that paid several Occurrences returns it with
+  each link on the Occurrence it paid, in the same order. If one of them
+  was paid by another Transaction in the meantime, the undo fails as a
+  whole and the toast says so — now in the app's Language, like every
+  other rule an undo can meet. A replay naming one Occurrence twice is
+  refused (`transaction.link_occurrence_twice`).
 
 ### Changed
 
