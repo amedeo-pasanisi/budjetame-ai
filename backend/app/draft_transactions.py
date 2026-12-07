@@ -22,7 +22,13 @@ from app.models import (
     TransactionType,
 )
 from app.rule_errors import rule_violation
-from app.schemas import DraftTransactionOut, DraftTransactionWrite, TransactionCreate, TransactionOut
+from app.schemas import (
+    DraftLink,
+    DraftTransactionOut,
+    DraftTransactionWrite,
+    TransactionCreate,
+    TransactionOut,
+)
 from app.services import bundle_keys
 from app.services import draft_transactions as draft_service
 from app.services import mirrors as mirror_service
@@ -65,8 +71,7 @@ def _draft_out(session: Session, draft: DraftTransaction) -> DraftTransactionOut
         source_wallet_id=draft.source_wallet_id,
         destination_wallet_id=draft.destination_wallet_id,
         category_id=draft.category_id,
-        recurring_cost_id=draft.recurring_cost_id,
-        recurring_income_id=draft.recurring_income_id,
+        links=[DraftLink(**link) for link in draft_service.links_of(draft)],
         description=draft.description,
         created_at=draft.created_at,
     )

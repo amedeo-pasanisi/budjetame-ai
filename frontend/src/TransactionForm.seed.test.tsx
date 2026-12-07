@@ -334,7 +334,9 @@ describe('TransactionForm seeded link rows (issue #165)', () => {
     )
   })
 
-  it('seeds one row from the single definition a Draft carries', async () => {
+  it('seeds one row per definition a Draft lists, in order (issue #167)', async () => {
+    // A Draft's entries carry a kind and a definition, no link id and no
+    // Occurrence: the ones of the kind the form opens with become rows.
     const save = vi.fn<(input: TransactionInput) => Promise<Transaction>>()
     save.mockResolvedValue(created)
     renderForm({
@@ -343,19 +345,28 @@ describe('TransactionForm seeded link rows (issue #165)', () => {
         amount: '30.00',
         date: '2026-11-10',
         wallet_id: 2,
-        recurring_cost_id: 12,
-        recurring_income_id: null,
+        links: [
+          { kind: 'cost', definition_id: 12 },
+          { kind: 'income', definition_id: 11 },
+          { kind: 'cost', definition_id: 11 },
+          { kind: 'cost', definition_id: 12 },
+        ],
       },
       save,
       recurringCosts: costs,
     })
 
     expect(screen.getByLabelText('Recurring Cost')).toHaveDisplayValue('Gas')
+    expect(screen.getByLabelText('Recurring Cost 2')).toHaveDisplayValue('Internet')
+    expect(screen.getByLabelText('Recurring Cost 3')).toHaveDisplayValue('Gas')
+    expect(screen.queryByLabelText('Recurring Cost 4')).not.toBeInTheDocument()
     fireEvent.click(saveButton())
 
     await waitFor(() => expect(save).toHaveBeenCalled())
     expect(save).toHaveBeenCalledWith(
-      expect.objectContaining({ links: [{ definitionId: 12 }] }),
+      expect.objectContaining({
+        links: [{ definitionId: 12 }, { definitionId: 11 }, { definitionId: 12 }],
+      }),
     )
   })
 })

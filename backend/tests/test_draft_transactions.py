@@ -61,14 +61,31 @@ async def _create_category(client: AsyncClient, token: str, name: str, type: str
     return response.json()["id"]
 
 
-async def _create_recurring_cost(client: AsyncClient, token: str, name: str) -> int:
-    response = await client.post(
-        "/recurring-costs",
-        json={"name": name, "amount": "9.99", "interval_value": 1, "interval_unit": "months"},
-        headers=_auth(token),
-    )
+async def _create_recurring_cost(
+    client: AsyncClient, token: str, name: str, *, side: str = "costs", **overrides: object
+) -> int:
+    """A monthly Recurring Cost — or, with `side="incomes"`, a Recurring
+    Income. The link cases start it on 2030-03-01, so its Occurrences are
+    2030-03-01, 2030-04-01, ... whenever the suite runs."""
+    payload: dict[str, object] = {
+        "name": name,
+        "amount": "9.99",
+        "interval_value": 1,
+        "interval_unit": "months",
+    }
+    payload.update(overrides)
+    response = await client.post(f"/recurring-{side}", json=payload, headers=_auth(token))
     assert response.status_code == 201, response.text
     return response.json()["id"]
+
+
+def _cost(definition_id: int) -> dict:
+    """One intended Recurring Cost of a Draft, as the wire names it."""
+    return {"kind": "cost", "definition_id": definition_id}
+
+
+def _income(definition_id: int) -> dict:
+    return {"kind": "income", "definition_id": definition_id}
 
 
 async def _create_draft(client: AsyncClient, token: str, **fields: object) -> dict:
@@ -160,8 +177,9 @@ async def test_create_a_draft_with_any_subset_of_fields(client: AsyncClient) -> 
     assert partial["category_id"] is None
     assert partial["source_wallet_id"] is None
     assert partial["destination_wallet_id"] is None
-    assert partial["recurring_cost_id"] is None
-    assert partial["recurring_income_id"] is None
+    assert partial["links"] == []
+    # The two single fields are gone from the wire (issue #167).
+    assert "recurring_cost_id" not in partial and "recurring_income_id" not in partial
     assert partial["description"] == "Esselunga"
     assert "created_at" in partial
 
@@ -186,6 +204,52 @@ async def test_create_rejects_malformed_fields(client: AsyncClient) -> None:
     assert (
         await client.post("/draft-transactions", json={"latitude": "1"}, headers=headers)
     ).status_code == 422
+    # The single-link fields no longer exist, and a link names its kind.
+    for gone in ({"recurring_cost_id": 1}, {"recurring_income_id": 1}, {"links": [{"definition_id": 1}]}):
+        assert (
+            await client.post("/draft-transactions", json=gone, headers=headers)
+        ).status_code == 422
+
+
+async def test_a_draft_carries_an_ordered_list_of_intended_definitions(
+    client: AsyncClient,
+) -> None:
+    """A Draft holds the Recurring definitions its Transaction is meant to
+    pay, in order and with no Occurrence pinned (ADR-0041, issue #167): the
+    same definition may be listed twice. PATCH replaces the whole list
+    when it carries one, leaves it alone when it does not, and null or an
+    empty list clears it."""
+    token = await _login(client)
+    rent = await _create_recurring_cost(client, token, _name("List Rent"))
+    gas = await _create_recurring_cost(client, token, _name("List Gas"))
+    salary = await _create_recurring_cost(client, token, _name("List Salary"), side="incomes")
+
+    draft = await _create_draft(
+        client, token, type="expense", amount="30", links=[_cost(gas), _cost(rent), _cost(gas)]
+    )
+
+    assert draft["links"] == [_cost(gas), _cost(rent), _cost(gas)]
+    assert (await _draft(client, token, draft["id"]))["links"] == draft["links"]
+
+    async def patch(**changes: object) -> dict:
+        response = await client.patch(
+            f"/draft-transactions/{draft['id']}", json=changes, headers=_auth(token)
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # A field edit leaves the list alone.
+    assert (await patch(amount="35"))["links"] == draft["links"]
+    # A list replaces it whole, in the order sent; no rule is judged here,
+    # so a Recurring Income on an Expense is stored and refused at Approve.
+    assert (await patch(links=[_income(salary), _cost(rent)]))["links"] == [
+        _income(salary),
+        _cost(rent),
+    ]
+    assert (await _draft(client, token, draft["id"]))["links"] == [_income(salary), _cost(rent)]
+    assert (await patch(links=[]))["links"] == []
+    assert (await patch(links=[_cost(rent)]))["links"] == [_cost(rent)]
+    assert (await patch(links=None))["links"] == []
 
 
 async def test_patch_changes_fields_and_clears_them(client: AsyncClient) -> None:
@@ -292,16 +356,32 @@ async def test_draft_references_must_belong_to_the_account(
                 "/draft-transactions", json={"category_id": 999999}, headers=_auth(token)
             )
         ).status_code == 403
-        assert (
-            await client.post(
-                "/draft-transactions", json={"recurring_cost_id": 999999}, headers=_auth(token)
-            )
-        ).status_code == 403
-        assert (
-            await client.post(
-                "/draft-transactions", json={"recurring_income_id": 999999}, headers=_auth(token)
-            )
-        ).status_code == 403
+        # Every listed definition is checked, of its own kind (issue #167):
+        # one foreign or missing entry refuses the whole write.
+        own_cost = await _create_recurring_cost(client, token, _name("Own Ref Cost"))
+        foreign_cost = await _create_recurring_cost(client, stranger, _name("Foreign Ref Cost"))
+        foreign_income = await _create_recurring_cost(
+            client, stranger, _name("Foreign Ref Income"), side="incomes"
+        )
+        for links in (
+            [_cost(999999)],
+            [_income(999999)],
+            [_cost(own_cost), _cost(foreign_cost)],
+            [_income(foreign_income)],
+        ):
+            assert (
+                await client.post(
+                    "/draft-transactions", json={"links": links}, headers=_auth(token)
+                )
+            ).status_code == 403
+            assert (
+                await client.patch(
+                    f"/draft-transactions/{draft['id']}",
+                    json={"links": links},
+                    headers=_auth(token),
+                )
+            ).status_code == 403
+        assert (await _draft(client, token, draft["id"]))["links"] == []
     finally:
         delete_account(database_url, stranger_id)
 
@@ -500,7 +580,10 @@ async def test_deleting_a_recurring_definition_nulls_the_drafts_link(
     survives with the link missing."""
     token = await _login(client)
     cost = await _create_recurring_cost(client, token, _name("Doomed Cost"))
-    draft = await _create_draft(client, token, type="expense", amount="9.99", recurring_cost_id=cost)
+    kept = await _create_recurring_cost(client, token, _name("Kept Cost"))
+    draft = await _create_draft(
+        client, token, type="expense", amount="9.99", links=[_cost(cost), _cost(kept), _cost(cost)]
+    )
 
     assert (
         await client.post(f"/recurring-costs/{cost}/freeze", headers=_auth(token))
@@ -508,7 +591,8 @@ async def test_deleting_a_recurring_definition_nulls_the_drafts_link(
     response = await client.delete(f"/recurring-costs/{cost}", headers=_auth(token))
 
     assert response.status_code == 200, response.text
-    assert (await _draft(client, token, draft["id"]))["recurring_cost_id"] is None
+    # Only the entries naming it go; the others keep their order.
+    assert (await _draft(client, token, draft["id"]))["links"] == [_cost(kept)]
 
 
 async def test_restore_nulls_the_drafts_references(client: AsyncClient) -> None:
@@ -635,7 +719,7 @@ async def test_approve_rejects_a_draft_the_create_rules_reject_and_leaves_it(
     await _assert_rejected(client, token, wrong_category, "category")
 
     frozen_link = await _create_draft(
-        client, token, type="expense", amount="9.99", date=today, wallet_id=wallet, recurring_cost_id=cost
+        client, token, type="expense", amount="9.99", date=today, wallet_id=wallet, links=[_cost(cost)]
     )
     assert (
         await client.post(f"/recurring-costs/{cost}/freeze", headers=_auth(token))
@@ -781,3 +865,179 @@ async def test_approve_carries_the_create_endpoints_write_warning(client: AsyncC
 
 async def test_approve_requires_authentication(client: AsyncClient) -> None:
     assert (await client.post("/draft-transactions/1/approve")).status_code == 401
+
+
+# --- Several Recurring definitions (ADR-0041, issue #167) --------------------
+
+
+async def _next_unpaid(
+    client: AsyncClient, token: str, definition_id: int, side: str = "costs"
+) -> str:
+    """The Occurrence a new link to the definition would pay right now."""
+    response = await client.get(f"/recurring-{side}", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    return next(
+        row["next_unpaid_occurrence_date"]
+        for row in response.json()
+        if row["id"] == definition_id
+    )
+
+
+def _pins(transaction: dict) -> list[tuple[str, int, str]]:
+    return [
+        (link["kind"], link["definition_id"], link["occurrence_date"])
+        for link in transaction["links"]
+    ]
+
+
+async def test_approve_pins_each_definitions_oldest_unpaid_occurrence_in_list_order(
+    client: AsyncClient,
+) -> None:
+    """A Draft pins nothing: each listed definition becomes a Recurring
+    link when the Draft is Approved, paying what is oldest *then*, in the
+    order listed — the same definition twice pays two Occurrences in a
+    row. An Occurrence paid while the Draft waited is stepped over."""
+    token = await _login(client)
+    wallet = await _create_wallet(client, token, _name("Pins Wallet"), "checking", "500.00")
+    rent = await _create_recurring_cost(client, token, _name("Pins Rent"), start_date="2030-03-01")
+    gas = await _create_recurring_cost(client, token, _name("Pins Gas"), start_date="2030-03-10")
+    draft = await _create_draft(
+        client,
+        token,
+        type="expense",
+        amount="200.00",
+        date="2030-03-15",
+        wallet_id=wallet,
+        links=[_cost(rent), _cost(gas), _cost(rent)],
+    )
+    # The Draft itself pays nothing.
+    assert await _next_unpaid(client, token, rent) == "2030-03-01"
+    # While it waits, March's rent is paid by hand.
+    typed = await client.post(
+        "/transactions",
+        json={
+            "type": "expense",
+            "amount": "9.99",
+            "date": "2030-03-01",
+            "wallet_id": wallet,
+            "links": [{"definition_id": rent}],
+        },
+        headers=_auth(token),
+    )
+    assert typed.status_code == 201, typed.text
+
+    response = await _approve(client, token, draft["id"])
+
+    assert response.status_code == 201, response.text
+    assert _pins(response.json()) == [
+        ("cost", rent, "2030-04-01"),
+        ("cost", gas, "2030-03-10"),
+        ("cost", rent, "2030-05-01"),
+    ]
+    assert await _next_unpaid(client, token, rent) == "2030-06-01"
+    assert await _next_unpaid(client, token, gas) == "2030-04-10"
+    assert draft["id"] not in {d["id"] for d in await _list_drafts(client, token)}
+
+
+async def test_approve_of_an_income_draft_links_its_recurring_incomes(
+    client: AsyncClient,
+) -> None:
+    token = await _login(client)
+    wallet = await _create_wallet(client, token, _name("Income Pins Wallet"))
+    salary = await _create_recurring_cost(
+        client, token, _name("Pins Salary"), side="incomes", start_date="2030-03-27"
+    )
+    bonus = await _create_recurring_cost(
+        client, token, _name("Pins Bonus"), side="incomes", start_date="2030-03-28"
+    )
+    draft = await _create_draft(
+        client,
+        token,
+        type="income",
+        amount="2000.00",
+        date="2030-03-28",
+        wallet_id=wallet,
+        links=[_income(bonus), _income(salary)],
+    )
+
+    response = await _approve(client, token, draft["id"])
+
+    assert response.status_code == 201, response.text
+    assert _pins(response.json()) == [
+        ("income", bonus, "2030-03-28"),
+        ("income", salary, "2030-03-27"),
+    ]
+
+
+async def test_approve_is_refused_whole_when_one_link_cannot_be_made(
+    client: AsyncClient,
+) -> None:
+    """One listed definition that cannot be linked — frozen since, or of
+    the kind that does not fit the Transaction — refuses the Approve with
+    the Transaction's own rule code: no Transaction, no Occurrence paid by
+    the links that could have been made, and the Draft stays as it was."""
+    token = await _login(client)
+    wallet = await _create_wallet(client, token, _name("Whole Wallet"), "checking", "100.00")
+    rent = await _create_recurring_cost(client, token, _name("Whole Rent"), start_date="2030-03-01")
+    doomed = await _create_recurring_cost(
+        client, token, _name("Whole Frozen"), start_date="2030-03-01"
+    )
+    salary = await _create_recurring_cost(
+        client, token, _name("Whole Salary"), side="incomes", start_date="2030-03-27"
+    )
+    fields = {"type": "expense", "amount": "20.00", "date": "2030-03-15", "wallet_id": wallet}
+
+    with_frozen = await _create_draft(client, token, **fields, links=[_cost(rent), _cost(doomed)])
+    assert (
+        await client.post(f"/recurring-costs/{doomed}/freeze", headers=_auth(token))
+    ).status_code == 200
+    wrong_kind = await _create_draft(client, token, **fields, links=[_cost(rent), _income(salary)])
+
+    for draft, code in (
+        (with_frozen, "transaction.frozen_recurring_cost"),
+        (wrong_kind, "transaction.income_link_income_only"),
+    ):
+        response = await _approve(client, token, draft["id"])
+        assert response.status_code == 422, response.text
+        assert response.json()["code"] == code
+        assert await _draft(client, token, draft["id"]) == draft
+
+    assert await _next_unpaid(client, token, rent) == "2030-03-01"
+    assert await _next_unpaid(client, token, salary, "incomes") == "2030-03-27"
+    assert [
+        r for r in await _transactions_on(client, token, wallet) if r["type"] == "expense"
+    ] == []
+    assert await _wallet_balance(client, token, wallet) == Decimal("100.00")
+
+
+async def test_approve_with_an_override_links_what_the_form_sent(
+    client: AsyncClient,
+) -> None:
+    """The form's Save sends the Transaction's own link entries: they are
+    what is linked, whatever the Draft listed."""
+    token = await _login(client)
+    wallet = await _create_wallet(
+        client, token, _name("Override Links Wallet"), "checking", "100.00"
+    )
+    rent = await _create_recurring_cost(
+        client, token, _name("Override Rent"), start_date="2030-03-01"
+    )
+    gas = await _create_recurring_cost(client, token, _name("Override Gas"), start_date="2030-03-10")
+    draft = await _create_draft(client, token, type="expense", amount="20.00", links=[_cost(rent)])
+
+    response = await _approve(
+        client,
+        token,
+        draft["id"],
+        {
+            "type": "expense",
+            "amount": "20.00",
+            "date": "2030-03-15",
+            "wallet_id": wallet,
+            "links": [{"definition_id": gas}, {"definition_id": gas}],
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert _pins(response.json()) == [("cost", gas, "2030-03-10"), ("cost", gas, "2030-04-10")]
+    assert await _next_unpaid(client, token, rent) == "2030-03-01"

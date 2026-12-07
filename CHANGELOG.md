@@ -20,6 +20,14 @@ here and on GitHub Releases.
   cannot be made is said under the rows. A ledger row names every
   Recurring definition it pays, and the ledger filtered by a definition
   lists the Transaction under each one.
+- **A Draft Transaction lists several Recurring definitions** (#167,
+  ADR-0041): opened in the form, a Draft shows one link row per
+  definition, and Approve — one tap or the form's Save — links them all,
+  each paying its oldest Unpaid Occurrence at that moment, in order, or
+  refuses the whole and keeps the Draft. A Draft that arrives from a
+  linked person leaves the links to you; one proposing a correction to a
+  Transaction of yours shows every link that Transaction has, and
+  approving it keeps them on their Occurrences.
 
 ### Changed
 
@@ -34,8 +42,18 @@ here and on GitHub Releases.
   new link, resolved); the kind is never sent. On `PATCH`, `links` left
   out keeps the stored links and an empty list removes them. Undo sends
   the links back as it received them. The Android app must be updated
-  with the server; Draft Transactions, the Assistant and the Backup
-  still carry one link (#167, #168, #169).
+  with the server; the Assistant and the Backup still carry one link
+  (#168, #169).
+- **Breaking — the Draft Transaction API carries a list of Recurring
+  definitions** (#167, ADR-0041), with no legacy fields:
+  `recurring_cost_id` and `recurring_income_id` are gone from the Draft
+  response and from `POST` and `PATCH /draft-transactions`. Both carry
+  `links`, in order, each `{kind, definition_id}` with `kind` `cost` or
+  `income` — a Draft may have no type yet to tell the kind — and no
+  Occurrence. On `PATCH`, `links` is the whole list: left out it keeps
+  the stored one, empty or null clears it. Every listed definition must
+  be the Account's own (403); whether it can be linked is judged at
+  Approve. Existing Drafts are migrated (0027).
 - **Deploys wait for the tests**: CD (dev) and CD (release) run CI first
   and build only when it passes. A push to `dev` that touches only root
   Markdown or `docs/` no longer redeploys, and CI runs once per change —

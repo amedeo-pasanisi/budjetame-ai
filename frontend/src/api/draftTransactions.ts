@@ -25,6 +25,16 @@ export type DraftTransactionType = Exclude<TransactionType, 'opening_balance'>
  * or replace or remove one the Account already has. */
 export type DraftPurpose = 'new' | 'replacement' | 'removal'
 
+/** One Recurring definition a Draft is meant to pay (ADR-0041, issue
+ * #167): its kind and its id — a Recurring Cost's or a Recurring Income's,
+ * by the kind. No Occurrence: Approve pins what is oldest then. Unlike a
+ * Transaction's link entry it says its kind, since a Draft may have no
+ * type yet to tell it. */
+export type DraftLink = {
+  kind: 'cost' | 'income'
+  definition_id: number
+}
+
 export type DraftTransaction = {
   id: number
   type: DraftTransactionType | null
@@ -35,8 +45,9 @@ export type DraftTransaction = {
   source_wallet_id: number | null
   destination_wallet_id: number | null
   category_id: number | null
-  recurring_cost_id: number | null
-  recurring_income_id: number | null
+  /** The Recurring definitions it is meant to pay, in order; the same one
+   * may be listed more than once. */
+  links: DraftLink[]
   description: string | null
   /** Who produced the Draft (ADR-0039, issue #156): the Account's own
    * Assistant (also when absent), or mirroring — a Transaction a linked
@@ -62,7 +73,8 @@ export type DraftTransaction = {
 }
 
 /** The writable fields of a Draft: any subset on create; on update a field
- * present is applied even when null (clearing it), absent is untouched. */
+ * present is applied even when null (clearing it), absent is untouched.
+ * `links` is the whole list the Draft ends with. */
 export type DraftTransactionInput = Partial<
   Pick<
     DraftTransaction,
@@ -73,8 +85,7 @@ export type DraftTransactionInput = Partial<
     | 'source_wallet_id'
     | 'destination_wallet_id'
     | 'category_id'
-    | 'recurring_cost_id'
-    | 'recurring_income_id'
+    | 'links'
     | 'description'
   >
 >

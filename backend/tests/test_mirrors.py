@@ -183,6 +183,17 @@ async def test_category_and_geographic_location_never_travel(client: AsyncClient
         headers=ame,
     )
     assert category.status_code == 201, category.text
+    cost = await client.post(
+        "/recurring-costs",
+        json={
+            "name": "Mirror private coffee",
+            "amount": "3.50",
+            "interval_value": 1,
+            "interval_unit": "months",
+        },
+        headers=ame,
+    )
+    assert cost.status_code == 201, cost.text
 
     await _expense(
         client,
@@ -190,6 +201,7 @@ async def test_category_and_geographic_location_never_travel(client: AsyncClient
         on_marco,
         description="Coffee",
         category_id=category.json()["id"],
+        links=[{"definition_id": cost.json()["id"]}, {"definition_id": cost.json()["id"]}],
         latitude="45.464200",
         longitude="9.190000",
         place_name="Bar Magenta",
@@ -198,11 +210,58 @@ async def test_category_and_geographic_location_never_travel(client: AsyncClient
 
     (draft,) = await _drafts(client, marco)
     assert draft["category_id"] is None
-    assert draft["recurring_cost_id"] is None and draft["recurring_income_id"] is None
+    # My Recurring definitions stay in my Account (ADR-0041).
+    assert draft["links"] == []
     assert "latitude" not in draft and "place_name" not in draft
     text = str(draft)
     for private in ("bars", "Magenta", "45.46", "9.19", "@"):
         assert private not in text
+
+
+async def test_the_recurring_links_of_a_mirrored_draft_are_mine_to_fill(
+    client: AsyncClient,
+) -> None:
+    """What the sender fixes on a mirrored Draft is the Transfer itself;
+    the Recurring definitions it pays are the receiver's own (issue #167):
+    Marco lists two months of what Ame owes him, and Approving pins them."""
+    ame, marco, to_marco, from_ame = await _pair(client, "my-links")
+    await _transfer(client, ame, await _bank(client, ame), to_marco, amount="60.00")
+    marcos_bank = await _bank(client, marco, "Marco Bank")
+    internet = await client.post(
+        "/recurring-incomes",
+        json={
+            "name": "Mirror my-links internet",
+            "amount": "30.00",
+            "interval_value": 1,
+            "interval_unit": "months",
+            "start_date": "2030-03-01",
+        },
+        headers=marco,
+    )
+    assert internet.status_code == 201, internet.text
+    entry = {"kind": "income", "definition_id": internet.json()["id"]}
+    (draft,) = await _drafts(client, marco)
+
+    filled = await client.patch(
+        f"/draft-transactions/{draft['id']}",
+        json={"destination_wallet_id": marcos_bank, "links": [entry, entry]},
+        headers=marco,
+    )
+
+    assert filled.status_code == 200, filled.text
+    assert filled.json()["links"] == [entry, entry]
+    approved = await _approve(client, marco, draft["id"])
+    assert approved.status_code == 201, approved.text
+    twin = approved.json()
+    assert twin["mirror_role"] == "twin"
+    assert [(link["kind"], link["occurrence_date"]) for link in twin["links"]] == [
+        ("income", "2030-03-01"),
+        ("income", "2030-04-01"),
+    ]
+    # Nothing of it reaches Ame: her side only turns Approved.
+    assert await _drafts(client, ame) == []
+    (mine,) = await _transactions_on(client, ame, to_marco)
+    assert (mine["mirror_state"], mine["links"]) == ("approved", [])
 
 
 async def test_a_mirrored_draft_names_the_person_it_came_from_on_each_side(
