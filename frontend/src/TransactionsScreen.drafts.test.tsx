@@ -44,6 +44,8 @@ vi.mock('./api', () => {
     fetchCategories: vi.fn(),
     fetchRecurringCosts: vi.fn(),
     fetchRecurringIncomes: vi.fn(),
+    // A definition a Draft lists in two rows asks which Occurrences they pay (#166).
+    fetchRecurringCostNextUnpaidOccurrences: vi.fn(() => Promise.resolve([])),
     fetchTransactions: vi.fn(),
     fetchDraftTransactions: vi.fn(),
     discardDraftTransaction: vi.fn(),
