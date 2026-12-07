@@ -183,3 +183,63 @@ describe('TransactionForm link rows in Italian (issue #165)', () => {
     ).toBeInTheDocument()
   })
 })
+
+// --- The kind-flip notice (issue #166) ----------------------------------
+
+describe('TransactionForm kind-flip notice in both Locales (issue #166)', () => {
+  const cost = (id: number, name: string): RecurringCost => ({
+    id,
+    name,
+    amount: '30.00',
+    interval_value: 1,
+    interval_unit: 'months',
+    start_date: '2030-03-01',
+    next_due_date: '2030-03-01',
+    next_unpaid_occurrence_date: '2030-03-01',
+    backlog_count: 0,
+    freeze_date: null,
+    frozen: false,
+    created_at: '2026-08-01T10:00:00Z',
+  })
+  const costs = [cost(1, 'Internet'), cost(2, 'Gas')]
+
+  it('counts the removed links in English', () => {
+    renderForm('en', null, costs)
+
+    fireEvent.change(screen.getByLabelText('Recurring Cost'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 recurring link was removed: the type or the wallets changed what this transaction can pay.',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expense' }))
+    fireEvent.change(screen.getByLabelText('Recurring Cost'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: '＋ Add another recurring cost' }))
+    fireEvent.change(screen.getByLabelText('Recurring Cost 2'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '2 recurring links were removed: the type or the wallets changed what this transaction can pay.',
+    )
+  })
+
+  it('counts the removed links in Italian', () => {
+    renderForm('it', null, costs)
+
+    fireEvent.change(screen.getByLabelText('Uscita ricorrente'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrata' }))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 collegamento ricorrente è stato rimosso: il tipo o i portafogli hanno cambiato ciò che questa transazione può pagare.',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Spesa' }))
+    fireEvent.change(screen.getByLabelText('Uscita ricorrente'), { target: { value: '1' } })
+    fireEvent.click(
+      screen.getByRole('button', { name: "＋ Aggiungi un'altra uscita ricorrente" }),
+    )
+    fireEvent.change(screen.getByLabelText('Uscita ricorrente 2'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrata' }))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '2 collegamenti ricorrenti sono stati rimossi: il tipo o i portafogli hanno cambiato ciò che questa transazione può pagare.',
+    )
+  })
+})

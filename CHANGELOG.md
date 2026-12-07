@@ -20,6 +20,16 @@ here and on GitHub Releases.
   cannot be made is said under the rows. A ledger row names every
   Recurring definition it pays, and the ledger filtered by a definition
   lists the Transaction under each one.
+- **Each link row says the Occurrence it will pay** (#166, ADR-0041): the
+  same Recurring definition picked in several rows shows its consecutive
+  Unpaid Occurrences, Skipped ones stepped over, and removing a row —
+  or a saved link, whose Occurrence is then free again — updates the
+  rows after it. Changing the type or the Transfer Wallets of a new
+  Transaction so that it pays the other kind of Recurring clears the
+  rows and says under the field how many links were removed.
+  New read: `GET /recurring-costs/{id}/next-unpaid-occurrences` (and
+  `/recurring-incomes/…`) `?count=N&freed_link_id=…` answers the dates
+  the next N new links would pay.
 
 ### Changed
 

@@ -15,8 +15,10 @@ import {
   createRecurringIncome,
   deleteRecurringCost,
   deleteRecurringIncome,
+  fetchRecurringCostNextUnpaidOccurrences,
   fetchRecurringCostOccurrences,
   fetchRecurringCosts,
+  fetchRecurringIncomeNextUnpaidOccurrences,
   fetchRecurringIncomeOccurrences,
   fetchRecurringIncomes,
   freezeRecurringCost,
@@ -65,6 +67,8 @@ export const SIDES: Record<RecurringSide, SideAdapter> = {
       fetchOccurrences: (token, id) => fetchRecurringCostOccurrences(token, id),
       setOccurrenceSkipped: (token, id, date, skipped) =>
         setRecurringCostOccurrenceSkipped(token, id, date, skipped),
+      fetchNextUnpaidOccurrences: (token, id, count, freedLinkIds) =>
+        fetchRecurringCostNextUnpaidOccurrences(token, id, count, freedLinkIds),
     },
     messages: {
       screen: 'recurringCosts',
@@ -87,6 +91,8 @@ export const SIDES: Record<RecurringSide, SideAdapter> = {
       fetchOccurrences: (token, id) => fetchRecurringIncomeOccurrences(token, id),
       setOccurrenceSkipped: (token, id, date, skipped) =>
         setRecurringIncomeOccurrenceSkipped(token, id, date, skipped),
+      fetchNextUnpaidOccurrences: (token, id, count, freedLinkIds) =>
+        fetchRecurringIncomeNextUnpaidOccurrences(token, id, count, freedLinkIds),
     },
     messages: {
       screen: 'recurringIncomes',

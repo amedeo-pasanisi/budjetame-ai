@@ -83,6 +83,17 @@ export type RecurringDefinitionApi = {
     occurrenceDate: string,
     skipped: boolean,
   ): Promise<RecurringOccurrence[]>
+  /** The dates of the Occurrences the next `count` new links to the
+   * definition would pay, in order (ADR-0041, issue #166): what the
+   * Transaction form names on its link rows. `freedLinkIds` are the
+   * saved links the edit in progress removes: the Save frees them
+   * before it resolves the new ones. */
+  fetchNextUnpaidOccurrences(
+    token: string,
+    id: number,
+    count: number,
+    freedLinkIds?: number[],
+  ): Promise<string[]>
 }
 
 function toPayload(input: RecurringDefinitionInput) {
@@ -205,6 +216,18 @@ export function recurringDefinitionApi(
         errorMessage: 'Could not update the occurrence',
       })
       return (await response.json()) as RecurringOccurrence[]
+    },
+
+    async fetchNextUnpaidOccurrences(token, id, count, freedLinkIds = []) {
+      const query = new URLSearchParams({ count: String(count) })
+      for (const linkId of freedLinkIds) {
+        query.append('freed_link_id', String(linkId))
+      }
+      const response = await request(`${base}/${id}/next-unpaid-occurrences?${query}`, {
+        token,
+        errorMessage: 'Could not load the occurrences',
+      })
+      return (await response.json()) as string[]
     },
   }
 }

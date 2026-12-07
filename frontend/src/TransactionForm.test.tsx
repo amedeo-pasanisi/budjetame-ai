@@ -21,6 +21,8 @@ vi.mock('./api', () => ({
   createTransaction: vi.fn(),
   updateTransaction: vi.fn(),
   deleteTransaction: vi.fn(),
+  fetchRecurringCostNextUnpaidOccurrences: vi.fn(),
+  fetchRecurringIncomeNextUnpaidOccurrences: vi.fn(),
 }))
 
 // The map picker is a separate seam (issue #27); its onPick is captured so a
@@ -42,11 +44,25 @@ vi.mock('./location', async (importOriginal) => {
   return { ...actual, getGpsPosition: vi.fn() }
 })
 
-import { createTransaction, updateTransaction, ApiError } from './api'
+import {
+  createTransaction,
+  updateTransaction,
+  fetchRecurringCostNextUnpaidOccurrences,
+  fetchRecurringIncomeNextUnpaidOccurrences,
+  ApiError,
+} from './api'
 import { getGpsPosition } from './location'
 
 const createTransactionMock = vi.mocked(createTransaction)
 const updateTransactionMock = vi.mocked(updateTransaction)
+const nextUnpaidCostsMock = vi.mocked(fetchRecurringCostNextUnpaidOccurrences)
+const nextUnpaidIncomesMock = vi.mocked(fetchRecurringIncomeNextUnpaidOccurrences)
+
+/** The server's answer to "the next `count` Occurrences a write would
+ * pay" (issue #166) for a monthly definition whose Unpaid ones are
+ * `dates`, oldest first. */
+const monthsFrom = (...dates: string[]) =>
+  (_token: string, _id: number, count: number) => Promise.resolve(dates.slice(0, count))
 const getGpsPositionMock = vi.mocked(getGpsPosition)
 
 const wallet: Wallet = {
@@ -185,6 +201,10 @@ beforeEach(() => {
   createTransactionMock.mockResolvedValue({ ...baseTransaction })
   updateTransactionMock.mockReset()
   updateTransactionMock.mockResolvedValue({ ...baseTransaction })
+  nextUnpaidCostsMock.mockReset()
+  nextUnpaidCostsMock.mockResolvedValue([])
+  nextUnpaidIncomesMock.mockReset()
+  nextUnpaidIncomesMock.mockResolvedValue([])
 })
 
 function renderForm(
@@ -1098,21 +1118,6 @@ describe('TransactionForm link rows (ADR-0041, issue #165)', () => {
     )
   })
 
-  it('names the Occurrence each new row will pay, once per definition', () => {
-    renderForm(null)
-
-    pick('Recurring Cost', '1')
-    fireEvent.click(addAnother())
-    pick('Recurring Cost 2', '2')
-    fireEvent.click(addAnother())
-    pick('Recurring Cost 3', '1')
-
-    // Rent's next Unpaid Occurrence is what its first row pays; which one
-    // the second Rent row pays is the server's to say.
-    expect(screen.getAllByText('Pays the occurrence of 2030-03-01.')).toHaveLength(1)
-    expect(screen.getByText('Pays the occurrence of 2030-06-01.')).toBeInTheDocument()
-  })
-
   it('removes one row and leaves the others', async () => {
     renderForm(null)
 
@@ -1246,5 +1251,161 @@ describe('TransactionForm link rows (ADR-0041, issue #165)', () => {
     ).toHaveAttribute('role', 'alert')
     expect(screen.getByLabelText('Recurring Cost')).toHaveValue('1')
     expect(screen.getByRole('button', { name: 'Save transaction' })).toBeEnabled()
+  })
+})
+
+// --- The Occurrence each link row pays, and the kind flip (issue #166) ----
+
+describe('TransactionForm link row dates and the kind-flip notice (issue #166)', () => {
+  const addAnother = () => screen.getByRole('button', { name: '＋ Add another recurring cost' })
+  const pick = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  const pays = (date: string) => screen.queryAllByText(`Pays the occurrence of ${date}.`)
+
+  it('the same definition in several rows shows consecutive Unpaid Occurrences', async () => {
+    // April is Skipped: the server steps over it.
+    nextUnpaidCostsMock.mockImplementation(monthsFrom('2030-03-01', '2030-05-01', '2030-06-01'))
+    renderForm(null)
+
+    pick('Recurring Cost', '1')
+    // One row of a definition pays what its list entry says: nothing to ask.
+    expect(pays('2030-03-01')).toHaveLength(1)
+    expect(nextUnpaidCostsMock).not.toHaveBeenCalled()
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 2', '2')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 3', '1')
+
+    expect(await screen.findByText('Pays the occurrence of 2030-05-01.')).toBeInTheDocument()
+    expect(nextUnpaidCostsMock).toHaveBeenCalledWith('', 1, 2, [])
+    expect(pays('2030-03-01')).toHaveLength(1)
+    // Insurance, picked once, keeps its own date.
+    expect(pays('2030-06-01')).toHaveLength(1)
+  })
+
+  it('removing a row updates the dates of the rows after it', async () => {
+    nextUnpaidCostsMock.mockImplementation(monthsFrom('2030-03-01', '2030-04-01', '2030-05-01'))
+    renderForm(null)
+
+    pick('Recurring Cost', '1')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 2', '1')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 3', '1')
+    expect(await screen.findByText('Pays the occurrence of 2030-05-01.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost' }))
+
+    await waitFor(() => expect(pays('2030-05-01')).toHaveLength(0))
+    expect(pays('2030-03-01')).toHaveLength(1)
+    expect(pays('2030-04-01')).toHaveLength(1)
+  })
+
+  it('a link removed in an edit frees its Occurrence for the rows added', async () => {
+    // The edited Transaction pays Rent's February; the list says March is
+    // the next Unpaid. Once the saved link is removed, the Save frees
+    // February before it resolves the new link: that is what the row pays.
+    nextUnpaidCostsMock.mockResolvedValue(['2030-02-01'])
+    renderForm({
+      ...baseTransaction,
+      links: [{ id: 91, kind: 'cost', definition_id: 1, occurrence_date: '2030-02-01' }],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost' }))
+    expect(pays('2030-02-01')).toHaveLength(0)
+    pick('Recurring Cost', '1')
+
+    expect(await screen.findByText('Pays the occurrence of 2030-02-01.')).toBeInTheDocument()
+    expect(nextUnpaidCostsMock).toHaveBeenCalledWith('', 1, 1, [91])
+    expect(pays('2030-03-01')).toHaveLength(0)
+  })
+
+  it('asks the Recurring Incomes side for an Income', async () => {
+    nextUnpaidIncomesMock.mockImplementation(monthsFrom('2030-03-01', '2030-04-01'))
+    renderForm(null)
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+
+    pick('Recurring Income', '1')
+    fireEvent.click(screen.getByRole('button', { name: '＋ Add another recurring income' }))
+    pick('Recurring Income 2', '1')
+
+    expect(await screen.findByText('Pays the occurrence of 2030-04-01.')).toBeInTheDocument()
+    expect(nextUnpaidIncomesMock).toHaveBeenCalledWith('', 1, 2, [])
+    expect(nextUnpaidCostsMock).not.toHaveBeenCalled()
+  })
+
+  it('a kind flip clears the rows and says how many links were removed', () => {
+    renderForm(null)
+
+    pick('Recurring Cost', '1')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 2', '2')
+    fireEvent.click(addAnother())
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+
+    // Two rows were picked; the third, empty, was no link.
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '2 recurring links were removed: the type or the wallets changed what this transaction can pay.',
+    )
+    expect(screen.getByLabelText('Recurring Income')).toHaveValue('')
+    expect(screen.queryByLabelText('Recurring Income 2')).not.toBeInTheDocument()
+  })
+
+  it('the notice goes once a row is picked again', () => {
+    renderForm(null)
+
+    pick('Recurring Cost', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+    expect(screen.getByRole('status')).toHaveTextContent('1 recurring link was removed')
+    pick('Recurring Income', '2')
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('a kind flip with no row picked says nothing', () => {
+    renderForm(null)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('a change that keeps the kind clears nothing', () => {
+    renderForm(null, recurringCosts, recurringIncomes, [wallet, checkingWallet, contactWallet])
+
+    pick('Recurring Cost', '1')
+    // Another Wallet on the Expense: still Recurring Costs.
+    fireEvent.change(screen.getByLabelText('Wallet'), {
+      target: { value: String(checkingWallet.id) },
+    })
+    expect(screen.getByLabelText('Recurring Cost')).toHaveValue('1')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('another own Wallet on a Transfer to a Contact Wallet clears nothing', () => {
+    renderForm(null, recurringCosts, recurringIncomes, [wallet, checkingWallet, contactWallet])
+    fireEvent.click(screen.getByRole('button', { name: 'Transfer' }))
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: String(wallet.id) } })
+    fireEvent.change(screen.getByLabelText('To'), {
+      target: { value: String(contactWallet.id) },
+    })
+
+    pick('Recurring Cost', '1')
+    fireEvent.change(screen.getByLabelText('From'), {
+      target: { value: String(checkingWallet.id) },
+    })
+
+    expect(screen.getByLabelText('Recurring Cost')).toHaveValue('1')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('a Transfer that stops carrying links keeps the notice where the rows were', () => {
+    renderForm(null, recurringCosts, recurringIncomes, [wallet, checkingWallet])
+
+    pick('Recurring Cost', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Transfer' }))
+
+    expect(screen.queryByLabelText('Recurring Cost')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('1 recurring link was removed')
   })
 })

@@ -280,10 +280,7 @@ export type LinkRow = {
   occurrenceDate: string | null
 }
 
-type LinkDefinition = Pick<
-  RecurringCost | RecurringIncome,
-  'id' | 'name' | 'frozen' | 'next_unpaid_occurrence_date'
->
+type LinkDefinition = Pick<RecurringCost | RecurringIncome, 'id' | 'name' | 'frozen'>
 
 /** The Recurring links a Transaction carries, as repeatable rows (ADR-0041,
  * issue #165): Recurring Costs for an Expense or a Transfer to a Contact
@@ -294,7 +291,8 @@ type LinkDefinition = Pick<
  * paying one more Occurrence. "Add another" appends a row, Remove takes
  * one away. A saved link's row is locked on its definition and names the
  * Occurrence it pays; a new row names the Occurrence the Save will pay
- * when it is the first one for its definition. Every select carries the
+ * (`paying`, by row key — issue #166), the same definition in several
+ * rows its consecutive Unpaid ones. Every select carries the
  * inline "＋ Add…" sentinel (ADR-0013): the new definition lands in the
  * row it was asked from. A rule the server refuses a link for shows under
  * the rows (ADR-0029). */
@@ -302,6 +300,7 @@ export function RecurringLinksField({
   kind,
   definitions,
   rows,
+  paying,
   onPick,
   onRemove,
   onAddRow,
@@ -311,6 +310,9 @@ export function RecurringLinksField({
   kind: 'cost' | 'income'
   definitions: LinkDefinition[]
   rows: LinkRow[]
+  /** The Occurrence date each new row will pay, by row key; a row
+   * left out, or null, names none (not known yet). */
+  paying: Record<number, string | null>
   onPick: (key: number, definitionId: number | null) => void
   onRemove: (key: number) => void
   onAddRow: () => void
@@ -324,10 +326,6 @@ export function RecurringLinksField({
     id: kind === 'cost' ? 'txForm.recurringCost' : 'txForm.recurringIncome',
   })
   const active = definitions.filter((definition) => !definition.frozen)
-  // The Occurrence a new row will pay is known only for the first new row
-  // of its definition: the list's "next unpaid" (the form shows nothing
-  // for a repeat rather than a date the Save would not pay).
-  const named = new Set<number>()
   return (
     <div className="space-y-2">
       {rows.map((row, index) => {
@@ -338,11 +336,7 @@ export function RecurringLinksField({
         const options = saved
           ? [{ id: row.definitionId as number, label: definition?.name ?? '—' }]
           : active.map((d) => ({ id: d.id, label: d.name }))
-        let paying = saved ? row.occurrenceDate : null
-        if (!saved && definition !== undefined && !named.has(definition.id)) {
-          named.add(definition.id)
-          paying = definition.next_unpaid_occurrence_date
-        }
+        const pays = saved ? row.occurrenceDate : (paying[row.key] ?? null)
         return (
           <div key={row.key}>
             <div className="flex items-end gap-2">
@@ -370,9 +364,9 @@ export function RecurringLinksField({
                 </button>
               )}
             </div>
-            {row.definitionId !== null && paying !== null && (
+            {row.definitionId !== null && pays !== null && (
               <p className="mt-1 text-xs text-slate-500">
-                {formatMessage({ id: 'txForm.paysOccurrence' }, { date: paying })}
+                {formatMessage({ id: 'txForm.paysOccurrence' }, { date: pays })}
               </p>
             )}
           </div>

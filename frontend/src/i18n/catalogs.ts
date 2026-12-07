@@ -230,6 +230,8 @@ export const enMessages = {
   'txForm.links.add.income': '＋ Add another recurring income',
   'txForm.links.remove': 'Remove {label}',
   'txForm.links.refused': 'These recurring links could not be saved.',
+  'txForm.links.removedByKind':
+    '{count, plural, one {# recurring link was removed} other {# recurring links were removed}}: the type or the wallets changed what this transaction can pay.',
   'txForm.negativeCashWarning': 'This will make your Cash wallet negative.',
   'txForm.split': 'Split with others',
 
@@ -965,6 +967,8 @@ export const itMessages: Record<string, string> = {
   'txForm.links.add.income': '＋ Aggiungi un\'altra entrata ricorrente',
   'txForm.links.remove': 'Rimuovi {label}',
   'txForm.links.refused': 'Non è stato possibile salvare questi collegamenti ricorrenti.',
+  'txForm.links.removedByKind':
+    '{count, plural, one {# collegamento ricorrente è stato rimosso} other {# collegamenti ricorrenti sono stati rimossi}}: il tipo o i portafogli hanno cambiato ciò che questa transazione può pagare.',
   'txForm.negativeCashWarning': 'Questo renderà negativo il tuo portafoglio Contanti.',
   'txForm.split': 'Dividi con altri',
 
