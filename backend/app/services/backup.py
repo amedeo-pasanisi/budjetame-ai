@@ -12,10 +12,16 @@ whose names were resolved against the Account by the route, exactly like
 - Recurring Costs
 - Recurring Incomes
 - Skips
+- Links (issue #169)
 - Metadata (origin marker)
 
 Entities are keyed by name; original database ids are carried alongside for
 reference (ADR-0030).
+
+A Transaction has no name, and it may carry several Recurring links
+(ADR-0041): each link is a row of the Links sheet, which names its
+Transaction by the `id` cell of that Transaction's row. The id is a key
+inside the file only — a Restore still regenerates every database id.
 """
 
 from dataclasses import dataclass
@@ -50,8 +56,24 @@ TRANSACTIONS_HEADER = [
     "category",
     "description",
     "location",
+    "id",
+]
+
+# The Transactions sheet as it was before issue #169, when a Transaction had
+# one link at most and the sheet carried it in three columns. A Backup in
+# this layout has no Links sheet and still restores (ADR-0030).
+LEGACY_TRANSACTIONS_HEADER = [
+    *TRANSACTIONS_HEADER[:-1],
     "recurring cost",
     "recurring income",
+    "occurrence date",
+    "id",
+]
+
+LINKS_HEADER = [
+    "transaction id",
+    "kind",
+    "definition name",
     "occurrence date",
     "id",
 ]
@@ -97,9 +119,9 @@ METADATA_HEADER = [
 
 @dataclass(frozen=True, slots=True)
 class BackupTransaction:
-    """One row of the Transactions sheet, with names (not ids) for Wallet,
-    Category, and Recurring links. All Transaction types are included,
-    including Opening Balances."""
+    """One row of the Transactions sheet, with names (not ids) for Wallet
+    and Category. All Transaction types are included, including Opening
+    Balances. Its Recurring links are rows of the Links sheet."""
 
     date: str
     type: str
@@ -111,9 +133,6 @@ class BackupTransaction:
     description: str | None
     latitude: Decimal | None
     longitude: Decimal | None
-    recurring_cost: str | None
-    recurring_income: str | None
-    occurrence_date: str | None
     id: int
 
 
@@ -154,6 +173,19 @@ class BackupSkip:
     id: int
 
 
+@dataclass(frozen=True, slots=True)
+class BackupLink:
+    """One row of the Links sheet: one Recurring link (ADR-0041).
+    `transaction_id` is the `id` cell of its Transaction's row;
+    `occurrence_date` is the pin, blank for a link stored without one."""
+
+    transaction_id: int
+    kind: str  # "cost" or "income"
+    definition_name: str
+    occurrence_date: str | None
+    id: int
+
+
 def _coord(value: Decimal | None) -> str:
     """Shortest-decimal coordinate form — same as the Export format."""
     if value is None:
@@ -176,6 +208,7 @@ def build_backup_workbook(
     recurring_costs: list[BackupRecurringDefinition],
     recurring_incomes: list[BackupRecurringDefinition],
     skips: list[BackupSkip],
+    links: list[BackupLink],
     origin: str,
 ) -> bytes:
     """Build the multi-sheet backup workbook.
@@ -215,9 +248,6 @@ def build_backup_workbook(
             _str_or_blank(tx.category),
             _str_or_blank(tx.description),
             location,
-            _str_or_blank(tx.recurring_cost),
-            _str_or_blank(tx.recurring_income),
-            _str_or_blank_date(tx.occurrence_date),
             tx.id,
         ])
 
@@ -285,6 +315,18 @@ def build_backup_workbook(
             s.id,
         ])
 
+    # --- Links sheet (issue #169) ---
+    links_sheet = workbook.create_sheet("Links")
+    links_sheet.append(LINKS_HEADER)
+    for link in links:
+        links_sheet.append([
+            link.transaction_id,
+            link.kind,
+            link.definition_name,
+            _str_or_blank_date(link.occurrence_date),
+            link.id,
+        ])
+
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
@@ -334,6 +376,51 @@ def _check_header(actual: list[str], expected: list[str], sheet_name: str) -> No
             )
 
 
+def _check_links(
+    links: list[BackupLink], *, cost_names: set[str], income_names: set[str]
+) -> None:
+    """Raise 422 unless every link can be restored as the file states it
+    (issue #169): its kind is one of the two, its definition is in the file
+    under that kind, its Occurrence date is a date, and no Occurrence is
+    paid twice (ADR-0041) — checked here, before anything is deleted, so
+    the refusal can say which link it is."""
+    paid: set[tuple[str, str, DateObj]] = set()
+    for link in links:
+        names = {"cost": cost_names, "income": income_names}.get(link.kind)
+        if names is None:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid link kind in backup: {link.kind!r}"
+            )
+        if link.definition_name.lower() not in names:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"A link names a recurring {link.kind} "
+                    f"that is not in the backup: {link.definition_name!r}"
+                ),
+            )
+        if link.occurrence_date is None:
+            # A link stored without a pin pays no Occurrence (issue #164).
+            continue
+        try:
+            occurrence = DateObj.fromisoformat(link.occurrence_date)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid occurrence date of a link: {link.occurrence_date!r}",
+            )
+        key = (link.kind, link.definition_name.lower(), occurrence)
+        if key in paid:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"The backup pays one Occurrence twice: recurring {link.kind} "
+                    f"{link.definition_name!r} on {link.occurrence_date}"
+                ),
+            )
+        paid.add(key)
+
+
 def _validate_and_parse_workbook(
     content: bytes,
 ) -> tuple[
@@ -344,9 +431,11 @@ def _validate_and_parse_workbook(
     list[BackupRecurringDefinition],  # incomes
     list[BackupSkip],
     list[BackupTransaction],
+    dict[int, list[BackupLink]],
 ]:
     """Parse and validate all sheets of a backup workbook. Raises 422 on any
-    malformation. Returns the parsed data."""
+    malformation. Returns the parsed data; the links come keyed by the
+    position of their Transaction in the returned list, in sheet order."""
     try:
         workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
     except Exception as e:
@@ -540,13 +629,17 @@ def _validate_and_parse_workbook(
     tx_rows = list(tx_sheet_src.iter_rows(values_only=True))
     if len(tx_rows) < 1:
         raise HTTPException(status_code=422, detail="Transactions sheet is empty (no header)")
-    _check_header(
-        [_parse_cell(c) for c in tx_rows[0]],
-        TRANSACTIONS_HEADER,
-        "Transactions",
-    )
+    tx_header = [_parse_cell(c) for c in tx_rows[0]]
+    # The layout is told by the header alone: the three link columns are
+    # either all there (a Backup from before issue #169) or all gone.
+    legacy = [h.lower() for h in tx_header] == LEGACY_TRANSACTIONS_HEADER
+    if not legacy:
+        _check_header(tx_header, TRANSACTIONS_HEADER, "Transactions")
+        if "Links" not in workbook.sheetnames:
+            raise HTTPException(status_code=422, detail="Missing sheets: Links")
     transactions: list[BackupTransaction] = []
-    for row in tx_rows[1:]:
+    links: dict[int, list[BackupLink]] = {}
+    for position, row in enumerate(tx_rows[1:]):
         cells = [_parse_cell(c) for c in row]
         # Parse location: "lat,lon" or blank
         lat: Decimal | None = None
@@ -560,7 +653,7 @@ def _validate_and_parse_workbook(
                 raise HTTPException(
                     status_code=422, detail=f"Invalid location in Transactions: {loc!r}"
                 )
-        transactions.append(BackupTransaction(
+        transaction = BackupTransaction(
             date=cells[0],
             type=cells[1],
             amount=_parse_decimal(cells[2]),
@@ -571,14 +664,63 @@ def _validate_and_parse_workbook(
             description=cells[7] if cells[7] else None,
             latitude=lat,
             longitude=lon,
-            recurring_cost=cells[9] if cells[9] else None,
-            recurring_income=cells[10] if cells[10] else None,
-            occurrence_date=cells[11] if cells[11] else None,
-            id=int(cells[12]) if cells[12] else 0,
-        ))
+            id=int(cells[-1]) if cells[-1] else 0,
+        )
+        transactions.append(transaction)
+        if legacy:
+            # One link per definition the row names, both on the row's one
+            # Occurrence date — what the three columns always meant.
+            for kind, name in (("cost", cells[9]), ("income", cells[10])):
+                if name:
+                    links.setdefault(position, []).append(BackupLink(
+                        transaction_id=transaction.id,
+                        kind=kind,
+                        definition_name=name,
+                        occurrence_date=cells[11] if cells[11] else None,
+                        id=0,
+                    ))
+
+    # --- Links (issue #169) ---
+    if not legacy:
+        links_rows = list(workbook["Links"].iter_rows(values_only=True))
+        if len(links_rows) < 1:
+            raise HTTPException(status_code=422, detail="Links sheet is empty (no header)")
+        _check_header(
+            [_parse_cell(c) for c in links_rows[0]],
+            LINKS_HEADER,
+            "Links",
+        )
+        rows_by_id: dict[int, list[int]] = {}
+        for position, parsed in enumerate(transactions):
+            rows_by_id.setdefault(parsed.id, []).append(position)
+        for row in links_rows[1:]:
+            cells = [_parse_cell(c) for c in row]
+            link = BackupLink(
+                transaction_id=int(cells[0]) if cells[0] else 0,
+                kind=cells[1].lower(),
+                definition_name=cells[2],
+                occurrence_date=cells[3] if cells[3] else None,
+                id=int(cells[4]) if cells[4] else 0,
+            )
+            rows = rows_by_id.get(link.transaction_id, [])
+            if len(rows) != 1:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Links sheet names Transaction {link.transaction_id}, "
+                        f"which {len(rows)} rows of the Transactions sheet carry"
+                    ),
+                )
+            links.setdefault(rows[0], []).append(link)
+
+    _check_links(
+        [link for row_links in links.values() for link in row_links],
+        cost_names=seen_cost_names,
+        income_names=seen_income_names,
+    )
 
     workbook.close()
-    return origin, wallets, categories, costs, incomes, skips_list, transactions
+    return origin, wallets, categories, costs, incomes, skips_list, transactions, links
 
 
 def restore_from_backup(
@@ -600,7 +742,7 @@ def restore_from_backup(
 
     Account email, credentials, and Locale are left untouched (ADR-0030).
     """
-    origin, wallets, categories, costs, incomes, skips_list, transactions = (
+    origin, wallets, categories, costs, incomes, skips_list, transactions, links = (
         _validate_and_parse_workbook(content)
     )
 
@@ -731,7 +873,7 @@ def restore_from_backup(
             session.add(skip_model)
 
         # --- Insert Transactions ---
-        for tx in transactions:
+        for position, tx in enumerate(transactions):
             # Resolve wallet id by name
             wallet_id: int | None = None
             source_wallet_id: int | None = None
@@ -752,19 +894,6 @@ def restore_from_backup(
                 if category_id is None:
                     cat_key = (tx.category.lower(), "income")
                     category_id = category_name_type_map.get(cat_key)
-
-            # Resolve recurring link by name
-            recurring_cost_id: int | None = None
-            if tx.recurring_cost:
-                recurring_cost_id = cost_name_map.get(tx.recurring_cost.lower())
-
-            recurring_income_id: int | None = None
-            if tx.recurring_income:
-                recurring_income_id = income_name_map.get(tx.recurring_income.lower())
-
-            occurrence_date_obj: DateObj | None = None
-            if tx.occurrence_date:
-                occurrence_date_obj = DateObj.fromisoformat(tx.occurrence_date)
 
             if tx.type == "transfer":
                 t = Transaction(
@@ -791,23 +920,29 @@ def restore_from_backup(
                     latitude=tx.latitude,
                     longitude=tx.longitude,
                 )
-            # The link is a row of its own (issue #164): the three columns
-            # of the Transactions sheet become one RecurringLink per
-            # definition named, on the Occurrence date the sheet carries.
-            if recurring_cost_id is not None:
-                t.links.append(
-                    RecurringLink(
-                        recurring_cost_id=recurring_cost_id,
-                        occurrence_date=occurrence_date_obj,
-                    )
+            # Every link of the Transaction, in sheet order, on the
+            # Occurrence the Backup says it paid (issue #169, ADR-0041):
+            # a Restore never resolves a pin again.
+            for link in links.get(position, []):
+                pin = (
+                    DateObj.fromisoformat(link.occurrence_date)
+                    if link.occurrence_date
+                    else None
                 )
-            if recurring_income_id is not None:
-                t.links.append(
-                    RecurringLink(
-                        recurring_income_id=recurring_income_id,
-                        occurrence_date=occurrence_date_obj,
+                if link.kind == "cost":
+                    t.links.append(
+                        RecurringLink(
+                            recurring_cost_id=cost_name_map[link.definition_name.lower()],
+                            occurrence_date=pin,
+                        )
                     )
-                )
+                else:
+                    t.links.append(
+                        RecurringLink(
+                            recurring_income_id=income_name_map[link.definition_name.lower()],
+                            occurrence_date=pin,
+                        )
+                    )
             session.add(t)
 
         session.commit()

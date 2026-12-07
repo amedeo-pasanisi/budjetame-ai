@@ -20,6 +20,15 @@ here and on GitHub Releases.
   cannot be made is said under the rows. A ledger row names every
   Recurring definition it pays, and the ledger filtered by a definition
   lists the Transaction under each one.
+- **A Backup holds every Recurring link** (#169, ADR-0041): the workbook
+  has a Links sheet, one row per link — the Transaction's id, the kind,
+  the definition name, the Occurrence date — so a Restore brings back
+  exactly which Occurrences were Paid, also for a Transaction that pays
+  several. The Transactions sheet no longer has its three link columns;
+  a Backup taken before this change still restores. A Restore refuses,
+  changing nothing, a Backup that pays one Occurrence twice or whose
+  link names a Transaction or a definition the file does not hold, and
+  says which. The ledger Export and the Import are unchanged.
 
 ### Changed
 

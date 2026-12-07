@@ -28,6 +28,7 @@ from app.models import (
 from app.services import contact_links as contact_link_service
 from app.services.backup import (
     BackupCategory,
+    BackupLink,
     BackupRecurringDefinition,
     BackupSkip,
     BackupTransaction,
@@ -49,8 +50,9 @@ def export_backup(
     """The Account's complete data as a multi-sheet .xlsx backup workbook
     (issue #112, ADR-0030). Every entity type is included: Transactions
     (including Opening Balances), Wallets, Categories, Recurring Costs,
-    Recurring Incomes, and Skips. Entities are keyed by name; database ids
-    are carried for reference. The origin marker is the Account's email."""
+    Recurring Incomes, Skips, and every Recurring link of every Transaction
+    (issue #169). Entities are keyed by name; database ids are carried for
+    reference. The origin marker is the Account's email."""
     account_id = account.id
 
     # --- Resolve Wallet id to name for reference lookups ---
@@ -96,28 +98,29 @@ def export_backup(
             description=t.description,
             latitude=t.latitude,
             longitude=t.longitude,
-            recurring_cost=(
-                recurring_cost_names.get(link.recurring_cost_id)
-                if link is not None and link.recurring_cost_id
-                else None
-            ),
-            recurring_income=(
-                recurring_income_names.get(link.recurring_income_id)
-                if link is not None and link.recurring_income_id
-                else None
-            ),
-            occurrence_date=(
-                link.occurrence_date.isoformat()
-                if link is not None and link.occurrence_date
-                else None
-            ),
             id=t.id,
         )
         for t in transactions
-        # The first link of each Transaction (issue #169 writes them all,
-        # on a Links sheet); the Backup still
-        # writes it as three columns of the Transactions sheet.
-        for link in (t.link,)
+    ]
+
+    # --- Build BackupLink rows: every link of every Transaction, in the
+    # Transaction's own order (issue #169, ADR-0041) ---
+    backup_links = [
+        BackupLink(
+            transaction_id=t.id,
+            kind="cost" if link.recurring_cost_id else "income",
+            definition_name=(
+                recurring_cost_names[link.recurring_cost_id]
+                if link.recurring_cost_id
+                else recurring_income_names[link.recurring_income_id or 0]
+            ),
+            occurrence_date=(
+                link.occurrence_date.isoformat() if link.occurrence_date else None
+            ),
+            id=link.id,
+        )
+        for t in transactions
+        for link in t.links
     ]
 
     # --- Build BackupWallet rows ---
@@ -212,6 +215,7 @@ def export_backup(
             recurring_costs=backup_costs,
             recurring_incomes=backup_incomes,
             skips=backup_skips,
+            links=backup_links,
             origin=account.email,
         ),
         media_type=BACKUP_MEDIA_TYPE,
