@@ -19,7 +19,11 @@ A behaviour change lands as one vertical slice per tier:
   A rule the app must say in both Locales subclasses
   `app.services.rules.RuleError` with a `code`; the handler answers
   `raise rule_violation(error)` (`app/rule_errors.py`), and the screen says
-  it with `ruleErrorMessage` from the catalog key `rule.<code>`.
+  it with `ruleErrorMessage` from the catalog key `rule.<code>`. A 403 the
+  app must say too (the definition a Recurring link names) is a `NotOwned`
+  that is also a `RuleError`, answered `raise not_owned(error, detail)`.
+  A rule about a Recurring link also goes in `LINK_RULES`
+  (`frontend/src/ruleErrors.ts`), or the form says it in its banner.
 - **Frontend**: the call in `frontend/src/api/<resource>.ts`, re-exported from
   `frontend/src/api/index.ts` (the barrel every screen imports and every
   test mocks); for Recurring, also the per-side binding in

@@ -18,6 +18,19 @@ A Transaction may now carry **several Recurring links**, each paying one Occurre
 - **Display.** A ledger row names all its linked definitions; the Recurring screen's linked-Transactions view lists the Transaction under each definition it pays, at its full amount.
 - **The form.** Repeatable link rows, each showing the Occurrence it will pay. Kind can only change on a new Transaction (type and Transfer Wallets are fixed on edit): the rows are then cleared with an inline notice saying how many were removed.
 
+## As built
+
+Where the build is more precise than the decision above, or than the spec (#163):
+
+- **A write's `links`.** On a create, `links` left out is no links. On an edit, `links` left out leaves the stored links and their pins untouched — a date or amount edit never sends them — and an empty list (or null) removes them all.
+- **Order.** A Transaction's links read back in the order they were made: the links an edit keeps come first, in the order they had, then the ones it added, in list order. An edit cannot reorder kept links.
+- **A Draft's entries state their kind.** A Draft Transaction lists `{kind, definition_id}`, not bare definition ids: it may have no type yet to tell the kind, and the two kinds number their definitions apart.
+- **Undo is the undo of a delete.** The product has no undo of an edit (CONTEXT.md, Undo), so the spec's "undo of an edit restores the links" has nothing to extend; adding one is its own decision.
+- **Restore applies the kind rule.** A Backup whose link is of a kind its Transaction cannot carry — a Recurring Cost on an Income, two kinds on one Transaction, any link on a Transfer between two own Wallets or on an Opening Balance — is refused whole, like one that pays an Occurrence twice. Restore, the ledger's writes and the Assistant's Drafts read the rule from one place.
+- **A refusal says which link.** The rule error of a link that cannot be made names its definition, and the Occurrence where one is at stake, in the user's Language. A definition that is another Account's or missing is still answered 403 (ADR-0003), and that 403 names its rule so the form says it at the links like the others.
+- **A link without an Occurrence can still come back.** Links stored before an Occurrence date was required (an old Undo, an old Backup with a blank date) pay nothing yet keep an Expense from being Discretionary. Undo and Restore still accept them as they were: refusing them would stop a Backup or an Undo that holds one from working at all.
+- **A pending replacement follows the links.** A replacement or removal Draft waiting in an Account lists what its Transaction pays now: it is relisted when that Account edits the Transaction's links, and when the other side corrects again.
+
 ## Considered Options
 
 - **Split the amount among the links** — rejected: no figure reads a link's amount (Paid, Backlog and Monthly Spendable count Occurrences by due date), so the split would be data the user must enter and keep summing to the total for nothing.

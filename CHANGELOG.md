@@ -17,7 +17,8 @@ here and on GitHub Releases.
   several times — each row pays one more Occurrence, the oldest Unpaid
   first. A link already saved is fixed on its Occurrence: remove it and
   add another to change it. A save is all or nothing, and a link that
-  cannot be made is said under the rows. A ledger row names every
+  cannot be made is said under the rows, by the name of its definition —
+  frozen, of the other kind, or no longer there. A ledger row names every
   Recurring definition it pays, and the ledger filtered by a definition
   lists the Transaction under each one.
 - **A Draft Transaction lists several Recurring definitions** (#167,
@@ -26,17 +27,21 @@ here and on GitHub Releases.
   each paying its oldest Unpaid Occurrence at that moment, in order, or
   refuses the whole and keeps the Draft. A Draft that arrives from a
   linked person leaves the links to you; one proposing a correction to a
-  Transaction of yours shows every link that Transaction has, and
-  approving it keeps them on their Occurrences.
+  Transaction of yours shows every link that Transaction has — also
+  the ones you add or remove while it waits — and approving it keeps
+  them on their Occurrences.
 - **A Backup holds every Recurring link** (#169, ADR-0041): the workbook
   has a Links sheet, one row per link — the Transaction's id, the kind,
   the definition name, the Occurrence date — so a Restore brings back
   exactly which Occurrences were Paid, also for a Transaction that pays
   several. The Transactions sheet no longer has its three link columns;
   a Backup taken before this change still restores. A Restore refuses,
-  changing nothing, a Backup that pays one Occurrence twice or whose
-  link names a Transaction or a definition the file does not hold, and
-  says which. The ledger Export and the Import are unchanged.
+  changing nothing, a Backup that pays one Occurrence twice, whose
+  link names a Transaction or a definition the file does not hold, or
+  whose link is of a kind its Transaction cannot carry (a Recurring Cost
+  on an Income, any link on a Transfer between two of your own Wallets
+  or on an Opening Balance), and says which. The ledger Export and the
+  Import are unchanged.
 - **Each link row says the Occurrence it will pay** (#166, ADR-0041): the
   same Recurring definition picked in several rows shows its consecutive
   Unpaid Occurrences, Skipped ones stepped over, and removing a row —
@@ -51,9 +56,11 @@ here and on GitHub Releases.
   delete of a Transaction that paid several Occurrences returns it with
   each link on the Occurrence it paid, in the same order. If one of them
   was paid by another Transaction in the meantime, the undo fails as a
-  whole and the toast says so — now in the app's Language, like every
-  other rule an undo can meet. A replay naming one Occurrence twice is
-  refused (`transaction.link_occurrence_twice`).
+  whole and the toast says which one — the definition and the date —
+  now in the app's Language, like every other rule an undo can meet. A
+  replay naming one Occurrence twice is refused
+  (`transaction.link_occurrence_twice`). Undo is still the undo of a
+  delete: there is no undo of an edit.
 - **The Assistant proposes several Recurring links** (#168, ADR-0041):
   "Chiara paid me 200 for internet and gas" gives one Draft Transaction —
   a Transfer from Chiara's Contact Wallet — listing both Recurring
@@ -75,10 +82,18 @@ here and on GitHub Releases.
   `{id, kind, definition_id, occurrence_date}`. A write sends the
   complete ordered `links` the Transaction should end with, each entry
   either `{link_id}` (an existing link, pin kept) or `{definition_id}` (a
-  new link, resolved); the kind is never sent. On `PATCH`, `links` left
-  out keeps the stored links and an empty list removes them. Undo sends
-  the links back as it received them. The Android app must be updated
-  with the server.
+  new link, resolved); the kind is never sent. On `POST`, `links` left
+  out is no links; on `PATCH`, `links` left out keeps the stored links
+  and an empty list removes them. A response lists the links an edit
+  kept first, then the ones it added. Undo sends the links back as it
+  received them. A link that cannot be made refuses the write with a
+  rule `code` and, where it is about one definition, `params.name` (and
+  `params.date`, an ISO day, for an Occurrence): 422, or 403 with
+  `transaction.recurring_cost_not_found` /
+  `transaction.recurring_income_not_found` for a definition that is not
+  the Account's; a link id listed twice is
+  `transaction.link_listed_twice`. The Android app must be updated with
+  the server.
 - **Breaking — the Draft Transaction API carries a list of Recurring
   definitions** (#167, ADR-0041), with no legacy fields:
   `recurring_cost_id` and `recurring_income_id` are gone from the Draft
