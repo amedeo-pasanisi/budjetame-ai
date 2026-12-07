@@ -212,7 +212,7 @@ async def _create_expense(
         "wallet_id": wallet_id,
     }
     if recurring_cost_id is not None:
-        body["recurring_cost_id"] = recurring_cost_id
+        body["links"] = [{"definition_id": recurring_cost_id}]
     response = await client.post("/transactions", json=body, headers=_auth(token))
     assert response.status_code == 201, response.text
     return response.json()["id"]
@@ -1183,3 +1183,57 @@ async def test_savings_trend_reads_the_running_and_a_future_month_as_computed(
             assert response.json()["remaining_monthly_spendable"] == bucket["amount"]
     finally:
         delete_account(database_url, account_id)
+
+# --- Several links on one Transaction (ADR-0041, issue #165) ---------------
+
+
+async def test_an_expense_with_several_links_drains_nothing_and_equals_one_expense_per_occurrence(
+    client: AsyncClient, database_url: str
+) -> None:
+    """Discretionary stays all-or-nothing (ADR-0041): an Expense with
+    several links drains nothing from Spendable Today, whatever its amount,
+    and the month's Budget figures are those of the same data recorded as
+    one Expense per Occurrence — a link carries no amount, so no formula
+    reads how the payment was grouped."""
+
+    async def figures(email: str, *, one_transaction: bool) -> dict:
+        token = await _login(client, email=email, password="whatever")
+        wallet = await _create_wallet(client, token, "Several Links Budget Wallet")
+        rent = await _create_recurring_cost(client, token, name="Several rent", amount="500.00")
+        gym = await _create_recurring_cost(client, token, name="Several gym", amount="40.00")
+        before = await _budget(client, token)
+        await _create_expense(client, token, wallet, "25.00", _today())
+        if one_transaction:
+            # 999 is neither the sum of the two costs nor either of them.
+            response = await client.post(
+                "/transactions",
+                json={
+                    "type": "expense",
+                    "amount": "999.00",
+                    "date": _today(),
+                    "wallet_id": wallet,
+                    "links": [{"definition_id": rent}, {"definition_id": gym}],
+                },
+                headers=_auth(token),
+            )
+            assert response.status_code == 201, response.text
+        else:
+            await _create_expense(client, token, wallet, "500.00", _today(), recurring_cost_id=rent)
+            await _create_expense(client, token, wallet, "499.00", _today(), recurring_cost_id=gym)
+        after = await _budget(client, token)
+        # Only the Discretionary 25.00 drained Spendable Today.
+        assert Decimal(after["spendable_today"]) == Decimal(
+            before["spendable_today"]
+        ) + Decimal("-25.00")
+        assert after["monthly_spendable"] == before["monthly_spendable"]
+        return after
+
+    emails = ("several-links-one@budjetame.dev", "several-links-each@budjetame.dev")
+    accounts = [insert_foreign_account(database_url, email) for email in emails]
+    try:
+        grouped = await figures(emails[0], one_transaction=True)
+        apart = await figures(emails[1], one_transaction=False)
+        assert grouped == apart
+    finally:
+        for account_id in accounts:
+            delete_account(database_url, account_id)

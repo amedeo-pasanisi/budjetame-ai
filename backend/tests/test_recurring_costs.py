@@ -569,7 +569,7 @@ async def _link_a_transaction(
             "amount": "10.00",
             "date": "2026-08-01",
             "wallet_id": wallet.json()["id"],
-            "recurring_cost_id": definition_id,
+            "links": [{"definition_id": definition_id}],
         },
         headers=_auth(token),
     )
@@ -654,7 +654,10 @@ async def test_delete_is_refused_when_a_transaction_is_linked_and_the_link_survi
         "1 transaction is linked to this recurring cost — unlink it first"
     )
     assert definition_id in await _ids_with_frozen(client, token)
-    assert (await _transaction(client, token, transaction_id, wallet_id))["recurring_cost_id"] == definition_id
+    assert [
+        link["definition_id"]
+        for link in (await _transaction(client, token, transaction_id, wallet_id))["links"]
+    ] == [definition_id]
 
 
 async def test_delete_and_undo_of_a_foreign_or_missing_definition_return_403(

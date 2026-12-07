@@ -97,9 +97,7 @@ _UNDO_FIELDS = (
     "source_wallet_id",
     "destination_wallet_id",
     "category_id",
-    "recurring_cost_id",
-    "recurring_income_id",
-    "occurrence_date",
+    "links",
     "description",
     "latitude",
     "longitude",
@@ -493,7 +491,7 @@ async def test_a_replacement_keeps_my_category_location_recurring_link_and_descr
         on_marco,
         description="Coffee at the bar",
         category_id=category.json()["id"],
-        recurring_cost_id=cost.json()["id"],
+        links=[{"definition_id": cost.json()["id"]}],
         latitude="45.464200",
         longitude="9.190000",
         place_name="Bar Magenta",
@@ -534,10 +532,8 @@ async def test_a_replacement_keeps_my_category_location_recurring_link_and_descr
     )
     assert changed["description"] == "Coffee at the bar"
     assert changed["category_id"] == category.json()["id"]
-    assert (changed["recurring_cost_id"], changed["occurrence_date"]) == (
-        cost.json()["id"],
-        mine["occurrence_date"],
-    )
+    assert changed["links"] == mine["links"]
+    assert [link["definition_id"] for link in changed["links"]] == [cost.json()["id"]]
     assert (changed["latitude"], changed["longitude"]) == (
         mine["latitude"],
         mine["longitude"],

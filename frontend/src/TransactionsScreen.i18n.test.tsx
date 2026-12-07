@@ -84,14 +84,12 @@ const transactions: Transaction[] = [
     source_wallet_id: null,
     destination_wallet_id: null,
     category_id: 1,
-    recurring_cost_id: null,
-    recurring_income_id: null,
+    links: [],
     description: null,
     latitude: null,
     longitude: null,
     place_name: null,
     place_id: null,
-    occurrence_date: null,
     warning: false,
     created_at: createdAt,
   },
@@ -207,5 +205,42 @@ describe('TransactionsScreen i18n (issue #117)', () => {
 
     expect(screen.getByText('Transactions')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('Search transactions…')).toBeInTheDocument()
+  })
+})
+
+// --- Several Recurring links (ADR-0041, issue #165) -------------------
+
+describe('TransactionsScreen Recurring links on a row in Italian (issue #165)', () => {
+  it('names the linked definitions under locale it', async () => {
+    const definition = (id: number, name: string) => ({
+      id,
+      name,
+      amount: '30.00',
+      interval_value: 1,
+      interval_unit: 'months' as const,
+      start_date: '2026-08-01',
+      next_due_date: '2026-09-01',
+      next_unpaid_occurrence_date: '2026-09-01',
+      backlog_count: 0,
+      freeze_date: null,
+      frozen: false,
+      created_at: createdAt,
+    })
+    fetchRecurringCostsMock.mockResolvedValue([definition(11, 'Internet'), definition(12, 'Gas')])
+    fetchTransactionsMock.mockResolvedValue({
+      items: [
+        {
+          ...transactions[0],
+          links: [
+            { id: 1, kind: 'cost', definition_id: 11, occurrence_date: '2026-08-01' },
+            { id: 2, kind: 'cost', definition_id: 12, occurrence_date: '2026-08-01' },
+          ],
+        },
+      ],
+      next_cursor: null,
+    })
+    renderScreen('it')
+
+    expect(await screen.findByText('Ricorrenti: Internet, Gas')).toBeInTheDocument()
   })
 })

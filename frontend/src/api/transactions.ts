@@ -4,6 +4,30 @@ import { request } from './transport'
 
 export type TransactionType = 'expense' | 'income' | 'transfer' | 'opening_balance'
 
+/** One Recurring link of a Transaction (ADR-0041, issue #165): the link's
+ * own id — what an edit names to keep it — the kind and id of the
+ * definition it pays, and the Occurrence (its own date) pinned at link
+ * time, never reassigned by later edits. */
+export type RecurringLink = {
+  id: number
+  kind: 'cost' | 'income'
+  definition_id: number
+  occurrence_date: string | null
+}
+
+/** One entry of the list of links a write wants the Transaction to end
+ * with (ADR-0041): an existing link, kept with its pin, or a new link to a
+ * definition, which pays its oldest Unpaid Occurrence. The kind is never
+ * sent: it follows from the Transaction's type and, for a Transfer, its
+ * direction (ADR-0027). */
+export type RecurringLinkInput = { linkId: number } | { definitionId: number }
+
+function linkEntries(links: RecurringLinkInput[]): Record<string, number>[] {
+  return links.map((link): Record<string, number> =>
+    'linkId' in link ? { link_id: link.linkId } : { definition_id: link.definitionId },
+  )
+}
+
 export type Transaction = {
   id: number
   type: TransactionType
@@ -13,17 +37,11 @@ export type Transaction = {
   source_wallet_id: number | null
   destination_wallet_id: number | null
   category_id: number | null
-  // The optional Recurring Cost link (issue #57, ADR-0027): an Expense —
-  // or a Transfer to a Contact Wallet — pinning one cost, with the
-  // Occurrence (its own date) the link paid at link time — stored, never
-  // reassigned by later date edits. Both null when unlinked.
-  recurring_cost_id: number | null
-  // The optional Recurring Income link (issue #61, ADR-0027): an Income —
-  // or a Transfer from a Contact Wallet — pinning one Recurring Income,
-  // paying the same shared `occurrence_date` pin. A Transaction is one
-  // type, so the two links never coexist.
-  recurring_income_id: number | null
-  occurrence_date: string | null
+  // The Recurring links, in order (ADR-0041): an Expense — or a Transfer
+  // to a Contact Wallet — pays Recurring Costs, an Income — or a Transfer
+  // from one — Recurring Incomes (ADR-0027), each link one Occurrence.
+  // Empty when the Transaction pays nothing recurring.
+  links: RecurringLink[]
   description: string | null
   latitude: string | null
   longitude: string | null
@@ -56,14 +74,10 @@ export type TransactionInput =
       date: string
       walletId: number
       categoryId: number | null
-      // The optional Recurring Cost link (issue #57): Expenses only — the
-      // form sends null for Income. A Transfer may carry it only toward a
-      // Contact Wallet (ADR-0027); the form offers it there.
-      recurringCostId: number | null
-      // The optional Recurring Income link (issue #61): Incomes only — the
-      // form sends null for Expense. A Transfer may carry it only from a
-      // Contact Wallet (ADR-0027); the form offers it there.
-      recurringIncomeId: number | null
+      // The Recurring links the Transaction should carry, in order
+      // (ADR-0041): Recurring Costs for an Expense, Recurring Incomes for
+      // an Income. Empty for none.
+      links: RecurringLinkInput[]
       description: string
       latitude: string | null
       longitude: string | null
@@ -76,13 +90,10 @@ export type TransactionInput =
       date: string
       sourceWalletId: number
       destinationWalletId: number
-      // The matching-direction recurring link (ADR-0027): a Transfer may
-      // carry one exactly when its legs are one own Wallet and one Contact
-      // Wallet — from a Contact Wallet a Recurring Income (money-in), to a
-      // Contact Wallet a Recurring Cost (money-out); the form sends the
-      // other side null.
-      recurringCostId: number | null
-      recurringIncomeId: number | null
+      // A Transfer carries links only when its legs are one own Wallet
+      // and one Contact Wallet (ADR-0027): Recurring Incomes from a
+      // Contact Wallet, Recurring Costs to one. Empty otherwise.
+      links: RecurringLinkInput[]
       description: string
       latitude: string | null
       longitude: string | null
@@ -222,6 +233,7 @@ export function transactionCreateBody(input: TransactionInput): Record<string, u
     longitude: input.longitude,
     place_name: input.place_name,
     place_id: input.place_id,
+    links: linkEntries(input.links),
   }
   return input.type === 'transfer'
     ? {
@@ -233,8 +245,6 @@ export function transactionCreateBody(input: TransactionInput): Record<string, u
         ...base,
         wallet_id: input.walletId,
         category_id: input.categoryId,
-        recurring_cost_id: input.recurringCostId,
-        recurring_income_id: input.recurringIncomeId,
       }
 }
 
@@ -258,13 +268,11 @@ export async function updateTransaction(
     amount: string
     date: string
     categoryId?: number | null
-    // The link is sent only when it changed: a field absent from the PATCH
-    // leaves the stored pin untouched (a date edit must never reassign it,
-    // issue #57); a value links, null unlinks.
-    recurringCostId?: number | null
-    // The Recurring Income link follows the same contract (issue #61):
-    // omitted when unchanged, value links, null unlinks.
-    recurringIncomeId?: number | null
+    // The complete list of links the Transaction should end with
+    // (ADR-0041), sent only when it changed: absent from the PATCH, the
+    // stored links and their pins are untouched (a date edit must never
+    // move one); an empty list removes them all.
+    links?: RecurringLinkInput[]
     description: string
     latitude?: string | null
     longitude?: string | null
@@ -281,13 +289,9 @@ export async function updateTransaction(
   if (input.categoryId !== undefined) {
     body.category_id = input.categoryId
   }
-  // Same contract for the Recurring Cost link: omitted when unchanged.
-  if (input.recurringCostId !== undefined) {
-    body.recurring_cost_id = input.recurringCostId
-  }
-  // Same contract for the Recurring Income link: omitted when unchanged.
-  if (input.recurringIncomeId !== undefined) {
-    body.recurring_income_id = input.recurringIncomeId
+  // Same contract for the Recurring links: omitted when unchanged.
+  if (input.links !== undefined) {
+    body.links = linkEntries(input.links)
   }
   // The location is always sent: values set it, null clears it (the backend
   // applies any field present in the payload). The Place reference follows
@@ -326,7 +330,7 @@ export async function deleteTransaction(
 /** Undo a deleted Transaction by re-inserting it with its original id
  * (ADR-0031). The client sends back the full Transaction row it kept in
  * its in-memory buffer. Returns the restored Transaction.
- * Answer 422 when the pinned Occurrence was already taken. */
+ * Answer 422 when a pinned Occurrence was already taken. */
 export async function undoTransaction(
   token: string,
   transaction: Transaction,
@@ -343,9 +347,8 @@ export async function undoTransaction(
       source_wallet_id: transaction.source_wallet_id,
       destination_wallet_id: transaction.destination_wallet_id,
       category_id: transaction.category_id,
-      recurring_cost_id: transaction.recurring_cost_id,
-      recurring_income_id: transaction.recurring_income_id,
-      occurrence_date: transaction.occurrence_date,
+      // Every link comes back on the Occurrence it paid (ADR-0041).
+      links: transaction.links,
       description: transaction.description,
       latitude: transaction.latitude,
       longitude: transaction.longitude,

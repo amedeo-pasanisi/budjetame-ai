@@ -114,7 +114,8 @@ def export_backup(
             id=t.id,
         )
         for t in transactions
-        # The one link of each Transaction (issue #164); the Backup still
+        # The first link of each Transaction (issue #169 writes them all,
+        # on a Links sheet); the Backup still
         # writes it as three columns of the Transactions sheet.
         for link in (t.link,)
     ]

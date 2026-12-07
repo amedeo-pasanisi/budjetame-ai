@@ -439,15 +439,15 @@ async def test_export_applies_the_recurring_filter(client: AsyncClient) -> None:
     salary = await _create_recurring_definition(client, token, "recurring-incomes", _name("Export Salary"))
     await _create_transaction(
         client, token, type="expense", amount="10.00", date="2030-02-15",
-        wallet_id=wallet, recurring_cost_id=rent, description="linked rent",
+        wallet_id=wallet, links=[{"definition_id": rent}], description="linked rent",
     )
     await _create_transaction(
         client, token, type="expense", amount="15.00", date="2030-02-15",
-        wallet_id=wallet, recurring_cost_id=netflix, description="linked netflix",
+        wallet_id=wallet, links=[{"definition_id": netflix}], description="linked netflix",
     )
     await _create_transaction(
         client, token, type="income", amount="20.00", date="2030-02-15",
-        wallet_id=wallet, recurring_income_id=salary, description="linked salary",
+        wallet_id=wallet, links=[{"definition_id": salary}], description="linked salary",
     )
     await _create_transaction(
         client, token, type="expense", amount="5.00", date="2030-02-14",

@@ -37,7 +37,11 @@ from app.services import bundle_keys
 from app.services import mirrors as mirror_service
 from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
-from app.services.transactions import TransactionRuleError, create_transaction
+from app.services.transactions import (
+    TransactionRuleError,
+    create_transaction,
+    single_link_requests,
+)
 
 # The fields a Draft carries, in the wire's order; the Assistant tools and
 # the endpoints write any subset of them.
@@ -226,10 +230,17 @@ def _draft_as_create(draft: DraftTransaction) -> dict[str, Any]:
         if getattr(draft, field) is None:
             raise TransactionRuleError(message, code=f"draft.{field}_required")
     assert draft.date is not None  # checked just above
-    return {
+    fields: dict[str, Any] = {
         field: draft.date.isoformat() if field == "date" else getattr(draft, field)
         for field in DRAFT_FIELDS
     }
+    # A Draft still stores at most one intended definition, in two single
+    # fields (issue #167 gives it a list); the create takes a list of links
+    # (ADR-0041), each resolved at Approve time.
+    fields["links"] = single_link_requests(
+        fields.pop("recurring_cost_id"), fields.pop("recurring_income_id")
+    )
+    return fields
 
 
 def approve_draft(

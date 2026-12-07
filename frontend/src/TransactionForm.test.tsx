@@ -167,9 +167,7 @@ const baseTransaction: Transaction = {
   source_wallet_id: null,
   destination_wallet_id: null,
   category_id: null,
-  recurring_cost_id: null,
-  recurring_income_id: null,
-  occurrence_date: null,
+  links: [],
   description: null,
   latitude: '41.9028',
   longitude: '12.4964',
@@ -404,8 +402,7 @@ describe('TransactionForm GPS feedback (issue #35)', () => {
 describe('TransactionForm recurring-cost link (issue #57)', () => {
   const linkedTransaction: Transaction = {
     ...baseTransaction,
-    recurring_cost_id: 1,
-    occurrence_date: '2030-02-15',
+    links: [{ id: 91, kind: 'cost', definition_id: 1, occurrence_date: '2030-02-15' }],
   }
 
   it('shows the picker in expense mode only, listing the Account costs', () => {
@@ -448,7 +445,7 @@ describe('TransactionForm recurring-cost link (issue #57)', () => {
     await waitFor(() => expect(createTransactionMock).toHaveBeenCalled())
     expect(createTransactionMock).toHaveBeenCalledWith(
       '',
-      expect.objectContaining({ recurringCostId: 1 }),
+      expect.objectContaining({ links: [{ definitionId: 1 }] }),
     )
   })
 
@@ -472,29 +469,30 @@ describe('TransactionForm recurring-cost link (issue #57)', () => {
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.not.objectContaining({ recurringCostId: expect.anything() }),
+      expect.not.objectContaining({ links: expect.anything() }),
     )
   })
 
-  it('unlinking on edit sends recurringCostId: null, freeing the Occurrence', async () => {
+  it('unlinking on edit sends no links, freeing the Occurrence', async () => {
     renderForm(linkedTransaction)
 
-    fireEvent.change(screen.getByLabelText('Recurring Cost'), {
-      target: { value: '' },
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(updateTransactionMock).toHaveBeenCalled())
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.objectContaining({ recurringCostId: null }),
+      expect.objectContaining({ links: [] }),
     )
   })
 
   it('changing the link on edit sends the new cost id', async () => {
     renderForm(linkedTransaction)
 
+    // A saved link's row is fixed on its definition: remove it, add another.
+    expect(screen.getByLabelText('Recurring Cost')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost' }))
     fireEvent.change(screen.getByLabelText('Recurring Cost'), {
       target: { value: '2' },
     })
@@ -504,7 +502,7 @@ describe('TransactionForm recurring-cost link (issue #57)', () => {
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.objectContaining({ recurringCostId: 2 }),
+      expect.objectContaining({ links: [{ definitionId: 2 }] }),
     )
   })
 })
@@ -513,8 +511,7 @@ describe('TransactionForm recurring-income link (issue #61)', () => {
   const linkedIncomeTransaction: Transaction = {
     ...baseTransaction,
     type: 'income',
-    recurring_income_id: 1,
-    occurrence_date: '2030-02-15',
+    links: [{ id: 92, kind: 'income', definition_id: 1, occurrence_date: '2030-02-15' }],
   }
 
   it('shows the picker in income mode only, listing the Account incomes', () => {
@@ -562,7 +559,7 @@ describe('TransactionForm recurring-income link (issue #61)', () => {
     await waitFor(() => expect(createTransactionMock).toHaveBeenCalled())
     expect(createTransactionMock).toHaveBeenCalledWith(
       '',
-      expect.objectContaining({ recurringIncomeId: 1 }),
+      expect.objectContaining({ links: [{ definitionId: 1 }] }),
     )
   })
 
@@ -586,29 +583,30 @@ describe('TransactionForm recurring-income link (issue #61)', () => {
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.not.objectContaining({ recurringIncomeId: expect.anything() }),
+      expect.not.objectContaining({ links: expect.anything() }),
     )
   })
 
-  it('unlinking on edit sends recurringIncomeId: null, freeing the Occurrence', async () => {
+  it('unlinking on edit sends no links, freeing the Occurrence', async () => {
     renderForm(linkedIncomeTransaction)
 
-    fireEvent.change(screen.getByLabelText('Recurring Income'), {
-      target: { value: '' },
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Income' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(updateTransactionMock).toHaveBeenCalled())
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.objectContaining({ recurringIncomeId: null }),
+      expect.objectContaining({ links: [] }),
     )
   })
 
   it('changing the link on edit sends the new income id', async () => {
     renderForm(linkedIncomeTransaction)
 
+    // A saved link's row is fixed on its definition: remove it, add another.
+    expect(screen.getByLabelText('Recurring Income')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Income' }))
     fireEvent.change(screen.getByLabelText('Recurring Income'), {
       target: { value: '2' },
     })
@@ -618,7 +616,7 @@ describe('TransactionForm recurring-income link (issue #61)', () => {
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.objectContaining({ recurringIncomeId: 2 }),
+      expect.objectContaining({ links: [{ definitionId: 2 }] }),
     )
   })
 })
@@ -631,8 +629,7 @@ describe('TransactionForm transfer recurring link (ADR-0027)', () => {
     category_id: null,
     source_wallet_id: 1,
     destination_wallet_id: 3,
-    recurring_cost_id: 1,
-    occurrence_date: '2030-02-15',
+    links: [{ id: 91, kind: 'cost', definition_id: 1, occurrence_date: '2030-02-15' }],
   }
 
   it('money out to a Contact Wallet offers Recurring Costs; money in from one offers Recurring Incomes', () => {
@@ -675,7 +672,7 @@ describe('TransactionForm transfer recurring link (ADR-0027)', () => {
     second.unmount()
   })
 
-  it('create submits the cost link on a Transfer to the Contact Wallet, with the income side null', async () => {
+  it('create submits the cost link on a Transfer to the Contact Wallet', async () => {
     renderForm(null, undefined, undefined, [wallet, contactWallet])
 
     fireEvent.click(screen.getByRole('button', { name: 'Transfer' }))
@@ -691,13 +688,12 @@ describe('TransactionForm transfer recurring link (ADR-0027)', () => {
       '',
       expect.objectContaining({
         type: 'transfer',
-        recurringCostId: 1,
-        recurringIncomeId: null,
+        links: [{ definitionId: 1 }],
       }),
     )
   })
 
-  it('create submits the income link on a Transfer from the Contact Wallet, with the cost side null', async () => {
+  it('create submits the income link on a Transfer from the Contact Wallet', async () => {
     renderForm(null, undefined, undefined, [contactWallet, wallet])
 
     fireEvent.click(screen.getByRole('button', { name: 'Transfer' }))
@@ -712,8 +708,7 @@ describe('TransactionForm transfer recurring link (ADR-0027)', () => {
       '',
       expect.objectContaining({
         type: 'transfer',
-        recurringCostId: null,
-        recurringIncomeId: 1,
+        links: [{ definitionId: 1 }],
       }),
     )
   })
@@ -748,8 +743,7 @@ describe('TransactionForm transfer recurring link (ADR-0027)', () => {
       '',
       expect.objectContaining({
         type: 'transfer',
-        recurringCostId: null,
-        recurringIncomeId: null,
+        links: [],
       }),
     )
   })
@@ -766,23 +760,21 @@ describe('TransactionForm transfer recurring link (ADR-0027)', () => {
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.not.objectContaining({ recurringCostId: expect.anything() }),
+      expect.not.objectContaining({ links: expect.anything() }),
     )
   })
 
-  it('unlinking a Transfer on edit sends recurringCostId: null, freeing the Occurrence', async () => {
+  it('unlinking a Transfer on edit sends no links, freeing the Occurrence', async () => {
     renderForm(linkedCostTransfer, undefined, undefined, [wallet, frozenWallet, contactWallet])
 
-    fireEvent.change(screen.getByLabelText('Recurring Cost'), {
-      target: { value: '' },
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(updateTransactionMock).toHaveBeenCalled())
     expect(updateTransactionMock).toHaveBeenCalledWith(
       '',
       7,
-      expect.objectContaining({ recurringCostId: null }),
+      expect.objectContaining({ links: [] }),
     )
   })
 })
@@ -1065,5 +1057,194 @@ describe('TransactionForm submit-and-validate (ADR-0029, issue #103)', () => {
     expect(await screen.findByText('Could not save the transaction.')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText('Enter an amount')).not.toBeInTheDocument()
+  })
+})
+
+// --- Several Recurring links (ADR-0041, issue #165) -------------------
+
+describe('TransactionForm link rows (ADR-0041, issue #165)', () => {
+  const twoLinks: Transaction = {
+    ...baseTransaction,
+    links: [
+      { id: 91, kind: 'cost', definition_id: 1, occurrence_date: '2030-02-01' },
+      { id: 92, kind: 'cost', definition_id: 2, occurrence_date: '2030-06-01' },
+    ],
+  }
+  const addAnother = () => screen.getByRole('button', { name: '＋ Add another recurring cost' })
+  const pick = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+  it('adds a row per link and sends them in row order, the same definition twice', async () => {
+    renderForm(null)
+
+    // The field at rest is one empty row: nothing to add to yet.
+    expect(
+      screen.queryByRole('button', { name: '＋ Add another recurring cost' }),
+    ).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '200' } })
+    pick('Recurring Cost', '1')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 2', '2')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 3', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Save transaction' }))
+
+    await waitFor(() => expect(createTransactionMock).toHaveBeenCalled())
+    expect(createTransactionMock).toHaveBeenCalledWith(
+      '',
+      expect.objectContaining({
+        links: [{ definitionId: 1 }, { definitionId: 2 }, { definitionId: 1 }],
+      }),
+    )
+  })
+
+  it('names the Occurrence each new row will pay, once per definition', () => {
+    renderForm(null)
+
+    pick('Recurring Cost', '1')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 2', '2')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 3', '1')
+
+    // Rent's next Unpaid Occurrence is what its first row pays; which one
+    // the second Rent row pays is the server's to say.
+    expect(screen.getAllByText('Pays the occurrence of 2030-03-01.')).toHaveLength(1)
+    expect(screen.getByText('Pays the occurrence of 2030-06-01.')).toBeInTheDocument()
+  })
+
+  it('removes one row and leaves the others', async () => {
+    renderForm(null)
+
+    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '200' } })
+    pick('Recurring Cost', '1')
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 2', '2')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost' }))
+
+    expect(screen.getByLabelText('Recurring Cost')).toHaveValue('2')
+    expect(screen.queryByLabelText('Recurring Cost 2')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save transaction' }))
+    await waitFor(() => expect(createTransactionMock).toHaveBeenCalled())
+    expect(createTransactionMock).toHaveBeenCalledWith(
+      '',
+      expect.objectContaining({ links: [{ definitionId: 2 }] }),
+    )
+  })
+
+  it('an empty row is not a link', async () => {
+    renderForm(null)
+
+    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '200' } })
+    pick('Recurring Cost', '1')
+    fireEvent.click(addAnother())
+    fireEvent.click(screen.getByRole('button', { name: 'Save transaction' }))
+
+    await waitFor(() => expect(createTransactionMock).toHaveBeenCalled())
+    expect(createTransactionMock).toHaveBeenCalledWith(
+      '',
+      expect.objectContaining({ links: [{ definitionId: 1 }] }),
+    )
+  })
+
+  it('leaves frozen definitions out of a new row', () => {
+    renderForm(null, [
+      recurringCosts[0],
+      { ...recurringCosts[1], frozen: true, freeze_date: '2030-01-01' },
+    ])
+
+    expect(
+      Array.from(screen.getByLabelText('Recurring Cost').querySelectorAll('option')).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual(['None', 'Rent', '＋ Add recurring cost…'])
+  })
+
+  it('clears the rows when the type changes the kind of link', () => {
+    renderForm(null)
+
+    pick('Recurring Cost', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }))
+    expect(screen.getByLabelText('Recurring Income')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Expense' }))
+
+    expect(screen.getByLabelText('Recurring Cost')).toHaveValue('')
+  })
+
+  it('editing shows every saved link fixed on its definition, with its pin', () => {
+    renderForm(twoLinks)
+
+    expect(screen.getByLabelText('Recurring Cost')).toHaveValue('1')
+    expect(screen.getByLabelText('Recurring Cost')).toBeDisabled()
+    expect(screen.getByLabelText('Recurring Cost 2')).toHaveValue('2')
+    expect(screen.getByLabelText('Recurring Cost 2')).toBeDisabled()
+    expect(screen.getByText('Pays the occurrence of 2030-02-01.')).toBeInTheDocument()
+    expect(screen.getByText('Pays the occurrence of 2030-06-01.')).toBeInTheDocument()
+  })
+
+  it('a saved link to a frozen definition still shows, and cannot be picked anew', () => {
+    renderForm(twoLinks, [
+      { ...recurringCosts[0], frozen: true, freeze_date: '2030-02-10' },
+      recurringCosts[1],
+    ])
+
+    expect(screen.getByLabelText('Recurring Cost')).toHaveDisplayValue('Rent')
+    fireEvent.click(addAnother())
+    expect(
+      Array.from(screen.getByLabelText('Recurring Cost 3').querySelectorAll('option')).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual(['None', 'Insurance', '＋ Add recurring cost…'])
+  })
+
+  it('an edit names kept links by their id and new ones by their definition', async () => {
+    renderForm(twoLinks)
+
+    // Drop the Rent link, keep Insurance, add Rent again as a new link.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost' }))
+    fireEvent.click(addAnother())
+    pick('Recurring Cost 2', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(updateTransactionMock).toHaveBeenCalled())
+    expect(updateTransactionMock).toHaveBeenCalledWith(
+      '',
+      7,
+      expect.objectContaining({ links: [{ linkId: 92 }, { definitionId: 1 }] }),
+    )
+  })
+
+  it('an edit that only removes a link sends the links it keeps', async () => {
+    renderForm(twoLinks)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Recurring Cost 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(updateTransactionMock).toHaveBeenCalled())
+    expect(updateTransactionMock).toHaveBeenCalledWith(
+      '',
+      7,
+      expect.objectContaining({ links: [{ linkId: 91 }] }),
+    )
+  })
+
+  it('a link the server refuses is said under the rows, and the form stays', async () => {
+    createTransactionMock.mockRejectedValue(
+      Object.assign(new Error('A frozen recurring cost cannot accept new links'), {
+        status: 422,
+        code: 'transaction.frozen_recurring_cost',
+      }),
+    )
+    renderForm(null)
+
+    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '200' } })
+    pick('Recurring Cost', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Save transaction' }))
+
+    expect(
+      await screen.findByText('A frozen recurring cost cannot be paid by a new transaction.'),
+    ).toHaveAttribute('role', 'alert')
+    expect(screen.getByLabelText('Recurring Cost')).toHaveValue('1')
+    expect(screen.getByRole('button', { name: 'Save transaction' })).toBeEnabled()
   })
 })

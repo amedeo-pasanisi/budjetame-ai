@@ -30,7 +30,8 @@ Rules the Timeline owns:
   did at the time.
 """
 
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, replace
 from datetime import date
 
 from sqlalchemy import select
@@ -180,6 +181,13 @@ class Timeline:
                 return due
             k += 1
 
+    def paying(self, due: date) -> "Timeline":
+        """The Timeline once a link pins the Occurrence on `due`: the new
+        links of one write resolve in list order, each seeing the pins made
+        before it in that write (ADR-0041), so the same definition twice
+        pays its next two Occurrences."""
+        return replace(self, paid=self.paid | {due})
+
     def states(self, today: date) -> list[tuple[date, bool]]:
         """The Occurrences section's read (ADR-0026): every non-Paid
         Occurrence — its own date (ADR-0024) and whether the user excused
@@ -257,19 +265,21 @@ def timeline_for(
     session: Session,
     definition: Definition,
     *,
-    exclude_transaction_id: int | None = None,
+    exclude_link_ids: Collection[int] = (),
 ) -> Timeline:
     """The definition's Timeline, its pins — the Recurring links to it
     (issue #164) — and skips loaded in two queries.
-    `exclude_transaction_id` drops one Transaction's own pin: the Transaction being
-    relinked judges itself as not yet paid, so it can re-pin the very
-    Occurrence it already covers."""
+    `exclude_link_ids` leaves out the pins of the links a write drops
+    (ADR-0041): they are freed before its new links resolve, so removing a
+    link and adding the same definition back lands on the same Occurrence.
+    A Transaction may contribute several pins to one Timeline (issue
+    #165)."""
     kind = kind_of(definition)
     pins = select(RecurringLink.occurrence_date).where(
         kind.pin_column == definition.id, RecurringLink.occurrence_date.is_not(None)
     )
-    if exclude_transaction_id is not None:
-        pins = pins.where(RecurringLink.transaction_id != exclude_transaction_id)
+    if exclude_link_ids:
+        pins = pins.where(RecurringLink.id.not_in(exclude_link_ids))
     paid = frozenset(
         value for value in session.scalars(pins).all() if value is not None
     )

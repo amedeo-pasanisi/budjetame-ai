@@ -268,96 +268,126 @@ export function CategoryField({
   )
 }
 
-/** The Recurring Cost select an Expense carries (issue #57) — and a
- * Transfer whose destination is a Contact Wallet (ADR-0027): money out to
- * a tracked person pays a Recurring Cost like an Expense does. Income
- * never renders it, and a Transfer shows it only while the chosen pair
- * qualifies. Picking a cost signs it as paid, and
- * the helper names the Occurrence the link will pay: `occurrenceDate` is the
- * oldest Unpaid Occurrence's own date for a new link, or the stored pin when
- * the form is editing the very link already on the Transaction (which must
- * never be reassigned by a mere date edit). The None option unlinks. The
- * select carries the inline "＋ Add recurring cost…" sentinel (ADR-0013),
- * like the Category and Wallet fields: picking it opens the Recurring Cost
- * create modal hosted by the screen, which reports the new definition back
- * for auto-selection. */
-export function RecurringCostField({
-  costs,
-  value,
-  occurrenceDate,
-  onChange,
-  onAdd,
-}: {
-  costs: RecurringCost[]
-  value: number | null
+/** One row of the Recurring links field (ADR-0041, issue #165). A row
+ * with a `linkId` is a link the edited Transaction already has: its
+ * definition is fixed and `occurrenceDate` is its stored pin — remove it
+ * and add another to change what is paid. A row without one is a link the
+ * Save will make; `definitionId` is null until a definition is picked. */
+export type LinkRow = {
+  key: number
+  linkId: number | null
+  definitionId: number | null
   occurrenceDate: string | null
-  onChange: (costId: number | null) => void
-  /** Opens the Recurring Cost create modal, hosted by the screen. */
-  onAdd: () => void
-}) {
-  const { formatMessage } = useIntl()
-  return (
-    <div>
-      <EntitySelect
-        id="tx-recurring-cost"
-        label={formatMessage({ id: 'txForm.recurringCost' })}
-        value={value ?? ''}
-        onChange={(costId) => onChange(costId === '' ? null : costId)}
-        options={costs.map((cost) => ({ id: cost.id, label: cost.name }))}
-        entity="recurring cost"
-        onAdd={onAdd}
-      />
-      {value !== null && occurrenceDate !== null && (
-        <p className="mt-1 text-xs text-slate-500">
-          Pays the occurrence of {occurrenceDate}.
-        </p>
-      )}
-    </div>
-  )
 }
 
-/** The Recurring Income select an Income carries (issue #61), mirroring the
- * Recurring Cost select: Incomes only — Expense never renders it, and a
- * Transfer renders it only while the pair qualifies (ADR-0027: money in
- * from a Contact Wallet receives a Recurring Income like an Income does).
- * Picking an income signs it as received, and the helper names the
- * Occurrence the link will pay: `occurrenceDate` is the oldest Unpaid
- * Occurrence's own date for a new link, or the stored pin when the form is
- * editing the very link already on the Transaction (which must never be
- * reassigned by a mere date edit). The None option unlinks. The select
- * carries the inline "＋ Add recurring income…" sentinel (ADR-0013), the
- * mirror of the cost field's. */
-export function RecurringIncomeField({
-  incomes,
-  value,
-  occurrenceDate,
-  onChange,
-  onAdd,
+type LinkDefinition = Pick<
+  RecurringCost | RecurringIncome,
+  'id' | 'name' | 'frozen' | 'next_unpaid_occurrence_date'
+>
+
+/** The Recurring links a Transaction carries, as repeatable rows (ADR-0041,
+ * issue #165): Recurring Costs for an Expense or a Transfer to a Contact
+ * Wallet, Recurring Incomes for an Income or a Transfer from one
+ * (ADR-0027) — the form renders the field of the kind that fits and none
+ * for any other Transfer. Each row is a select of the active definitions
+ * of that kind; the same definition may be picked in several rows, each
+ * paying one more Occurrence. "Add another" appends a row, Remove takes
+ * one away. A saved link's row is locked on its definition and names the
+ * Occurrence it pays; a new row names the Occurrence the Save will pay
+ * when it is the first one for its definition. Every select carries the
+ * inline "＋ Add…" sentinel (ADR-0013): the new definition lands in the
+ * row it was asked from. A rule the server refuses a link for shows under
+ * the rows (ADR-0029). */
+export function RecurringLinksField({
+  kind,
+  definitions,
+  rows,
+  onPick,
+  onRemove,
+  onAddRow,
+  onAddDefinition,
+  errors,
 }: {
-  incomes: RecurringIncome[]
-  value: number | null
-  occurrenceDate: string | null
-  onChange: (incomeId: number | null) => void
-  /** Opens the Recurring Income create modal, hosted by the screen. */
-  onAdd: () => void
+  kind: 'cost' | 'income'
+  definitions: LinkDefinition[]
+  rows: LinkRow[]
+  onPick: (key: number, definitionId: number | null) => void
+  onRemove: (key: number) => void
+  onAddRow: () => void
+  /** Opens the definition's create modal, hosted by the screen, for the
+   * row whose sentinel was picked. */
+  onAddDefinition: (key: number) => void
+  errors: FieldErrors
 }) {
   const { formatMessage } = useIntl()
+  const fieldLabel = formatMessage({
+    id: kind === 'cost' ? 'txForm.recurringCost' : 'txForm.recurringIncome',
+  })
+  const active = definitions.filter((definition) => !definition.frozen)
+  // The Occurrence a new row will pay is known only for the first new row
+  // of its definition: the list's "next unpaid" (the form shows nothing
+  // for a repeat rather than a date the Save would not pay).
+  const named = new Set<number>()
   return (
-    <div>
-      <EntitySelect
-        id="tx-recurring-income"
-        label={formatMessage({ id: 'txForm.recurringIncome' })}
-        value={value ?? ''}
-        onChange={(incomeId) => onChange(incomeId === '' ? null : incomeId)}
-        options={incomes.map((income) => ({ id: income.id, label: income.name }))}
-        entity="recurring income"
-        onAdd={onAdd}
-      />
-      {value !== null && occurrenceDate !== null && (
-        <p className="mt-1 text-xs text-slate-500">
-          {formatMessage({ id: 'txForm.paysOccurrence' }, { date: occurrenceDate })}
-        </p>
+    <div className="space-y-2">
+      {rows.map((row, index) => {
+        const label = index === 0 ? fieldLabel : `${fieldLabel} ${index + 1}`
+        const saved = row.linkId !== null
+        const definition = definitions.find((d) => d.id === row.definitionId)
+        // A saved link keeps showing its definition even once frozen.
+        const options = saved
+          ? [{ id: row.definitionId as number, label: definition?.name ?? '—' }]
+          : active.map((d) => ({ id: d.id, label: d.name }))
+        let paying = saved ? row.occurrenceDate : null
+        if (!saved && definition !== undefined && !named.has(definition.id)) {
+          named.add(definition.id)
+          paying = definition.next_unpaid_occurrence_date
+        }
+        return (
+          <div key={row.key}>
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <EntitySelect
+                  id={index === 0 ? `tx-recurring-${kind}` : `tx-recurring-${kind}-${index + 1}`}
+                  label={label}
+                  value={row.definitionId ?? ''}
+                  onChange={(id) => onPick(row.key, id === '' ? null : id)}
+                  options={options}
+                  entity={kind === 'cost' ? 'recurring cost' : 'recurring income'}
+                  onAdd={() => onAddDefinition(row.key)}
+                  required={saved}
+                  disabled={saved}
+                />
+              </div>
+              {(row.definitionId !== null || rows.length > 1) && (
+                <button
+                  type="button"
+                  onClick={() => onRemove(row.key)}
+                  aria-label={formatMessage({ id: 'txForm.links.remove' }, { label })}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            {row.definitionId !== null && paying !== null && (
+              <p className="mt-1 text-xs text-slate-500">
+                {formatMessage({ id: 'txForm.paysOccurrence' }, { date: paying })}
+              </p>
+            )}
+          </div>
+        )
+      })}
+      {rows.every((row) => row.definitionId !== null) && (
+        <button
+          type="button"
+          onClick={onAddRow}
+          className="text-sm font-medium text-indigo-600"
+        >
+          {formatMessage({ id: `txForm.links.add.${kind}` })}
+        </button>
       )}
+      <FieldError field="links" errors={errors} />
     </div>
   )
 }

@@ -277,10 +277,11 @@ class Transaction(Base):
 
     @property
     def link(self) -> "RecurringLink | None":
-        """The one Recurring link of the Transaction, or None. The rules
-        still allow a single link (ADR-0010/0011/0027); issue #165 lets a
-        Transaction carry several, and every reader of this property then
-        reads `links`."""
+        """The first Recurring link of the Transaction, or None: the shim
+        for the readers that still carry at most one link through
+        (ADR-0041, issue #165) — the Backup's three sheet columns (issue
+        #169) and a replacement Draft's single definition fields (issue
+        #167). Everything else reads `links`."""
         return self.links[0] if self.links else None
 
     @property

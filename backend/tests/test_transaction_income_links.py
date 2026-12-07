@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.db import create_db_engine
 from app.models import RecurringIncome, Wallet, WalletType
 
+from account_helpers import register_person
 from conftest import (
     SEED_EMAIL,
     SEED_PASSWORD,
@@ -40,6 +41,16 @@ async def _login(client: AsyncClient) -> str:
     )
     assert response.status_code == 200
     return response.json()["access_token"]
+
+
+async def _fresh(client: AsyncClient) -> str:
+    """The token of a fresh Account. A link entry names a definition by id
+    alone and its kind follows from the Transaction (ADR-0041), and the two
+    kinds number their definitions apart: only an Account with definitions
+    of one kind is sure that an id of the wrong kind names nothing of the
+    fitting one."""
+    person = await register_person(client, "kind", prefix="income-links")
+    return person.auth["Authorization"].removeprefix("Bearer ")
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -94,7 +105,7 @@ async def _create_linked_income(
             "amount": amount,
             "date": date,
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
@@ -110,8 +121,8 @@ async def _linked_pay(
 ) -> str:
     """The Occurrence a new linked Income pays right now."""
     body = await _create_linked_income(client, token, wallet_id, income_id)
-    assert body["occurrence_date"] is not None
-    return body["occurrence_date"]
+    assert body["links"][0]["occurrence_date"] is not None
+    return body["links"][0]["occurrence_date"]
 
 
 async def test_linked_income_pays_the_oldest_unpaid_occurrence(
@@ -124,12 +135,12 @@ async def test_linked_income_pays_the_oldest_unpaid_occurrence(
     # Each new link pays the oldest Unpaid Occurrence: the sequence is
     # consumed in order, 2030-03-01, 2030-04-01, 2030-05-01.
     first = await _create_linked_income(client, token, wallet_id, income_id)
-    assert first["recurring_income_id"] == income_id
-    assert first["occurrence_date"] == "2030-03-01"
+    assert [link["definition_id"] for link in first["links"]] == [income_id]
+    assert first["links"][0]["occurrence_date"] == "2030-03-01"
     second = await _create_linked_income(client, token, wallet_id, income_id)
-    assert second["occurrence_date"] == "2030-04-01"
+    assert second["links"][0]["occurrence_date"] == "2030-04-01"
     third = await _create_linked_income(client, token, wallet_id, income_id)
-    assert third["occurrence_date"] == "2030-05-01"
+    assert third["links"][0]["occurrence_date"] == "2030-05-01"
 
 
 async def test_link_receives_ahead_of_the_transaction_date(
@@ -144,7 +155,7 @@ async def test_link_receives_ahead_of_the_transaction_date(
     body = await _create_linked_income(
         client, token, wallet_id, income_id, date="2029-02-15"
     )
-    assert body["occurrence_date"] == "2030-03-01"
+    assert body["links"][0]["occurrence_date"] == "2030-03-01"
 
 
 async def test_transaction_reads_expose_the_link(client: AsyncClient) -> None:
@@ -155,8 +166,8 @@ async def test_transaction_reads_expose_the_link(client: AsyncClient) -> None:
 
     items = (await client.get("/transactions", headers=_auth(token))).json()["items"]
     body = next(item for item in items if item["id"] == created["id"])
-    assert body["recurring_income_id"] == income_id
-    assert body["occurrence_date"] == "2030-03-01"
+    assert [link["definition_id"] for link in body["links"]] == [income_id]
+    assert body["links"][0]["occurrence_date"] == "2030-03-01"
 
 
 async def test_editing_the_date_does_not_reassign_the_pin(
@@ -176,7 +187,7 @@ async def test_editing_the_date_does_not_reassign_the_pin(
         headers=_auth(token),
     )
     assert response.status_code == 200
-    assert response.json()["occurrence_date"] == "2030-03-01"
+    assert response.json()["links"][0]["occurrence_date"] == "2030-03-01"
     assert await _linked_pay(client, token, wallet_id, income_id) == "2030-04-01"
 
 
@@ -192,8 +203,8 @@ async def test_editing_other_fields_keeps_the_pin(client: AsyncClient) -> None:
         headers=_auth(token),
     )
     assert response.status_code == 200
-    assert response.json()["occurrence_date"] == "2030-03-01"
-    assert response.json()["recurring_income_id"] == income_id
+    assert response.json()["links"][0]["occurrence_date"] == "2030-03-01"
+    assert [link["definition_id"] for link in response.json()["links"]] == [income_id]
 
 
 async def test_unlinking_frees_the_occurrence(client: AsyncClient) -> None:
@@ -205,12 +216,11 @@ async def test_unlinking_frees_the_occurrence(client: AsyncClient) -> None:
 
     unlinked = await client.patch(
         f"/transactions/{first['id']}",
-        json={"recurring_income_id": None},
+        json={"links": []},
         headers=_auth(token),
     )
     assert unlinked.status_code == 200
-    assert unlinked.json()["recurring_income_id"] is None
-    assert unlinked.json()["occurrence_date"] is None
+    assert unlinked.json()["links"] == []
 
     # The freed Occurrence is the oldest Unpaid again: a new link pays it.
     assert await _linked_pay(client, token, wallet_id, income_id) == "2030-03-01"
@@ -222,20 +232,20 @@ async def test_relinking_pays_the_freed_occurrence(client: AsyncClient) -> None:
     income_id = await _create_income(client, token, name="Inc Relink Salary")
     first = await _create_linked_income(client, token, wallet_id, income_id)
     second = await _create_linked_income(client, token, wallet_id, income_id)
-    assert second["occurrence_date"] == "2030-04-01"
+    assert second["links"][0]["occurrence_date"] == "2030-04-01"
 
     await client.patch(
         f"/transactions/{first['id']}",
-        json={"recurring_income_id": None},
+        json={"links": []},
         headers=_auth(token),
     )
     relinked = await client.patch(
         f"/transactions/{first['id']}",
-        json={"recurring_income_id": income_id},
+        json={"links": [{"definition_id": income_id}]},
         headers=_auth(token),
     )
     assert relinked.status_code == 200
-    assert relinked.json()["occurrence_date"] == "2030-03-01"
+    assert relinked.json()["links"][0]["occurrence_date"] == "2030-03-01"
 
     # Both pins are taken again: the next link pays the third Occurrence.
     assert await _linked_pay(client, token, wallet_id, income_id) == "2030-05-01"
@@ -249,18 +259,18 @@ async def test_switching_income_pays_the_new_incomes_oldest_unpaid(
     first_income = await _create_income(client, token, name="Inc First")
     second_income = await _create_income(client, token, name="Inc Second")
     linked = await _create_linked_income(client, token, wallet_id, first_income)
-    assert linked["occurrence_date"] == "2030-03-01"
+    assert linked["links"][0]["occurrence_date"] == "2030-03-01"
 
     # Moving the Income to the other definition pays the other one's oldest
     # Unpaid Occurrence; the first one's pin is freed.
     switched = await client.patch(
         f"/transactions/{linked['id']}",
-        json={"recurring_income_id": second_income},
+        json={"links": [{"definition_id": second_income}]},
         headers=_auth(token),
     )
     assert switched.status_code == 200
-    assert switched.json()["recurring_income_id"] == second_income
-    assert switched.json()["occurrence_date"] == "2030-03-01"
+    assert [link["definition_id"] for link in switched.json()["links"]] == [second_income]
+    assert switched.json()["links"][0]["occurrence_date"] == "2030-03-01"
     assert await _linked_pay(client, token, wallet_id, first_income) == "2030-03-01"
     assert await _linked_pay(client, token, wallet_id, second_income) == "2030-04-01"
 
@@ -303,8 +313,8 @@ async def test_freezing_a_recurring_income_keeps_links_intact(
     # survive.
     items = (await client.get("/transactions", headers=_auth(token))).json()["items"]
     body = next(item for item in items if item["id"] == linked["id"])
-    assert body["recurring_income_id"] == income_id
-    assert body["occurrence_date"] is not None
+    assert [link["definition_id"] for link in body["links"]] == [income_id]
+    assert body["links"][0]["occurrence_date"] is not None
 
     # The frozen income still exists but cannot accept new links.
     response = await client.post(
@@ -314,7 +324,7 @@ async def test_freezing_a_recurring_income_keeps_links_intact(
             "amount": "10.00",
             "date": "2030-02-15",
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
@@ -324,7 +334,7 @@ async def test_freezing_a_recurring_income_keeps_links_intact(
 async def test_expense_and_wrong_direction_transfer_reject_a_link(
     client: AsyncClient,
 ) -> None:
-    token = await _login(client)
+    token = await _fresh(client)
     wallet_id = await _create_wallet(client, token, "Inc Reject Link Wallet")
     contact_id = await _create_wallet(client, token, "Inc Reject Link Contact", "contact")
     income_id = await _create_income(client, token, name="Inc Reject Salary")
@@ -336,7 +346,7 @@ async def test_expense_and_wrong_direction_transfer_reject_a_link(
             "amount": "10.00",
             "date": "2030-02-15",
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
@@ -353,7 +363,7 @@ async def test_expense_and_wrong_direction_transfer_reject_a_link(
             "date": "2030-02-15",
             "source_wallet_id": wallet_id,
             "destination_wallet_id": contact_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
@@ -363,7 +373,7 @@ async def test_expense_and_wrong_direction_transfer_reject_a_link(
 async def test_editing_rejects_a_link_on_expense_and_wrong_direction_transfer(
     client: AsyncClient,
 ) -> None:
-    token = await _login(client)
+    token = await _fresh(client)
     wallet_id = await _create_wallet(client, token, "Inc Edit Reject Wallet")
     contact_id = await _create_wallet(client, token, "Inc Edit Reject Contact", "contact")
     income_id = await _create_income(client, token, name="Inc Edit Reject")
@@ -375,7 +385,7 @@ async def test_editing_rejects_a_link_on_expense_and_wrong_direction_transfer(
     )
     expense_patch = await client.patch(
         f"/transactions/{expense.json()['id']}",
-        json={"recurring_income_id": income_id},
+        json={"links": [{"definition_id": income_id}]},
         headers=_auth(token),
     )
     assert expense_patch.status_code == 422
@@ -395,7 +405,7 @@ async def test_editing_rejects_a_link_on_expense_and_wrong_direction_transfer(
     )
     transfer_patch = await client.patch(
         f"/transactions/{transfer.json()['id']}",
-        json={"recurring_income_id": income_id},
+        json={"links": [{"definition_id": income_id}]},
         headers=_auth(token),
     )
     assert transfer_patch.status_code == 422
@@ -404,7 +414,7 @@ async def test_editing_rejects_a_link_on_expense_and_wrong_direction_transfer(
 async def test_foreign_or_missing_income_link_is_rejected(
     client: AsyncClient, database_url: str
 ) -> None:
-    token = await _login(client)
+    token = await _fresh(client)
     wallet_id = await _create_wallet(client, token, "Inc Foreign Link Wallet")
     account_id = insert_foreign_account(database_url, "interloper-income@budjetame.dev")
     try:
@@ -438,7 +448,7 @@ async def test_foreign_or_missing_income_link_is_rejected(
                     "amount": "10.00",
                     "date": "2030-02-15",
                     "wallet_id": wallet_id,
-                    "recurring_income_id": income_id,
+                    "links": [{"definition_id": income_id}],
                 },
                 headers=_auth(token),
             )
@@ -489,8 +499,8 @@ async def test_the_pin_survives_income_definition_edits(client: AsyncClient) -> 
     # still covers the Occurrence it paid at link time.
     items = (await client.get("/transactions", headers=_auth(token))).json()["items"]
     body = next(item for item in items if item["id"] == linked["id"])
-    assert body["recurring_income_id"] == income_id
-    assert body["occurrence_date"] == "2030-03-01"
+    assert [link["definition_id"] for link in body["links"]] == [income_id]
+    assert body["links"][0]["occurrence_date"] == "2030-03-01"
 
 
 # --- Transfer-from-a-Contact links (ADR-0027) ------------------------------
@@ -516,7 +526,7 @@ async def _create_linked_transfer_from_contact(
             "date": date,
             "source_wallet_id": contact_id,
             "destination_wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
@@ -540,16 +550,16 @@ async def test_transfer_from_a_contact_pays_the_oldest_unpaid_occurrence(
         client, token, contact_id, wallet_id, income_id
     )
     assert first["type"] == "transfer"
-    assert first["recurring_income_id"] == income_id
-    assert first["occurrence_date"] == "2030-03-01"
+    assert [link["definition_id"] for link in first["links"]] == [income_id]
+    assert first["links"][0]["occurrence_date"] == "2030-03-01"
     second = await _create_linked_transfer_from_contact(
         client, token, contact_id, wallet_id, income_id, date="2030-04-05"
     )
-    assert second["occurrence_date"] == "2030-04-01"
+    assert second["links"][0]["occurrence_date"] == "2030-04-01"
     third = await _create_linked_transfer_from_contact(
         client, token, contact_id, wallet_id, income_id, date="2030-05-05"
     )
-    assert third["occurrence_date"] == "2030-05-01"
+    assert third["links"][0]["occurrence_date"] == "2030-05-01"
 
 
 async def test_transfer_link_reads_and_next_unpaid_flow_without_special_casing(
@@ -575,8 +585,8 @@ async def test_transfer_link_reads_and_next_unpaid_flow_without_special_casing(
     items = (await client.get("/transactions", headers=_auth(token))).json()["items"]
     body = next(item for item in items if item["id"] == created["id"])
     assert body["type"] == "transfer"
-    assert body["recurring_income_id"] == income_id
-    assert body["occurrence_date"] == "2030-03-01"
+    assert [link["definition_id"] for link in body["links"]] == [income_id]
+    assert body["links"][0]["occurrence_date"] == "2030-03-01"
 
     # ...the definition's ledger filter/jump finds it (issue #86)...
     filtered = await client.get(
@@ -607,12 +617,12 @@ async def test_editing_the_transfer_date_does_not_reassign_the_pin(
         headers=_auth(token),
     )
     assert response.status_code == 200
-    assert response.json()["occurrence_date"] == "2030-03-01"
+    assert response.json()["links"][0]["occurrence_date"] == "2030-03-01"
     assert (
         await _create_linked_transfer_from_contact(
             client, token, contact_id, wallet_id, income_id, date="2030-06-12"
         )
-    )["occurrence_date"] == "2030-04-01"
+    )["links"][0]["occurrence_date"] == "2030-04-01"
 
 
 async def test_unlinking_a_transfer_frees_the_occurrence(
@@ -631,19 +641,18 @@ async def test_unlinking_a_transfer_frees_the_occurrence(
 
     unlinked = await client.patch(
         f"/transactions/{first['id']}",
-        json={"recurring_income_id": None},
+        json={"links": []},
         headers=_auth(token),
     )
     assert unlinked.status_code == 200
-    assert unlinked.json()["recurring_income_id"] is None
-    assert unlinked.json()["occurrence_date"] is None
+    assert unlinked.json()["links"] == []
 
     # The freed Occurrence is the oldest Unpaid again: a new link pays it.
     assert (
         await _create_linked_transfer_from_contact(
             client, token, contact_id, wallet_id, income_id
         )
-    )["occurrence_date"] == "2030-03-01"
+    )["links"][0]["occurrence_date"] == "2030-03-01"
 
 
 async def test_deleting_a_linked_transfer_frees_the_occurrence(
@@ -669,7 +678,7 @@ async def test_deleting_a_linked_transfer_frees_the_occurrence(
         await _create_linked_transfer_from_contact(
             client, token, contact_id, wallet_id, income_id
         )
-    )["occurrence_date"] == "2030-03-01"
+    )["links"][0]["occurrence_date"] == "2030-03-01"
 
 
 async def test_freezing_a_recurring_income_keeps_a_transfer_link_intact(
@@ -696,8 +705,8 @@ async def test_freezing_a_recurring_income_keeps_a_transfer_link_intact(
     # survive.
     items = (await client.get("/transactions", headers=_auth(token))).json()["items"]
     body = next(item for item in items if item["id"] == linked["id"])
-    assert body["recurring_income_id"] == income_id
-    assert body["occurrence_date"] is not None
+    assert [link["definition_id"] for link in body["links"]] == [income_id]
+    assert body["links"][0]["occurrence_date"] is not None
 
 
 async def test_a_skipped_occurrence_is_never_pinned_by_a_transfer_link(
@@ -721,13 +730,13 @@ async def test_a_skipped_occurrence_is_never_pinned_by_a_transfer_link(
     linked = await _create_linked_transfer_from_contact(
         client, token, contact_id, wallet_id, income_id
     )
-    assert linked["occurrence_date"] == "2030-04-01"
+    assert linked["links"][0]["occurrence_date"] == "2030-04-01"
 
 
 async def test_transfer_income_link_rules_reject_non_qualifying_pairs(
     client: AsyncClient,
 ) -> None:
-    token = await _login(client)
+    token = await _fresh(client)
     wallet_id = await _create_wallet(client, token, "Inc Rule Wallet")
     other_id = await _create_wallet(client, token, "Inc Rule Other")
     contact_id = await _create_wallet(client, token, "Inc Rule Contact", "contact")
@@ -739,7 +748,7 @@ async def test_transfer_income_link_rules_reject_non_qualifying_pairs(
     # Own↔own, Contact↔Contact, and the wrong direction (money out to a
     # Contact Wallet would be a Recurring Cost) never qualify (ADR-0027).
     for source_id, destination_id, message in (
-        (wallet_id, other_id, "source is a Contact Wallet"),
+        (wallet_id, other_id, "one of your own Wallets and a Contact Wallet"),
         (contact_id, other_contact_id, "between two Contact Wallets"),
         (wallet_id, contact_id, "source is a Contact Wallet"),
     ):
@@ -751,7 +760,7 @@ async def test_transfer_income_link_rules_reject_non_qualifying_pairs(
                 "date": "2030-03-05",
                 "source_wallet_id": source_id,
                 "destination_wallet_id": destination_id,
-                "recurring_income_id": income_id,
+                "links": [{"definition_id": income_id}],
             },
             headers=_auth(token),
         )
@@ -762,7 +771,7 @@ async def test_transfer_income_link_rules_reject_non_qualifying_pairs(
 async def test_editing_an_income_link_onto_a_transfer_follows_the_pair_rule(
     client: AsyncClient,
 ) -> None:
-    token = await _login(client)
+    token = await _fresh(client)
     wallet_id = await _create_wallet(client, token, "Inc Edit Rule Wallet")
     other_id = await _create_wallet(client, token, "Inc Edit Rule Other")
     contact_id = await _create_wallet(client, token, "Inc Edit Rule Contact", "contact")
@@ -784,17 +793,17 @@ async def test_editing_an_income_link_onto_a_transfer_follows_the_pair_rule(
     assert plain.status_code == 201
     rejected = await client.patch(
         f"/transactions/{plain.json()['id']}",
-        json={"recurring_income_id": income_id},
+        json={"links": [{"definition_id": income_id}]},
         headers=_auth(token),
     )
     assert rejected.status_code == 422
-    assert "source is a Contact Wallet" in rejected.json()["detail"]
+    assert "one of your own Wallets and a Contact Wallet" in rejected.json()["detail"]
 
     # Unlinking in the same form succeeds: clearing an absent link is a
     # no-op, and the edit goes through.
     unlinked = await client.patch(
         f"/transactions/{plain.json()['id']}",
-        json={"recurring_income_id": None},
+        json={"links": []},
         headers=_auth(token),
     )
     assert unlinked.status_code == 200
@@ -815,7 +824,7 @@ async def test_editing_an_income_link_onto_a_transfer_follows_the_pair_rule(
     assert outgoing.status_code == 201
     wrong_direction = await client.patch(
         f"/transactions/{outgoing.json()['id']}",
-        json={"recurring_income_id": income_id},
+        json={"links": [{"definition_id": income_id}]},
         headers=_auth(token),
     )
     assert wrong_direction.status_code == 422
@@ -837,8 +846,418 @@ async def test_editing_an_income_link_onto_a_transfer_follows_the_pair_rule(
     assert qualifying.status_code == 201
     linked = await client.patch(
         f"/transactions/{qualifying.json()['id']}",
-        json={"recurring_income_id": income_id},
+        json={"links": [{"definition_id": income_id}]},
         headers=_auth(token),
     )
     assert linked.status_code == 200
-    assert linked.json()["occurrence_date"] == "2030-03-01"
+    assert linked.json()["links"][0]["occurrence_date"] == "2030-03-01"
+
+# --- Several links on one Transaction (ADR-0041, issue #165) ----------------
+#
+# Each case runs in a fresh Account: its definitions are monthly from
+# 2030-03-01, so their Occurrences are 2030-03-01, 2030-04-01, 2030-05-01, ...
+
+
+async def _definition(client: AsyncClient, token: str, name: str) -> int:
+    response = await client.post(
+        "/recurring-incomes",
+        json={
+            "name": name,
+            "amount": "30.00",
+            "interval_value": 1,
+            "interval_unit": "months",
+            "start_date": "2030-03-01",
+        },
+        headers=_auth(token),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _record(
+    client: AsyncClient, token: str, wallet_id: int, links: list[dict], **fields: object
+) -> dict:
+    """An Income carrying `links`, asserting the create succeeded."""
+    response = await client.post(
+        "/transactions",
+        json={
+            "type": "income",
+            "amount": "200.00",
+            "date": "2030-02-15",
+            "wallet_id": wallet_id,
+            "links": links,
+            **fields,
+        },
+        headers=_auth(token),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _read(client: AsyncClient, token: str, wallet_id: int, transaction_id: int) -> dict:
+    response = await client.get(
+        "/transactions", params={"wallet_id": wallet_id}, headers=_auth(token)
+    )
+    return next(item for item in response.json()["items"] if item["id"] == transaction_id)
+
+
+async def _next_unpaid(client: AsyncClient, token: str, definition_id: int) -> str | None:
+    """The Occurrence the definition's next link would pay."""
+    response = await client.get(
+        "/recurring-incomes", params={"include_frozen": "true"}, headers=_auth(token)
+    )
+    return next(
+        row["next_unpaid_occurrence_date"]
+        for row in response.json()
+        if row["id"] == definition_id
+    )
+
+
+def _paid(transaction: dict) -> list[tuple[int, str]]:
+    """What a Transaction pays, in the order of its links."""
+    return [(link["definition_id"], link["occurrence_date"]) for link in transaction["links"]]
+
+
+def _new(*definition_ids: int) -> list[dict]:
+    return [{"definition_id": definition_id} for definition_id in definition_ids]
+
+
+async def test_one_transaction_pays_several_definitions(client: AsyncClient) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Several Wallet")
+    internet = await _definition(client, token, "Several Internet")
+    gas = await _definition(client, token, "Several Gas")
+
+    recorded = await _record(client, token, wallet_id, _new(internet, gas))
+
+    assert _paid(recorded) == [(internet, "2030-03-01"), (gas, "2030-03-01")]
+    assert [link["kind"] for link in recorded["links"]] == ["income", "income"]
+    assert len({link["id"] for link in recorded["links"]}) == 2
+    assert await _read(client, token, wallet_id, recorded["id"]) == {
+        **recorded,
+        "warning": False,
+    }
+    assert await _next_unpaid(client, token, internet) == "2030-04-01"
+    assert await _next_unpaid(client, token, gas) == "2030-04-01"
+
+
+async def test_the_same_definition_twice_pays_consecutive_occurrences_in_list_order(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Twice Wallet")
+    internet = await _definition(client, token, "Twice Internet")
+    gas = await _definition(client, token, "Twice Gas")
+
+    recorded = await _record(client, token, wallet_id, _new(internet, gas, internet))
+
+    assert _paid(recorded) == [
+        (internet, "2030-03-01"),
+        (gas, "2030-03-01"),
+        (internet, "2030-04-01"),
+    ]
+    assert await _next_unpaid(client, token, internet) == "2030-05-01"
+
+
+async def test_several_links_step_over_a_skipped_occurrence(client: AsyncClient) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Step Wallet")
+    internet = await _definition(client, token, "Step Internet")
+    skipped = await client.put(
+        f"/recurring-incomes/{internet}/occurrences/2030-04-01",
+        json={"skipped": True},
+        headers=_auth(token),
+    )
+    assert skipped.status_code == 200
+
+    recorded = await _record(client, token, wallet_id, _new(internet, internet))
+
+    assert _paid(recorded) == [(internet, "2030-03-01"), (internet, "2030-05-01")]
+
+
+async def test_a_transfer_from_a_contact_wallet_carries_several_links(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Several Own")
+    contact_id = await _create_wallet(client, token, "Several Chiara", "contact")
+    internet = await _definition(client, token, "Transfer Internet")
+    gas = await _definition(client, token, "Transfer Gas")
+
+    response = await client.post(
+        "/transactions",
+        json={
+            "type": "transfer",
+            "amount": "200.00",
+            "date": "2030-03-05",
+            "source_wallet_id": contact_id,
+            "destination_wallet_id": wallet_id,
+            "links": _new(internet, gas, internet),
+        },
+        headers=_auth(token),
+    )
+
+    assert response.status_code == 201, response.text
+    assert _paid(response.json()) == [
+        (internet, "2030-03-01"),
+        (gas, "2030-03-01"),
+        (internet, "2030-04-01"),
+    ]
+
+
+async def test_an_edit_keeps_pins_adds_links_and_frees_only_the_removed_one(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Edit Wallet")
+    internet = await _definition(client, token, "Edit Internet")
+    gas = await _definition(client, token, "Edit Gas")
+    recorded = await _record(client, token, wallet_id, _new(internet, gas, internet))
+    march, gas_link, april = recorded["links"]
+
+    # The March link to Internet is left out; a second Gas link is added.
+    edited = await client.patch(
+        f"/transactions/{recorded['id']}",
+        json={
+            "links": [
+                {"link_id": gas_link["id"]},
+                {"link_id": april["id"]},
+                {"definition_id": gas},
+            ]
+        },
+        headers=_auth(token),
+    )
+
+    assert edited.status_code == 200, edited.text
+    kept_gas, kept_april, added = edited.json()["links"]
+    assert (kept_gas, kept_april) == (gas_link, april)
+    assert (added["definition_id"], added["occurrence_date"]) == (gas, "2030-04-01")
+    # Only Internet's March was freed: it is a hole before the Paid April,
+    # and the next link to Internet fills it.
+    assert await _next_unpaid(client, token, internet) == "2030-03-01"
+    assert await _next_unpaid(client, token, gas) == "2030-05-01"
+    filler = await _record(client, token, wallet_id, _new(internet, internet))
+    assert _paid(filler) == [(internet, "2030-03-01"), (internet, "2030-05-01")]
+
+
+async def test_removing_and_re_adding_a_definition_in_one_edit_lands_on_the_same_occurrence(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Readd Wallet")
+    internet = await _definition(client, token, "Readd Internet")
+    first = await _record(client, token, wallet_id, _new(internet))
+    await _record(client, token, wallet_id, _new(internet))  # pays April
+
+    edited = await client.patch(
+        f"/transactions/{first['id']}",
+        json={"links": _new(internet)},
+        headers=_auth(token),
+    )
+
+    assert edited.status_code == 200, edited.text
+    assert _paid(edited.json()) == [(internet, "2030-03-01")]
+    assert edited.json()["links"][0]["id"] != first["links"][0]["id"]
+    assert await _next_unpaid(client, token, internet) == "2030-05-01"
+
+
+async def test_a_date_edit_moves_no_pin_and_a_delete_frees_them_all(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Free Wallet")
+    internet = await _definition(client, token, "Free Internet")
+    gas = await _definition(client, token, "Free Gas")
+    recorded = await _record(client, token, wallet_id, _new(internet, gas, internet))
+
+    moved = await client.patch(
+        f"/transactions/{recorded['id']}",
+        json={"date": "2031-01-20", "amount": "210.00"},
+        headers=_auth(token),
+    )
+    assert moved.status_code == 200
+    assert moved.json()["links"] == recorded["links"]
+
+    deleted = await client.delete(f"/transactions/{recorded['id']}", headers=_auth(token))
+    assert deleted.status_code == 200
+    assert await _next_unpaid(client, token, internet) == "2030-03-01"
+    assert await _next_unpaid(client, token, gas) == "2030-03-01"
+
+
+async def test_one_link_that_cannot_be_made_refuses_the_whole_edit(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Atomic Wallet")
+    internet = await _definition(client, token, "Atomic Internet")
+    gas = await _definition(client, token, "Atomic Gas")
+    gym = await _definition(client, token, "Atomic Gym")
+    frozen = await client.post(f"/recurring-incomes/{gym}/freeze", headers=_auth(token))
+    assert frozen.status_code == 200
+    recorded = await _record(client, token, wallet_id, _new(internet))
+    other = await _record(client, token, wallet_id, _new(internet))
+    kept = {"link_id": recorded["links"][0]["id"]}
+
+    refusals = (
+        # a frozen definition takes no new link (ADR-0028)
+        ([{"definition_id": gas}, {"definition_id": gym}], 422, "transaction.frozen_recurring_income"),
+        # a link of another Transaction
+        ([kept, {"definition_id": gas}, {"link_id": other["links"][0]["id"]}], 422,
+         "transaction.link_not_on_transaction"),
+        # the same link named twice
+        ([kept, kept], 422, "transaction.link_not_on_transaction"),
+        # a definition that does not exist (ADR-0003)
+        ([kept, {"definition_id": gas}, {"definition_id": 999_999_999}], 403, None),
+    )
+    for links, status, code in refusals:
+        response = await client.patch(
+            f"/transactions/{recorded['id']}",
+            json={"links": links, "amount": "999.00"},
+            headers=_auth(token),
+        )
+        assert response.status_code == status, (links, response.text)
+        assert response.json().get("code") == code
+        # Nothing was saved in part: the amount, the link and its pin are
+        # as they were, the dropped link was not freed, Gas is not paid.
+        after = await _read(client, token, wallet_id, recorded["id"])
+        assert after["amount"] == "200.00"
+        assert after["links"] == recorded["links"]
+        assert await _next_unpaid(client, token, internet) == "2030-05-01"
+        assert await _next_unpaid(client, token, gas) == "2030-03-01"
+
+
+async def test_one_link_that_cannot_be_made_refuses_the_whole_create(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Atomic Create Wallet")
+    internet = await _definition(client, token, "Atomic Create Internet")
+    gym = await _definition(client, token, "Atomic Create Gym")
+    await client.post(f"/recurring-incomes/{gym}/freeze", headers=_auth(token))
+    existing = await _record(client, token, wallet_id, _new(internet))
+
+    for links, status, code in (
+        ([{"definition_id": internet}, {"definition_id": gym}], 422,
+         "transaction.frozen_recurring_income"),
+        # a new Transaction has no link of its own to keep
+        ([{"definition_id": internet}, {"link_id": existing["links"][0]["id"]}], 422,
+         "transaction.link_not_on_transaction"),
+        ([{"definition_id": internet}, {"definition_id": 999_999_999}], 403, None),
+    ):
+        response = await client.post(
+            "/transactions",
+            json={
+                "type": "income",
+                "amount": "77.00",
+                "date": "2030-02-15",
+                "wallet_id": wallet_id,
+                "links": links,
+            },
+            headers=_auth(token),
+        )
+        assert response.status_code == status, (links, response.text)
+        assert response.json().get("code") == code
+        ledger = await client.get(
+            "/transactions", params={"wallet_id": wallet_id}, headers=_auth(token)
+        )
+        assert [item["id"] for item in ledger.json()["items"]] == [existing["id"]]
+        assert await _next_unpaid(client, token, internet) == "2030-04-01"
+
+
+async def test_a_link_entry_names_exactly_one_of_link_and_definition(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Entry Wallet")
+    internet = await _definition(client, token, "Entry Internet")
+
+    for entry in ({}, {"link_id": 1, "definition_id": internet}, {"kind": "income", "definition_id": internet}):
+        response = await client.post(
+            "/transactions",
+            json={
+                "type": "income",
+                "amount": "10.00",
+                "date": "2030-02-15",
+                "wallet_id": wallet_id,
+                "links": [entry],
+            },
+            headers=_auth(token),
+        )
+        assert response.status_code == 422, entry
+
+
+async def test_a_definition_of_the_other_kind_is_refused_by_name(
+    client: AsyncClient,
+) -> None:
+    """The Account has no definition of the fitting kind under that id, but
+    has one of the other kind: the kind rule says so, in both Locales
+    through its code, instead of answering "not found"."""
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Kind Wallet")
+    stray = await client.post(
+        "/recurring-costs",
+        json={
+            "name": "Kind Stray",
+            "amount": "30.00",
+            "interval_value": 1,
+            "interval_unit": "months",
+            "start_date": "2030-03-01",
+        },
+        headers=_auth(token),
+    )
+    assert stray.status_code == 201
+
+    response = await client.post(
+        "/transactions",
+        json={
+            "type": "income",
+            "amount": "10.00",
+            "date": "2030-02-15",
+            "wallet_id": wallet_id,
+            "links": _new(stray.json()["id"]),
+        },
+        headers=_auth(token),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "transaction.cost_link_expense_only"
+
+
+async def test_a_transaction_linked_to_a_frozen_definition_still_gains_and_loses_links(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Frozen Wallet")
+    gym = await _definition(client, token, "Frozen Gym")
+    internet = await _definition(client, token, "Frozen Internet")
+    recorded = await _record(client, token, wallet_id, _new(gym))
+    gym_link = recorded["links"][0]
+    frozen = await client.post(f"/recurring-incomes/{gym}/freeze", headers=_auth(token))
+    assert frozen.status_code == 200
+
+    gained = await client.patch(
+        f"/transactions/{recorded['id']}",
+        json={"links": [{"link_id": gym_link["id"]}, {"definition_id": internet}]},
+        headers=_auth(token),
+    )
+    assert gained.status_code == 200, gained.text
+    assert gained.json()["links"][0] == gym_link
+    assert _paid(gained.json())[1] == (internet, "2030-03-01")
+
+    lost = await client.patch(
+        f"/transactions/{recorded['id']}",
+        json={"links": [{"link_id": gym_link["id"]}]},
+        headers=_auth(token),
+    )
+    assert lost.status_code == 200
+    assert lost.json()["links"] == [gym_link]
+    assert await _next_unpaid(client, token, internet) == "2030-03-01"
+
+    # The frozen definition itself takes no new link.
+    again = await client.patch(
+        f"/transactions/{recorded['id']}",
+        json={"links": [{"link_id": gym_link["id"]}, {"definition_id": gym}]},
+        headers=_auth(token),
+    )
+    assert again.status_code == 422
+    assert again.json()["code"] == "transaction.frozen_recurring_income"

@@ -7,23 +7,29 @@ warned (the indicator is computed at the HTTP layer from the derived Balance);
 Contact Wallets move money via Transfers and may be the Wallet of an Expense
 (consumption the contact paid for, ADR-0017); Incomes never touch them; a
 Category attaches only to Transactions of its Type; Opening Balance
-Transactions are created by the Wallet lifecycle and are read-only here. An
-Expense may optionally link one Recurring Cost (issue #57) and an Income may Recurring
-Income (issue #61), each paying exactly one Occurrence — the oldest Unpaid
-one at link time, pinned then and never reassigned; because a Transaction is
-one type, the two links can never coexist (at most one link per Transaction);
-a Transfer never carries a link (ADR-0010/0011) — except one crossing exactly one own
-(non-Contact) Wallet and one Contact Wallet, which may carry the matching-direction link
-(ADR-0027): a Transfer whose source is a Contact Wallet may pin a Recurring Income, a
-Transfer whose destination is a Contact Wallet may pin a Recurring Cost.
+Transactions are created by the Wallet lifecycle and are read-only here.
 
-A Recurring link is a row of its own, a `RecurringLink` in the Transaction's
-`links` (issue #164, ADR-0041): this module is the only writer of those rows
-besides Restore. Still one per Transaction; issue #165 lets it carry several.
+Recurring links (ADR-0041, issue #165). A Transaction may carry several
+Recurring links, each paying exactly one Occurrence — a row of its own, a
+`RecurringLink` in the Transaction's `links` (issue #164); this module is
+the only writer of those rows besides Restore. All the links of one
+Transaction are one kind, picked by its type and, for a Transfer, its
+direction (ADR-0027): an Expense, or a Transfer from an own Wallet to a
+Contact Wallet, pays Recurring Costs; an Income, or a Transfer from a
+Contact Wallet to an own one, Recurring Incomes; any other Transfer carries
+no link. A write names the complete list of links the Transaction should
+end with (`LinkRequest`): an existing link by its id — its pin is kept — or
+a new one by its definition, which then pays that definition's oldest
+Unpaid, un-Skipped Occurrence, in list order. The links a write drops are
+freed before its new ones resolve. The write is atomic: one link that
+cannot be made refuses it whole, and nothing is ever severed silently.
 """
 
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date as DateObj, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -31,18 +37,17 @@ from sqlalchemy.orm import Session
 from app.dates import from_rome_day
 from app.models import (
     Category,
-    RecurringCost,
-    RecurringIncome,
     RecurringLink,
     Transaction,
     TransactionType,
     Wallet,
     WalletType,
 )
-from app.services.occurrences import timeline_for
+from app.services import recurring as recurring_service
+from app.services.occurrences import Timeline, timeline_for
 from app.services.recurring import COST, INCOME, Definition, Kind, kind_of
 from app.services.rules import RuleError
-from app.services.scoping import owned_or_raise
+from app.services.scoping import NotOwned, owned_or_raise
 
 
 class TransactionRuleError(RuleError):
@@ -52,24 +57,52 @@ class TransactionRuleError(RuleError):
     screens say every refusal from the catalog in the user's Language."""
 
 
-def _pin_for(
-    session: Session,
-    definition: Definition,
-    *,
-    exclude_transaction_id: int | None = None,
-) -> DateObj:
-    """The Occurrence a new link pays — the definition's oldest Unpaid one
-    on its Occurrence Timeline (issues #57 and #61) — stored on the link at
-    this moment and never recomputed by later edits. The Transaction's own
-    pin is excluded when relinking, so it can re-pin the very Occurrence it
-    already covers. A frozen definition's Timeline has nothing to pay
-    (ADR-0028): the link is rejected."""
-    pin = timeline_for(
-        session, definition, exclude_transaction_id=exclude_transaction_id
-    ).oldest_unpaid()
-    if pin is None:
-        raise _frozen_link_error(definition)
-    return pin
+# The kinds by the name the wire and the Backup give them.
+_KINDS: dict[str, Kind] = {COST.noun: COST, INCOME.noun: INCOME}
+
+
+@dataclass(frozen=True)
+class LinkRequest:
+    """One entry of the list of links a write wants the Transaction to end
+    with (ADR-0041): an existing link, named by `link_id` — it keeps its
+    pin — or a new one, named by `definition_id`, which is resolved. On the
+    wire the kind is never sent: it follows from the Transaction. `kind` is
+    for the callers that hold a definition id of a stated kind — a Draft's
+    two single fields, until issue #167 — so that a Recurring Cost on money
+    coming in is refused by the kind rule rather than looked up as a
+    Recurring Income."""
+
+    link_id: int | None = None
+    definition_id: int | None = None
+    kind: Kind | None = None
+
+
+def link_requests(
+    entries: Iterable[LinkRequest | Mapping[str, Any]] | None,
+) -> list[LinkRequest]:
+    """The entries of a write as `LinkRequest`s: the HTTP layer hands the
+    schema's dumped entries, the other services build them. No list at all
+    is no links."""
+    return [
+        entry
+        if isinstance(entry, LinkRequest)
+        else LinkRequest(
+            link_id=entry.get("link_id"), definition_id=entry.get("definition_id")
+        )
+        for entry in entries or ()
+    ]
+
+
+def single_link_requests(
+    recurring_cost_id: int | None, recurring_income_id: int | None
+) -> list[LinkRequest]:
+    """The new links a pair of single-link fields asks for: the shape a
+    Draft Transaction still stores (issue #167 gives it a list)."""
+    return [
+        LinkRequest(definition_id=definition_id, kind=kind)
+        for kind, definition_id in ((COST, recurring_cost_id), (INCOME, recurring_income_id))
+        if definition_id is not None
+    ]
 
 
 def _frozen_link_error(definition: Definition) -> TransactionRuleError:
@@ -84,21 +117,16 @@ def _frozen_link_error(definition: Definition) -> TransactionRuleError:
 
 
 def _check_pin_free(
-    session: Session,
-    definition: Definition,
-    occurrence_date: str | None,
-    transaction_id: int,
+    session: Session, definition: Definition, occurrence_date: str | None
 ) -> None:
     """An undo's pin must land on a free Occurrence (ADR-0031): the
-    definition accepts links (not frozen, ADR-0028) and no other
-    Transaction pins that date — the restored row's own id excluded, in
-    case it somehow lingers."""
+    definition accepts links (not frozen, ADR-0028) and no Transaction pins
+    that date."""
     if definition.frozen:
         raise _frozen_link_error(definition)
     if occurrence_date is None:
         return
-    timeline = timeline_for(session, definition, exclude_transaction_id=transaction_id)
-    if timeline.is_paid(DateObj.fromisoformat(occurrence_date)):
+    if timeline_for(session, definition).is_paid(DateObj.fromisoformat(occurrence_date)):
         raise TransactionRuleError(
             "This Occurrence was already paid by another Transaction",
             code="transaction.occurrence_paid",
@@ -114,33 +142,189 @@ def _link_to(definition: Definition, occurrence_date: DateObj | None) -> Recurri
     )
 
 
-def _set_link(session: Session, transaction: Transaction, definition: Definition) -> None:
-    """Link the Transaction to the definition, paying its oldest Unpaid
-    Occurrence right now — the Transaction's own pin excluded, so a relink
-    can re-pin the very Occurrence it already covers. The assignment is
-    pinned at this moment: a later date edit never reassigns it (issues
-    #57 and #61). A Transaction carries one link, so a relink rewrites its
-    row in place: replacing the row would insert the new pin before the
-    old one is deleted, and trip the one-payer-per-Occurrence index when
-    the two are the same Occurrence."""
-    pin = _pin_for(session, definition, exclude_transaction_id=transaction.id)
-    link = transaction.link
-    if link is None:
-        transaction.links.append(_link_to(definition, pin))
-        return
-    kind = kind_of(definition)
-    link.recurring_cost_id = definition.id if kind is COST else None
-    link.recurring_income_id = definition.id if kind is INCOME else None
-    link.occurrence_date = pin
+def _is_contact(wallet: Wallet) -> bool:
+    return wallet.type == WalletType.CONTACT.value
 
 
-def _unlink(transaction: Transaction, kind: Kind) -> None:
-    """Remove the Transaction's link of `kind`, if it has one: the row is
-    deleted, which frees its Occurrence. A link of the other kind is left
-    alone."""
-    transaction.links[:] = [
-        link for link in transaction.links if getattr(link, kind.pin_column.key) is None
+def _fitting_kind(type: str, wallets: Sequence[Wallet]) -> Kind | None:
+    """The kind every link of a Transaction must have (ADR-0027/0041),
+    picked by its type and, for a Transfer, its direction: money going out
+    pays Recurring Costs, money coming in Recurring Incomes. None for a
+    Transaction that carries no link: a Transfer whose pair is not exactly
+    one own Wallet and one Contact Wallet. `wallets` is the Wallet of an
+    Expense or Income, or a Transfer's Source and Destination."""
+    if type == TransactionType.EXPENSE.value:
+        return COST
+    if type == TransactionType.INCOME.value:
+        return INCOME
+    if type != TransactionType.TRANSFER.value:
+        return None
+    source, destination = wallets
+    if _is_contact(source) == _is_contact(destination):
+        return None
+    return COST if _is_contact(destination) else INCOME
+
+
+def _refuse_kind(
+    attempted: Kind | None, type: str, wallets: Sequence[Wallet]
+) -> TransactionRuleError:
+    """The rule error for a link of a kind the Transaction cannot carry —
+    `attempted` when the request says which, None when all that is known is
+    that this Transfer carries no link. The error names the failing
+    condition: a link is refused, never silently dropped (ADR-0027)."""
+    if type == TransactionType.TRANSFER.value:
+        source, destination = wallets
+        if _is_contact(source) and _is_contact(destination):
+            return TransactionRuleError(
+                "Transfers between two Contact Wallets never carry a recurring link",
+                code="transaction.contact_to_contact_link",
+            )
+        if attempted is COST:
+            return TransactionRuleError(
+                "A Transfer may carry a Recurring Cost link only when its "
+                "destination is a Contact Wallet",
+                code="transaction.cost_link_destination",
+            )
+        if attempted is INCOME:
+            return TransactionRuleError(
+                "A Transfer may carry a Recurring Income link only when its "
+                "source is a Contact Wallet",
+                code="transaction.income_link_source",
+            )
+        return TransactionRuleError(
+            "A Transfer carries Recurring links only between one of your own "
+            "Wallets and a Contact Wallet",
+            code="transaction.link_transfer_pair",
+        )
+    if attempted is COST:
+        return TransactionRuleError(
+            "Only Expenses can be linked to a Recurring Cost",
+            code="transaction.cost_link_expense_only",
+        )
+    return TransactionRuleError(
+        "Only Incomes can be linked to a Recurring Income",
+        code="transaction.income_link_income_only",
+    )
+
+
+def _definition_for(
+    session: Session,
+    account_id: int,
+    request: LinkRequest,
+    type: str,
+    wallets: Sequence[Wallet],
+) -> Definition:
+    """The definition a new link names, under every rule a link must pass:
+    it is of the Transaction's kind, the Account's own, and not frozen
+    (ADR-0028). An id sent without a kind is read as one of the fitting
+    kind; when the Account has no such definition but has one of the other
+    kind under that id, the kind rule says so. Foreign or absent raises
+    `NotOwned` (403, ADR-0003)."""
+    assert request.definition_id is not None
+    fitting = _fitting_kind(type, wallets)
+    if request.kind is not None:
+        if request.kind is not fitting:
+            raise _refuse_kind(request.kind, type, wallets)
+        definition = recurring_service.owned(
+            session, request.kind, account_id, request.definition_id
+        )
+    elif fitting is None:
+        raise _refuse_kind(None, type, wallets)
+    else:
+        try:
+            definition = recurring_service.owned(
+                session, fitting, account_id, request.definition_id
+            )
+        except NotOwned:
+            other = INCOME if fitting is COST else COST
+            try:
+                recurring_service.owned(session, other, account_id, request.definition_id)
+            except NotOwned:
+                pass
+            else:
+                raise _refuse_kind(other, type, wallets) from None
+            raise
+    if definition.frozen:
+        raise _frozen_link_error(definition)
+    return definition
+
+
+def _resolve_links(
+    session: Session,
+    account_id: int,
+    requests: Sequence[LinkRequest],
+    *,
+    type: str,
+    wallets: Sequence[Wallet],
+    existing: Sequence[RecurringLink] = (),
+) -> tuple[set[int], list[RecurringLink]]:
+    """Turn the list a write asks for into what the Transaction ends with
+    (ADR-0041): the ids of the `existing` links it keeps — pins untouched,
+    whatever became of their definition since (a frozen one stays linked,
+    ADR-0028) — and the new links, in list order, each pinned on its
+    definition's oldest Unpaid, un-Skipped Occurrence. The links the write
+    drops count as freed, and each new link sees the pins made before it in
+    the same write, so the same definition twice pays its next two
+    Occurrences and remove-and-re-add lands on the same one. Writes
+    nothing: any entry that cannot be made raises before anything changes.
+    A link id that is not one of `existing` — another Transaction's, or any
+    at all on a create — is refused."""
+    by_id = {link.id: link for link in existing}
+    kept: set[int] = set()
+    for request in requests:
+        if request.link_id is None:
+            continue
+        if request.link_id not in by_id or request.link_id in kept:
+            raise TransactionRuleError(
+                "That Recurring link does not belong to this Transaction",
+                code="transaction.link_not_on_transaction",
+            )
+        kept.add(request.link_id)
+    definitions = [
+        _definition_for(session, account_id, request, type, wallets)
+        for request in requests
+        if request.link_id is None
     ]
+    dropped = [link.id for link in existing if link.id not in kept]
+    timelines: dict[tuple[Kind, int], Timeline] = {}
+    new: list[RecurringLink] = []
+    for definition in definitions:
+        key = (kind_of(definition), definition.id)
+        timeline = timelines.get(key)
+        if timeline is None:
+            timeline = timeline_for(session, definition, exclude_link_ids=dropped)
+        pin = timeline.oldest_unpaid()
+        if pin is None:
+            raise _frozen_link_error(definition)
+        timelines[key] = timeline.paying(pin)
+        new.append(_link_to(definition, pin))
+    return kept, new
+
+
+def _set_links(
+    session: Session,
+    account_id: int,
+    transaction: Transaction,
+    requests: Sequence[LinkRequest],
+) -> None:
+    """Make the stored Transaction's links the requested list: resolve
+    first, then drop what the list leaves out and append the new ones. The
+    removals are flushed before the additions: a flush inserts before it
+    deletes, and a new link landing on the Occurrence a dropped one frees
+    would trip the one-payer-per-Occurrence index. Kept links come first,
+    new ones after, in list order."""
+    kept, new = _resolve_links(
+        session,
+        account_id,
+        requests,
+        type=transaction.type,
+        wallets=_wallets_of(session, transaction),
+        existing=transaction.links,
+    )
+    if len(kept) != len(transaction.links):
+        transaction.links[:] = [link for link in transaction.links if link.id in kept]
+        session.flush()
+    transaction.links.extend(new)
 
 
 def ensure_wallet_writable(wallet: Wallet) -> None:
@@ -215,43 +399,16 @@ def _transfer_leg_wallets(
     return source, destination
 
 
-def _check_transfer_cost_link_legs(source: Wallet, destination: Wallet) -> None:
-    """ADR-0027: a Transfer may carry a Recurring Cost link only when its
-    destination is a Contact Wallet and its source is a non-Contact Wallet —
-    money leaving the user's own Wallet for a tracked person, the mirror of a
-    linked Expense. Own-to-own and Contact-to-Contact Transfers never
-    qualify. The error names the failing condition: a link on a pair that
-    does not qualify is rejected, never silently severed."""
-    if destination.type != WalletType.CONTACT.value:
-        raise TransactionRuleError(
-            "A Transfer may carry a Recurring Cost link only when its "
-            "destination is a Contact Wallet",
-            code="transaction.cost_link_destination",
-        )
-    if source.type == WalletType.CONTACT.value:
-        raise TransactionRuleError(
-            "Transfers between two Contact Wallets never carry a recurring link",
-            code="transaction.contact_to_contact_link",
-        )
-
-
-def _check_transfer_income_link_legs(source: Wallet, destination: Wallet) -> None:
-    """ADR-0027 mirror: a Transfer may carry a Recurring Income link only
-    when its source is a Contact Wallet and its destination is a non-Contact
-    Wallet — money arriving from a tracked person, the mirror of a linked
-    Income. Own-to-own and Contact-to-Contact Transfers never qualify; the
-    error names the failing condition."""
-    if source.type != WalletType.CONTACT.value:
-        raise TransactionRuleError(
-            "A Transfer may carry a Recurring Income link only when its "
-            "source is a Contact Wallet",
-            code="transaction.income_link_source",
-        )
-    if destination.type == WalletType.CONTACT.value:
-        raise TransactionRuleError(
-            "Transfers between two Contact Wallets never carry a recurring link",
-            code="transaction.contact_to_contact_link",
-        )
+def _wallets_of(session: Session, transaction: Transaction) -> tuple[Wallet, ...]:
+    """The Wallets a stored Transaction touches: the one of an Expense or
+    Income, or a Transfer's Source and Destination. Type and Wallets never
+    change on edit, so they are the pair the kind of its links follows
+    from (ADR-0027)."""
+    if transaction.type == TransactionType.TRANSFER.value:
+        return _transfer_leg_wallets(session, transaction)
+    wallet = session.get(Wallet, transaction.wallet_id)
+    assert wallet is not None  # never hard-deleted (ADR-0002)
+    return (wallet,)
 
 
 def _check_category_matches(session: Session, account_id: int, category_id: int, type: str) -> None:
@@ -272,12 +429,12 @@ def _check_create_rules(
     source_wallet_id: int | None,
     destination_wallet_id: int | None,
     category_id: int | None,
-    recurring_cost_id: int | None = None,
-    recurring_income_id: int | None = None,
 ) -> tuple[Wallet, ...]:
-    """Every CONTEXT.md rule a create must satisfy, without locking or
-    inserting. Returns the Wallets the create touches (the caller locks them
-    before writing). `create_transaction` and the import pipeline's preview
+    """Every CONTEXT.md rule a create must satisfy but the ones of its
+    Recurring links (`_resolve_links`, which needs the Wallets found here),
+    without locking or inserting. Returns the Wallets the create touches —
+    a Transfer's Source and Destination, in that order (the caller locks
+    them before writing). `create_transaction` and the import pipeline's preview
     judge a create through this one set of rules, so a typed Transaction and
     an imported row cannot drift (T13 follow-up). The freeze rule is checked
     here (lock-free) and again under the lock in `create_transaction`, which
@@ -311,28 +468,6 @@ def _check_create_rules(
             )
         for wallet in (source, destination):
             ensure_wallet_writable(wallet)
-        # The pair-and-direction rule (ADR-0027): a Transfer may carry a link
-        # only when its legs are exactly one own Wallet and one Contact
-        # Wallet, and the direction picks the kind — source = Contact Wallet
-        # links a Recurring Income, destination = Contact Wallet links a
-        # Recurring Cost. The two checks are mutually exclusive, so at most
-        # one link ever rides a Transfer.
-        if recurring_cost_id is not None:
-            _check_transfer_cost_link_legs(source, destination)
-            # Foreign or absent data is indistinguishable: owned_or_raise
-            # raises NotOwned, mapped to 403 by the HTTP layer (ADR-0003).
-            cost = owned_or_raise(
-                session, RecurringCost, account_id, recurring_cost_id
-            )
-            if cost.frozen:
-                raise _frozen_link_error(cost)
-        if recurring_income_id is not None:
-            _check_transfer_income_link_legs(source, destination)
-            income = owned_or_raise(
-                session, RecurringIncome, account_id, recurring_income_id
-            )
-            if income.frozen:
-                raise _frozen_link_error(income)
         return source, destination
     if wallet_id is None:
         raise TransactionRuleError(
@@ -360,32 +495,6 @@ def _check_create_rules(
         )
     if category_id is not None:
         _check_category_matches(session, account_id, category_id, type)
-    if recurring_cost_id is not None:
-        if type != TransactionType.EXPENSE.value:
-            raise TransactionRuleError(
-                "Only Expenses can be linked to a Recurring Cost",
-                code="transaction.cost_link_expense_only",
-            )
-        # Foreign or absent data is indistinguishable: owned_or_raise raises
-        # NotOwned, mapped to 403 by the HTTP layer (ADR-0003).
-        cost = owned_or_raise(
-            session, RecurringCost, account_id, recurring_cost_id
-        )
-        if cost.frozen:
-            raise _frozen_link_error(cost)
-    if recurring_income_id is not None:
-        if type != TransactionType.INCOME.value:
-            raise TransactionRuleError(
-                "Only Incomes can be linked to a Recurring Income",
-                code="transaction.income_link_income_only",
-            )
-        # Foreign or absent data is indistinguishable: owned_or_raise raises
-        # NotOwned, mapped to 403 by the HTTP layer (ADR-0003).
-        income = owned_or_raise(
-            session, RecurringIncome, account_id, recurring_income_id
-        )
-        if income.frozen:
-            raise _frozen_link_error(income)
     return (wallet,)
 
 
@@ -398,14 +507,12 @@ def validate_create(
     source_wallet_id: int | None = None,
     destination_wallet_id: int | None = None,
     category_id: int | None = None,
-    recurring_cost_id: int | None = None,
-    recurring_income_id: int | None = None,
 ) -> None:
     """Run every rule a create must satisfy, writing nothing. The import
     pipeline's preview validates rows through this so they are judged by the
     same rules as a typed Transaction; `create_transaction` runs the same
-    checks and then locks and inserts. Imports never pass a recurring link
-    (issues #57/#61: imported rows stay ordinary Transactions)."""
+    checks and then locks and inserts. Imports never carry a Recurring
+    link (ADR-0015: imported rows stay ordinary Transactions)."""
     _check_create_rules(
         session,
         account_id,
@@ -414,8 +521,6 @@ def validate_create(
         source_wallet_id=source_wallet_id,
         destination_wallet_id=destination_wallet_id,
         category_id=category_id,
-        recurring_cost_id=recurring_cost_id,
-        recurring_income_id=recurring_income_id,
     )
 
 
@@ -430,8 +535,7 @@ def create_transaction(
     source_wallet_id: int | None = None,
     destination_wallet_id: int | None = None,
     category_id: int | None = None,
-    recurring_cost_id: int | None = None,
-    recurring_income_id: int | None = None,
+    links: Iterable[LinkRequest | Mapping[str, Any]] | None = None,
     description: str | None = None,
     latitude: Decimal | None = None,
     longitude: Decimal | None = None,
@@ -450,24 +554,17 @@ def create_transaction(
         source_wallet_id=source_wallet_id,
         destination_wallet_id=destination_wallet_id,
         category_id=category_id,
-        recurring_cost_id=recurring_cost_id,
-        recurring_income_id=recurring_income_id,
     )
-    # The link pays the oldest Unpaid Occurrence at link time (issues #57
-    # and #61) — on a Transfer too, when its pair and direction qualify
-    # (ADR-0027). The pin is stored on the link — never recomputed by later
-    # edits — and the partial unique indexes on the links (definition,
-    # Occurrence date, one per kind) guard the "one payer per Occurrence"
-    # invariant against a concurrent double-link race.
-    link: RecurringLink | None = None
-    if recurring_cost_id is not None:
-        cost = session.get(RecurringCost, recurring_cost_id)
-        assert cost is not None  # _check_create_rules just validated ownership
-        link = _link_to(cost, _pin_for(session, cost))
-    elif recurring_income_id is not None:
-        income = session.get(RecurringIncome, recurring_income_id)
-        assert income is not None  # _check_create_rules just validated ownership
-        link = _link_to(income, _pin_for(session, income))
+    # Each link pays its definition's oldest Unpaid Occurrence at link time
+    # (ADR-0041) — on a Transfer too, when its pair and direction qualify
+    # (ADR-0027). The pins are stored on the links — never recomputed by
+    # later edits — and the partial unique indexes on the links
+    # (definition, Occurrence date, one per kind) guard the "one payer per
+    # Occurrence" invariant against a concurrent double-link race. A new
+    # Transaction has no link to keep: an entry naming a link id is refused.
+    _, new_links = _resolve_links(
+        session, account_id, link_requests(links), type=type, wallets=wallets
+    )
     # Lock the touched Wallets in ascending id order and enforce the freeze
     # rule under the lock, so the write serializes with a concurrent freeze
     # (whose Balance check must not see a stale sum).
@@ -502,10 +599,7 @@ def create_transaction(
             place_name=place_name,
             place_id=place_id,
         )
-    if link is not None:
-        # A qualifying Transfer carries its link and pin exactly like an
-        # Expense or Income does (ADR-0027).
-        transaction.links.append(link)
+    transaction.links.extend(new_links)
     session.add(transaction)
     if commit:
         # The import pipeline (T13) calls this with commit=False to insert many
@@ -549,70 +643,11 @@ def update_transaction(
                 session, account_id, category_id, transaction.type
             )
         transaction.category_id = category_id
-    if "recurring_cost_id" in changes:
-        recurring_cost_id = changes["recurring_cost_id"]
-        if transaction.type == TransactionType.TRANSFER.value:
-            # ADR-0027: a Transfer may carry the Recurring Cost link only
-            # when its pair qualifies — destination a Contact Wallet, source
-            # not. Unlinking is always allowed (the user unlinks in the same
-            # edit and it succeeds); a link-set on a pair that does not
-            # qualify is rejected, never silently severed. The legs are
-            # immutable on edit, so the stored legs are the pair the write
-            # leaves in place.
-            if recurring_cost_id is None:
-                # Unlinking frees the Occurrence; an income link, if the
-                # Transfer carries that one, is left alone.
-                _unlink(transaction, COST)
-            else:
-                source, destination = _transfer_leg_wallets(session, transaction)
-                _check_transfer_cost_link_legs(source, destination)
-                cost = owned_or_raise(
-                    session, RecurringCost, account_id, recurring_cost_id
-                )
-                _set_link(session, transaction, cost)
-        elif transaction.type != TransactionType.EXPENSE.value:
-            raise TransactionRuleError(
-                "Only Expenses can be linked to a Recurring Cost",
-                code="transaction.cost_link_expense_only",
-            )
-        elif recurring_cost_id is None:
-            # Unlinking frees the Occurrence: the link is removed.
-            _unlink(transaction, COST)
-        else:
-            cost = owned_or_raise(session, RecurringCost, account_id, recurring_cost_id)
-            _set_link(session, transaction, cost)
-    if "recurring_income_id" in changes:
-        recurring_income_id = changes["recurring_income_id"]
-        if transaction.type == TransactionType.TRANSFER.value:
-            # ADR-0027 mirror: a Transfer may carry the Recurring Income link
-            # only when its pair qualifies — source a Contact Wallet,
-            # destination not. Same edit contract as the cost link above:
-            # unlinking always succeeds, a link-set on a pair that does not
-            # qualify is rejected.
-            if recurring_income_id is None:
-                # Unlinking frees the Occurrence; a cost link is left
-                # alone, as in the cost branch above.
-                _unlink(transaction, INCOME)
-            else:
-                source, destination = _transfer_leg_wallets(session, transaction)
-                _check_transfer_income_link_legs(source, destination)
-                income = owned_or_raise(
-                    session, RecurringIncome, account_id, recurring_income_id
-                )
-                _set_link(session, transaction, income)
-        elif transaction.type != TransactionType.INCOME.value:
-            raise TransactionRuleError(
-                "Only Incomes can be linked to a Recurring Income",
-                code="transaction.income_link_income_only",
-            )
-        elif recurring_income_id is None:
-            # Unlinking frees the Occurrence: the link is removed.
-            _unlink(transaction, INCOME)
-        else:
-            income = owned_or_raise(
-                session, RecurringIncome, account_id, recurring_income_id
-            )
-            _set_link(session, transaction, income)
+    if "links" in changes:
+        # The complete list the Transaction should end with (ADR-0041);
+        # null is the empty list. Absent, the stored links are untouched:
+        # an edit of the date or the amount never moves a pin.
+        _set_links(session, account_id, transaction, link_requests(changes["links"]))
     if "amount" in changes:
         transaction.amount = changes["amount"]
     if "date" in changes:
@@ -672,9 +707,7 @@ def undo_transaction(
     source_wallet_id: int | None = None,
     destination_wallet_id: int | None = None,
     category_id: int | None = None,
-    recurring_cost_id: int | None = None,
-    recurring_income_id: int | None = None,
-    occurrence_date: str | None = None,
+    links: Sequence[Mapping[str, Any]] = (),
     description: str | None = None,
     latitude: Decimal | None = None,
     longitude: Decimal | None = None,
@@ -695,8 +728,8 @@ def undo_transaction(
     1. Validate ownership of referenced entities (Wallet, Category,
        Recurring Cost/Income).
     2. Check that the target id is not already taken.
-    3. If carrying a recurring pin, verify the pinned Occurrence is still
-       unpaid (not paid by another Transaction).
+    3. For each Recurring link it carried, verify the pinned Occurrence
+       is still unpaid (not paid by another Transaction).
     4. Lock the touched Wallets, re-insert with the original id via raw SQL,
        and re-sync the Postgres sequence so future auto_ids never collide.
 
@@ -719,7 +752,7 @@ def undo_transaction(
             )
         for w in (source, destination):
             ensure_wallet_writable(w)
-        wallet_ids = sorted([source.id, destination.id])
+        wallets: tuple[Wallet, ...] = (source, destination)
     else:
         if wallet_id is None:
             raise TransactionRuleError(
@@ -732,26 +765,32 @@ def undo_transaction(
             )
         wallet = owned_or_raise(session, Wallet, account_id, wallet_id)
         ensure_wallet_writable(wallet)
-        wallet_ids = [wallet.id]
+        wallets = (wallet,)
 
     if category_id is not None:
         owned_or_raise(session, Category, account_id, category_id)
 
-    # The original pin comes back exactly (ADR-0031): the pinned Occurrence
-    # must still be free on the definition's Timeline, or the undo fails
-    # with an explicit message rather than re-linking elsewhere.
-    linked: list[Definition] = []
-    if recurring_cost_id is not None:
-        linked.append(owned_or_raise(session, RecurringCost, account_id, recurring_cost_id))
-    if recurring_income_id is not None:
-        linked.append(
-            owned_or_raise(session, RecurringIncome, account_id, recurring_income_id)
+    # The original pins come back exactly (ADR-0031): each link is replayed
+    # as the client kept it — its kind, its definition, its Occurrence —
+    # and that Occurrence must still be free on the definition's Timeline,
+    # or the undo fails with an explicit message rather than re-linking
+    # elsewhere. The kind must be the one the Transaction carries.
+    replayed: list[tuple[Definition, DateObj | None]] = []
+    for entry in links:
+        kind = _KINDS[entry["kind"]]
+        if kind is not _fitting_kind(type, wallets):
+            raise _refuse_kind(kind, type, wallets)
+        definition = recurring_service.owned(
+            session, kind, account_id, entry["definition_id"]
         )
-    for definition in linked:
-        _check_pin_free(session, definition, occurrence_date, transaction_id)
+        pinned: str | None = entry.get("occurrence_date")
+        _check_pin_free(session, definition, pinned)
+        replayed.append(
+            (definition, DateObj.fromisoformat(pinned) if pinned else None)
+        )
 
     # Lock wallets in ascending id order
-    lock_wallets(session, *wallet_ids)
+    lock_wallets(session, *(w.id for w in wallets))
 
     # Check id not already taken
     if session.get(Transaction, transaction_id) is not None:
@@ -761,7 +800,6 @@ def undo_transaction(
 
     # Re-insert with explicit id via raw SQL
     rome_dt = from_rome_day(date)
-    occurrence_dt: DateObj | None = DateObj.fromisoformat(occurrence_date) if occurrence_date else None
 
     if type == TransactionType.TRANSFER.value:
         session.execute(
@@ -828,11 +866,11 @@ def undo_transaction(
             },
         )
 
-    # The links come back as new rows on the original pin (issue #164): a
-    # link has no identity a client holds, so only its definition and
-    # Occurrence are replayed. Flushed here so the re-read below finds them.
-    for definition in linked:
-        link = _link_to(definition, occurrence_dt)
+    # The links come back as new rows on the original pins (issue #164): a
+    # link's own id is not replayed, only its definition and Occurrence, in
+    # the order given. Flushed here so the re-read below finds them.
+    for definition, occurrence in replayed:
+        link = _link_to(definition, occurrence)
         link.transaction_id = transaction_id
         session.add(link)
     session.flush()

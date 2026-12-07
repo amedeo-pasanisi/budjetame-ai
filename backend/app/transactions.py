@@ -2,6 +2,7 @@ import base64
 import binascii
 import json
 from datetime import datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import Select, func, select
@@ -24,6 +25,7 @@ from app.models import (
 )
 from app.rule_errors import rule_violation
 from app.schemas import (
+    RecurringLinkOut,
     TransactionCreate,
     TransactionDeleteOut,
     TransactionOut,
@@ -64,6 +66,25 @@ def _owned_transaction_or_403(
         raise HTTPException(status_code=403, detail="Transaction not found") from None
 
 
+def _link_out(link: RecurringLink) -> RecurringLinkOut:
+    """The API view of one Recurring link (ADR-0041): exactly one of its
+    two definition columns is set, and says the kind."""
+    if link.recurring_cost_id is not None:
+        kind: Literal["cost", "income"] = "cost"
+        definition_id = link.recurring_cost_id
+    else:
+        assert link.recurring_income_id is not None
+        kind, definition_id = "income", link.recurring_income_id
+    return RecurringLinkOut(
+        id=link.id,
+        kind=kind,
+        definition_id=definition_id,
+        occurrence_date=(
+            link.occurrence_date.isoformat() if link.occurrence_date is not None else None
+        ),
+    )
+
+
 def _transaction_out(
     session: Session, account: Account, transaction: Transaction, *, warning: bool
 ) -> TransactionOut:
@@ -95,9 +116,6 @@ def _transaction_out(
         source_wallet_id = None
         destination_wallet_id = None
         category_id = transaction.category_id
-    # The wire still carries one link as three fields (issue #164 moved only
-    # the storage; the list of links is issue #165).
-    link = transaction.link
     return TransactionOut(
         id=transaction.id,
         type=TransactionType(transaction.type),
@@ -107,13 +125,7 @@ def _transaction_out(
         source_wallet_id=source_wallet_id,
         destination_wallet_id=destination_wallet_id,
         category_id=category_id,
-        recurring_cost_id=link.recurring_cost_id if link is not None else None,
-        recurring_income_id=link.recurring_income_id if link is not None else None,
-        occurrence_date=(
-            link.occurrence_date.isoformat()
-            if link is not None and link.occurrence_date is not None
-            else None
-        ),
+        links=[_link_out(link) for link in transaction.links],
         description=transaction.description,
         latitude=fmt_coord(transaction.latitude),
         longitude=fmt_coord(transaction.longitude),
@@ -492,8 +504,7 @@ def create_transaction(
             source_wallet_id=payload.source_wallet_id,
             destination_wallet_id=payload.destination_wallet_id,
             category_id=payload.category_id,
-            recurring_cost_id=payload.recurring_cost_id,
-            recurring_income_id=payload.recurring_income_id,
+            links=[entry.model_dump() for entry in payload.links],
             description=payload.description,
             latitude=payload.latitude,
             longitude=payload.longitude,
@@ -595,7 +606,7 @@ def undo_transaction(
     former Transaction row from its buffer) and sends it back here.
     The server re-inserts with the original id, re-syncs the Postgres
     sequence so future auto-generated ids never collide, and restores
-    the original recurring pin — failing with 422 when the pinned
+    the original recurring pins — failing with 422 when a pinned
     Occurrence was already paid by another Transaction.
 
     Foreign or missing referenced entities answer 403 (ADR-0003).
@@ -613,9 +624,7 @@ def undo_transaction(
             source_wallet_id=payload.source_wallet_id,
             destination_wallet_id=payload.destination_wallet_id,
             category_id=payload.category_id,
-            recurring_cost_id=payload.recurring_cost_id,
-            recurring_income_id=payload.recurring_income_id,
-            occurrence_date=payload.occurrence_date,
+            links=[entry.model_dump() for entry in payload.links],
             description=payload.description,
             latitude=payload.latitude,
             longitude=payload.longitude,

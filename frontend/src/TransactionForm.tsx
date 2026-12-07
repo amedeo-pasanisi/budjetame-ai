@@ -11,6 +11,7 @@ import {
   type Category,
   type RecurringCost,
   type RecurringIncome,
+  type RecurringLinkInput,
   type SharedExpenseResult,
   type Transaction,
   type TransactionInput,
@@ -19,14 +20,14 @@ import {
 import { SharedExpenseForm } from './SharedExpenseForm'
 import {
   CategoryField,
-  RecurringCostField,
-  RecurringIncomeField,
+  RecurringLinksField,
   SplitSwitch,
   TransferBalancePreview,
   TransferWalletFields,
   TypeSelector,
   WalletBalancePreview,
   WalletField,
+  type LinkRow,
   type TransactionFormType,
   type WalletTarget,
 } from './transactionFields'
@@ -46,10 +47,11 @@ import {
 import { NON_CONTACT_WALLET_TYPES, todayInRome } from './transactions'
 import { FieldError } from './FieldError'
 import { fieldErrorProps, parseAmount, type FieldErrors } from './validation'
+import { ruleErrorMessage } from './ruleErrors'
 
 /** The fields the form can start from: the Transaction's own, minus what
- * the server assigns (id, pin, warning, timestamp). */
-type InitialField = Exclude<keyof Transaction, 'id' | 'occurrence_date' | 'warning' | 'created_at'>
+ * the server assigns (id, warning, timestamp). */
+type InitialField = Exclude<keyof Transaction, 'id' | 'warning' | 'created_at'>
 
 /** The partial initial values the form starts from when it is neither
  * empty nor editing (issue #124, ADR-0036): the Transaction's field names,
@@ -60,10 +62,42 @@ type InitialField = Exclude<keyof Transaction, 'id' | 'occurrence_date' | 'warni
  * reveals the Field Error on it, and takes the create form's default where
  * it cannot: a missing type is an Expense, and a Wallet the pickers cannot
  * offer — missing, frozen (ADR-0002) or unknown — gives way to the first
- * active one, the way a new Transaction starts. */
+ * active one, the way a new Transaction starts.
+ *
+ * Recurring links (ADR-0041): a Transaction's `links` seed one new row
+ * each — its definitions, never its pins: the Save pays what is oldest
+ * then. A Draft Transaction still names at most one definition, in
+ * `recurring_cost_id` or `recurring_income_id` (issue #167 gives it a
+ * list): the one of the kind the form opens with seeds one row. */
 export type TransactionInitialValues = {
   [K in InitialField]?: Transaction[K] | null
+} & {
+  recurring_cost_id?: number | null
+  recurring_income_id?: number | null
 }
+
+/** The kind of Recurring definition a Transaction's links name (ADR-0027,
+ * ADR-0041), picked by its type and, for a Transfer, its direction: money
+ * going out pays Recurring Costs, money coming in Recurring Incomes. Null
+ * for a Transfer that is not between one own Wallet and one Contact
+ * Wallet: it carries no link. */
+function linkKindOf(
+  type: TransactionFormType,
+  source: Wallet | undefined,
+  destination: Wallet | undefined,
+): 'cost' | 'income' | null {
+  if (type === 'expense') return 'cost'
+  if (type === 'income') return 'income'
+  const sourceIsContact = source?.type === 'contact'
+  const destinationIsContact = destination?.type === 'contact'
+  if (source === undefined || destination === undefined) return null
+  if (sourceIsContact === destinationIsContact) return null
+  return destinationIsContact ? 'cost' : 'income'
+}
+
+/** The rules a link can be refused for (ADR-0041): the form says them
+ * under the link rows rather than in the banner. */
+const LINK_RULE = /^transaction\.(frozen_recurring_|link_|cost_link_|income_link_|contact_to_contact_link|occurrence_paid)/
 
 type TransactionFormProps = {
   wallets: Wallet[]
@@ -256,7 +290,8 @@ export function TransactionForm({
   onAddRecurringIncome,
   recurringIncomeToSelect,
 }: TransactionFormProps) {
-  const { formatMessage } = useIntl()
+  const intl = useIntl()
+  const { formatMessage } = intl
   // Shared Expense (issue #153, ADR-0040) is an Expense's "Split with
   // others" switch, for a new Transaction entered from nothing. Turning it
   // on swaps this form's fields for the Shared Expense form's; the amount,
@@ -367,40 +402,70 @@ export function TransactionForm({
       setWalletId(walletToSelect.id)
     }
   }, [walletToSelect])
-  // The optional Recurring Cost link (issue #57, ADR-0027): an Expense —
-  // or a Transfer to a Contact Wallet — pins one cost, paying its oldest
-  // Unpaid Occurrence. Seeded from what the form starts from — the
-  // Transaction being edited, so an untouched link is never re-sent (and
-  // never re-pinned), or the initial values (issue #124).
-  const [recurringCostId, setRecurringCostId] = useState<number | null>(
-    seed?.recurring_cost_id ?? null,
+  // The Recurring links (ADR-0041, issue #165), as rows: a saved link of
+  // the edited Transaction is a row locked on its definition, kept by its
+  // id — so an untouched link is never re-pinned — and a picked definition
+  // is a row the Save turns into a new link. An empty row is the field at
+  // rest, like the single select it replaces; it is never sent.
+  const nextRowKey = useRef(0)
+  const newRow = (definitionId: number | null = null): LinkRow => ({
+    key: nextRowKey.current++,
+    linkId: null,
+    definitionId,
+    occurrenceDate: null,
+  })
+  const initialLinkKind = linkKindOf(
+    formTypeOf(seed?.type),
+    wallets.find((w) => w.id === initialWalletIds.source),
+    wallets.find((w) => w.id === initialWalletIds.destination),
   )
-  // Inline entity creation (ADR-0013): when the screen's inner Recurring
-  // Cost modal saves, it reports the new definition's id here so this field
-  // selects it — which per the linking contract immediately pays the new
-  // cost's oldest Unpaid Occurrence (due today for a fresh definition with
-  // no start date), the helper naming it. The only field that changes, the
-  // rest of the draft stays.
-  useEffect(() => {
-    if (recurringCostToSelect !== null) {
-      setRecurringCostId(recurringCostToSelect)
+  const [linkRows, setLinkRows] = useState<LinkRow[]>(() => {
+    if (editing !== null) {
+      const saved = editing.links.map((link) => ({
+        key: nextRowKey.current++,
+        linkId: link.id,
+        definitionId: link.definition_id,
+        occurrenceDate: link.occurrence_date,
+      }))
+      return saved.length > 0 ? saved : [newRow()]
     }
-  }, [recurringCostToSelect])
-  // The optional Recurring Income link (issue #61, ADR-0027), mirroring
-  // the cost link: an Income — or a Transfer from a Contact Wallet — pins
-  // one Recurring Income, paying its oldest Unpaid Occurrence. Same
-  // seeding contract.
-  const [recurringIncomeId, setRecurringIncomeId] = useState<number | null>(
-    seed?.recurring_income_id ?? null,
-  )
-  // The Recurring Income field's inline creation, the mirror of the cost
-  // one above: the new definition's id arrives from the screen and takes
-  // the field, paying its oldest Unpaid Occurrence.
-  useEffect(() => {
-    if (recurringIncomeToSelect !== null) {
-      setRecurringIncomeId(recurringIncomeToSelect)
+    const seeded = (initialValues?.links ?? [])
+      .filter((link) => link.kind === initialLinkKind)
+      .map((link) => link.definition_id)
+    const single =
+      initialLinkKind === 'cost'
+        ? initialValues?.recurring_cost_id
+        : initialLinkKind === 'income'
+          ? initialValues?.recurring_income_id
+          : null
+    if (seeded.length === 0 && single !== null && single !== undefined) {
+      seeded.push(single)
     }
-  }, [recurringIncomeToSelect])
+    return seeded.length > 0 ? seeded.map((id) => newRow(id)) : [newRow()]
+  })
+  // Inline entity creation (ADR-0013): a row's sentinel opens the screen's
+  // create modal for the kind, and the new definition the screen reports
+  // back lands in that row — or, if it is gone, in the first empty one —
+  // which per the linking contract pays the new definition's oldest Unpaid
+  // Occurrence. The only field that changes, the rest of the draft stays.
+  const rowAwaitingDefinition = useRef<number | null>(null)
+  const definitionToSelect = recurringCostToSelect ?? recurringIncomeToSelect
+  useEffect(() => {
+    if (definitionToSelect === null) return
+    setLinkRows((rows) => {
+      const target =
+        rows.find((row) => row.key === rowAwaitingDefinition.current && row.linkId === null) ??
+        rows.find((row) => row.linkId === null && row.definitionId === null)
+      if (target === undefined) {
+        return [...rows, newRow(definitionToSelect)]
+      }
+      return rows.map((row) =>
+        row === target ? { ...row, definitionId: definitionToSelect } : row,
+      )
+    })
+    rowAwaitingDefinition.current = null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- newRow only reads a ref
+  }, [definitionToSelect])
   const [description, setDescription] = useState(seed?.description ?? '')
   const descriptionField = useRef<HTMLTextAreaElement | null>(null)
   // Auto-grow (issue #53): rows follow the explicit line count so the field
@@ -453,50 +518,23 @@ export function TransactionForm({
   const fixedByMirror = mirrored || mirrorOwnLeg !== null
   const isTransfer = type === 'transfer'
 
-  // The Occurrence the picker says the link will pay (issue #57): for a new
-  // link it is the selected cost's oldest Unpaid Occurrence (from the API);
-  // for the very link already on the edited Transaction it is the stored
-  // pin — the assignment was made at link time and must never be reassigned
-  // by a later edit, so the list's fresher "next unpaid" is not shown.
-  const selectedCost = recurringCosts.find((cost) => cost.id === recurringCostId)
-  const payingOccurrenceDate =
-    selectedCost === undefined
-      ? null
-      : isEditing && editing !== null && recurringCostId === editing.recurring_cost_id
-        ? editing.occurrence_date
-        : selectedCost.next_unpaid_occurrence_date
-
-  // The same read on the income side (issue #61): the stored pin while the
-  // form is editing the very link already on the Transaction, the freshest
-  // "next unpaid" from the API for any new or switched link.
-  const selectedIncome = recurringIncomes.find(
-    (income) => income.id === recurringIncomeId,
-  )
-  const payingIncomeOccurrenceDate =
-    selectedIncome === undefined
-      ? null
-      : isEditing &&
-          editing !== null &&
-          recurringIncomeId === editing.recurring_income_id
-        ? editing.occurrence_date
-        : selectedIncome.next_unpaid_occurrence_date
-
   const sourceWallet = wallets.find((w) => w.id === sourceWalletId)
   const destinationWallet = wallets.find((w) => w.id === destinationWalletId)
-  const sourceIsContact = sourceWallet?.type === 'contact'
-  const destinationIsContact = destinationWallet?.type === 'contact'
-  // ADR-0027: a Transfer may carry the matching-direction recurring link
-  // only when its legs are exactly one own Wallet and one Contact Wallet —
-  // money in from a Contact Wallet (source = Contact) offers Recurring
-  // Incomes, money out to a Contact Wallet (destination = Contact) offers
-  // Recurring Costs. Own↔own, Contact↔Contact, and a missing leg never
-  // qualify. The pickers below render exactly when their side qualifies,
-  // and the payload sends null for a side that does not, so a stale draft
-  // can never ride along to the API.
-  const transferCostQualifies =
-    isTransfer && destinationIsContact && !sourceIsContact
-  const transferIncomeQualifies =
-    isTransfer && sourceIsContact && !destinationIsContact
+  // The kind of the links (ADR-0027/0041): the field below renders the
+  // rows of that kind, and none for a Transfer that carries no link. Type
+  // and Wallets are fixed while editing, so the kind only changes on a new
+  // Transaction: its rows were picked for the other kind and are cleared,
+  // so a link of the wrong kind never reaches the API.
+  const linkKind = linkKindOf(type, sourceWallet, destinationWallet)
+  const previousLinkKind = useRef(initialLinkKind)
+  useEffect(() => {
+    if (previousLinkKind.current === linkKind) return
+    previousLinkKind.current = linkKind
+    if (!isEditing) {
+      setLinkRows([newRow()])
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- newRow only reads a ref
+  }, [linkKind, isEditing])
   const selectedWallet = wallets.find((w) => w.id === walletId)
   // The tolerant Amount Input parser (ADR-0029) is the only amount reader
   // here — Number.parseFloat would read a typed "1.000,45" as 1. The
@@ -586,6 +624,19 @@ export function TransactionForm({
       // "1000.45" — the backend's Decimal would reject the comma or the
       // groups.
       const canonicalAmount = amountValue.toFixed(2)
+      // The complete list the Transaction should end with (ADR-0041): a
+      // saved link by its id — its pin is kept — a picked definition as a
+      // new link, in row order. Empty rows are not links.
+      const links: RecurringLinkInput[] =
+        linkKind === null
+          ? []
+          : linkRows.flatMap((row): RecurringLinkInput[] =>
+              row.linkId !== null
+                ? [{ linkId: row.linkId }]
+                : row.definitionId !== null
+                  ? [{ definitionId: row.definitionId }]
+                  : [],
+            )
       const input: TransactionInput = isTransfer
         ? {
             type: 'transfer',
@@ -593,11 +644,7 @@ export function TransactionForm({
             date,
             sourceWalletId: sourceWalletId as number,
             destinationWalletId: destinationWalletId as number,
-            // The matching-direction link rides only a qualifying pair
-            // (ADR-0027): the other side is sent null, so a draft picked
-            // for a pair that no longer qualifies never reaches the API.
-            recurringCostId: transferCostQualifies ? recurringCostId : null,
-            recurringIncomeId: transferIncomeQualifies ? recurringIncomeId : null,
+            links,
             description,
             ...latLngToWire(finalLocation),
             ...placeToWire(place),
@@ -608,8 +655,7 @@ export function TransactionForm({
             date,
             walletId: walletId as number,
             categoryId,
-            recurringCostId: type === 'expense' ? recurringCostId : null,
-            recurringIncomeId: type === 'income' ? recurringIncomeId : null,
+            links,
             description,
             ...latLngToWire(finalLocation),
             ...placeToWire(place),
@@ -626,17 +672,13 @@ export function TransactionForm({
               date,
               description,
               ...(isTransfer ? {} : { categoryId }),
-              // The link rides the PATCH only when it changed: absent means
-              // "keep the stored pin" — a date-only edit must never
-              // reassign the paid Occurrence (issue #57).
-              ...(recurringCostId !== (editing.recurring_cost_id ?? null)
-                ? { recurringCostId }
-                : {}),
-              // The Recurring Income link follows the same contract (issue
-              // #61): only a changed link is sent, so an untouched pin is
-              // never re-pinned.
-              ...(recurringIncomeId !== (editing.recurring_income_id ?? null)
-                ? { recurringIncomeId }
+              // The links ride the PATCH only when the list changed — a
+              // new link, or a saved one removed: absent means "keep the
+              // stored links and their pins", so a date-only edit never
+              // moves a paid Occurrence (ADR-0041).
+              ...(links.some((link) => 'definitionId' in link) ||
+              links.length !== editing.links.length
+                ? { links }
                 : {}),
               ...latLngToWire(location),
               // The Place follows the location: values set it, null clears it
@@ -646,6 +688,15 @@ export function TransactionForm({
           : await createTransaction(token, input)
       onSaved(saved)
     } catch (err) {
+      // A link the server refuses (ADR-0041) is said at the link rows, in
+      // the user's Language (ADR-0029); nothing was saved in part.
+      const code = (err as { code?: unknown } | null)?.code
+      if (typeof code === 'string' && LINK_RULE.test(code)) {
+        setErrors({
+          links: ruleErrorMessage(intl, err, formatMessage({ id: 'txForm.links.refused' })),
+        })
+        return
+      }
       setError(
         err instanceof ApiError
           ? apiErrorMessage(
@@ -854,48 +905,36 @@ export function TransactionForm({
         />
       )}
 
-      {!isTransfer && type === 'expense' && (
-        <RecurringCostField
-          costs={recurringCosts}
-          value={recurringCostId}
-          occurrenceDate={payingOccurrenceDate}
-          onChange={setRecurringCostId}
-          onAdd={onAddRecurringCost}
-        />
-      )}
-
-      {!isTransfer && type === 'income' && (
-        <RecurringIncomeField
-          incomes={recurringIncomes}
-          value={recurringIncomeId}
-          occurrenceDate={payingIncomeOccurrenceDate}
-          onChange={setRecurringIncomeId}
-          onAdd={onAddRecurringIncome}
-        />
-      )}
-
-      {/* ADR-0027: the same pickers ride a Transfer whose pair qualifies —
-      money out to a Contact Wallet pays a Recurring Cost, money in from a
-      Contact Wallet receives a Recurring Income — mirroring the
-      Expense/Income fields: None unlinks, the sentinel creates inline, the
-      helper names the Occurrence the link pays. */}
-      {isTransfer && transferCostQualifies && (
-        <RecurringCostField
-          costs={recurringCosts}
-          value={recurringCostId}
-          occurrenceDate={payingOccurrenceDate}
-          onChange={setRecurringCostId}
-          onAdd={onAddRecurringCost}
-        />
-      )}
-
-      {isTransfer && transferIncomeQualifies && (
-        <RecurringIncomeField
-          incomes={recurringIncomes}
-          value={recurringIncomeId}
-          occurrenceDate={payingIncomeOccurrenceDate}
-          onChange={setRecurringIncomeId}
-          onAdd={onAddRecurringIncome}
+      {/* The Recurring links (ADR-0041): an Expense's and an Income's
+      rows, and a Transfer's while its pair qualifies (ADR-0027) — money
+      out to a Contact Wallet pays Recurring Costs, money in from one
+      receives Recurring Incomes. */}
+      {linkKind !== null && (
+        <RecurringLinksField
+          kind={linkKind}
+          definitions={linkKind === 'cost' ? recurringCosts : recurringIncomes}
+          rows={linkRows}
+          onPick={(key, definitionId) =>
+            setLinkRows((rows) =>
+              rows.map((row) => (row.key === key ? { ...row, definitionId } : row)),
+            )
+          }
+          onRemove={(key) =>
+            setLinkRows((rows) => {
+              const left = rows.filter((row) => row.key !== key)
+              return left.length > 0 ? left : [newRow()]
+            })
+          }
+          onAddRow={() => setLinkRows((rows) => [...rows, newRow()])}
+          onAddDefinition={(key) => {
+            rowAwaitingDefinition.current = key
+            if (linkKind === 'cost') {
+              onAddRecurringCost()
+            } else {
+              onAddRecurringIncome()
+            }
+          }}
+          errors={errors}
         />
       )}
 

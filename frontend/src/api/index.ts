@@ -55,6 +55,8 @@ export {
 } from './categories'
 
 export {
+  type RecurringLink,
+  type RecurringLinkInput,
   type Transaction,
   type TransactionFilters,
   type TransactionInput,

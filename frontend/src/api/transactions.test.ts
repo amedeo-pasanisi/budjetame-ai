@@ -134,8 +134,7 @@ describe('createTransaction', () => {
       date: '2026-08-01',
       walletId: 1,
       categoryId: null,
-      recurringCostId: null,
-      recurringIncomeId: null,
+      links: [],
       description: '',
       latitude: '41.9028',
       longitude: '12.4964',
@@ -209,5 +208,97 @@ describe('undoTransaction', () => {
     const body = await undoBody({ mirror_role: 'origin', mirror_state: 'approved' })
     expect(body).not.toHaveProperty('mirror_role')
     expect(body).not.toHaveProperty('mirror_state')
+  })
+})
+
+// --- Several Recurring links (ADR-0041, issue #165) -------------------
+
+describe('Recurring links on the wire (issue #165)', () => {
+  const input = {
+    type: 'expense' as const,
+    amount: '200.00',
+    date: '2026-08-01',
+    walletId: 1,
+    categoryId: null,
+    description: '',
+    latitude: null,
+    longitude: null,
+    place_name: null,
+    place_id: null,
+  }
+
+  it('a create sends its links in order, each naming a definition', async () => {
+    requestMock.mockResolvedValue(jsonResponse(transaction))
+
+    await createTransaction('token', {
+      ...input,
+      links: [{ definitionId: 11 }, { definitionId: 12 }, { definitionId: 11 }],
+    })
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/transactions',
+      expect.objectContaining({
+        json: expect.objectContaining({
+          links: [{ definition_id: 11 }, { definition_id: 12 }, { definition_id: 11 }],
+        }),
+      }),
+    )
+  })
+
+  it('a Transfer sends its links too', async () => {
+    requestMock.mockResolvedValue(jsonResponse(transaction))
+
+    await createTransaction('token', {
+      type: 'transfer',
+      amount: '200.00',
+      date: '2026-08-01',
+      sourceWalletId: 3,
+      destinationWalletId: 1,
+      links: [{ definitionId: 11 }],
+      description: '',
+      latitude: null,
+      longitude: null,
+      place_name: null,
+      place_id: null,
+    })
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/transactions',
+      expect.objectContaining({
+        json: expect.objectContaining({ links: [{ definition_id: 11 }] }),
+      }),
+    )
+  })
+
+  it('an edit names kept links by id and new ones by definition, or leaves the list out', async () => {
+    requestMock.mockResolvedValue(jsonResponse(transaction))
+
+    await updateTransaction('token', 7, {
+      amount: '4.50',
+      date: '2026-08-01',
+      description: '',
+      links: [{ linkId: 91 }, { definitionId: 12 }],
+    })
+    await updateTransaction('token', 7, { amount: '4.50', date: '2026-08-02', description: '' })
+
+    expect(requestMock.mock.calls[0][1]?.json).toMatchObject({
+      links: [{ link_id: 91 }, { definition_id: 12 }],
+    })
+    expect(requestMock.mock.calls[1][1]?.json).not.toHaveProperty('links')
+  })
+
+  it('an Undo sends every link back as it was kept', async () => {
+    const links = [
+      { id: 91, kind: 'cost' as const, definition_id: 11, occurrence_date: '2026-08-01' },
+      { id: 92, kind: 'cost' as const, definition_id: 12, occurrence_date: '2026-08-01' },
+    ]
+    requestMock.mockResolvedValue(jsonResponse({ ...transaction, links }))
+
+    await undoTransaction('token', { ...transaction, links } as unknown as Transaction)
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/transactions/undo',
+      expect.objectContaining({ json: expect.objectContaining({ id: transaction.id, links }) }),
+    )
   })
 })

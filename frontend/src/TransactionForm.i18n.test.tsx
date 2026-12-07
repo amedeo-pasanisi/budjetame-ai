@@ -6,7 +6,7 @@ import { fireEvent, screen } from '@testing-library/react'
 
 import { TransactionForm } from './TransactionForm'
 import { renderWithIntl } from './test/renderWithIntl'
-import type { Category, Transaction, Wallet } from './api'
+import type { Category, RecurringCost, Transaction, Wallet } from './api'
 
 vi.mock('./api', () => ({
   TOKEN_KEY: 'budjetame.token',
@@ -47,24 +47,26 @@ const base: Transaction = {
   source_wallet_id: null,
   destination_wallet_id: null,
   category_id: 1,
-  recurring_cost_id: null,
-  recurring_income_id: null,
+  links: [],
   description: null,
   latitude: null,
   longitude: null,
   place_name: null,
   place_id: null,
-  occurrence_date: null,
   warning: false,
   created_at: createdAt,
 }
 
-function renderForm(locale: string, editing: Transaction | null = null) {
+function renderForm(
+  locale: string,
+  editing: Transaction | null = null,
+  recurringCosts: RecurringCost[] = [],
+) {
   return renderWithIntl(
     <TransactionForm
       wallets={wallets}
       categories={categories}
-      recurringCosts={[]}
+      recurringCosts={recurringCosts}
       recurringIncomes={[]}
       editing={editing}
       onSaved={vi.fn()}
@@ -132,5 +134,52 @@ describe('TransactionForm i18n (issue #117)', () => {
 
     expect(screen.getByText('New transaction')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save transaction' })).toBeInTheDocument()
+  })
+})
+
+// --- Several Recurring links (ADR-0041, issue #165) -------------------
+
+describe('TransactionForm link rows in Italian (issue #165)', () => {
+  const rent: RecurringCost = {
+    id: 1,
+    name: 'Affitto',
+    amount: '850.00',
+    interval_value: 1,
+    interval_unit: 'months',
+    start_date: '2030-03-01',
+    next_due_date: '2030-03-01',
+    next_unpaid_occurrence_date: '2030-03-01',
+    backlog_count: 0,
+    freeze_date: null,
+    frozen: false,
+    created_at: '2026-08-01T10:00:00Z',
+  }
+
+  it('says the row actions and a refused link in Italian', async () => {
+    createTransactionMock.mockRejectedValue(
+      Object.assign(new Error('A frozen recurring cost cannot accept new links'), {
+        status: 422,
+        code: 'transaction.frozen_recurring_cost',
+      }),
+    )
+    renderForm('it', null, [rent])
+
+    fireEvent.change(screen.getByLabelText('Importo (€)'), { target: { value: '200' } })
+    fireEvent.change(screen.getByLabelText('Uscita ricorrente'), { target: { value: '1' } })
+    expect(screen.getByText("Paga l'occorrenza del 2030-03-01.")).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Rimuovi Uscita ricorrente' }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole('button', { name: "＋ Aggiungi un'altra uscita ricorrente" }),
+    )
+    expect(screen.getByLabelText('Uscita ricorrente 2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Salva transazione' }))
+
+    expect(
+      await screen.findByText(
+        "Un'uscita ricorrente congelata non può essere pagata da una nuova transazione.",
+      ),
+    ).toBeInTheDocument()
   })
 })

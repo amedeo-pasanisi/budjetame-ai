@@ -347,6 +347,59 @@ def _valid_rome_day(value: str) -> str:
     return value
 
 
+class RecurringLinkWrite(BaseModel):
+    """One entry of the list of Recurring links a Transaction write wants
+    the Transaction to end with (ADR-0041, issue #165). Exactly one of the
+    two: `link_id` names a link the Transaction already has — it keeps the
+    Occurrence it pays — and `definition_id` asks for a new link to that
+    Recurring Cost or Recurring Income, which pays its oldest Unpaid,
+    un-Skipped Occurrence. The kind is never sent: it follows from the
+    Transaction's type and, for a Transfer, its direction (ADR-0027)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    link_id: int | None = None
+    definition_id: int | None = None
+
+    @model_validator(mode="after")
+    def _names_one_thing(self) -> "RecurringLinkWrite":
+        if (self.link_id is None) == (self.definition_id is None):
+            raise ValueError("a link entry names either link_id or definition_id")
+        return self
+
+
+class RecurringLinkOut(BaseModel):
+    """One Recurring link of a Transaction (ADR-0041): its own `id` — what
+    a later write names to keep it — the `kind` of the definition, the
+    `definition_id` (a Recurring Cost's or a Recurring Income's, by the
+    kind) and `occurrence_date`, the Occurrence (its own date) the link
+    paid at link time — stored, never recomputed."""
+
+    id: int
+    kind: Literal["cost", "income"]
+    definition_id: int
+    occurrence_date: str | None
+
+
+class RecurringLinkUndo(BaseModel):
+    """A link of a deleted Transaction as the client kept it — a
+    `RecurringLinkOut` sent back (ADR-0031): the same definition on the
+    same Occurrence comes back. The link's former `id` is accepted and
+    ignored: the restored link is a new row."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: int | None = None
+    kind: Literal["cost", "income"]
+    definition_id: int
+    occurrence_date: str | None = None
+
+    @field_validator("occurrence_date")
+    @classmethod
+    def _occurrence_date_is_a_rome_day(cls, value: str | None) -> str | None:
+        return None if value is None else _valid_rome_day(value)
+
+
 class TransactionCreate(BaseModel):
     """Record an Expense, Income, or Transfer. Date is the calendar day in
     Europe/Rome ("YYYY-MM-DD"); the backend stores it as a UTC timestamp.
@@ -354,18 +407,14 @@ class TransactionCreate(BaseModel):
     Transfer uses `source_wallet_id` and `destination_wallet_id` instead and
     never carries a Category (spec decision #6). `place_name`/`place_id` are
     the optional Place reference, carried alongside the coordinates (ADR-0005).
-    `recurring_cost_id` is the optional Recurring Cost link (issue #57): an
-    Expense — or a Transfer whose destination is a Contact Wallet (ADR-0027)
-    — may carry it; the link pays the cost's oldest Unpaid Occurrence at
-    link time, pinned on the row. A Transfer's pair-and-direction rule is
-    enforced in the service, which can see the Wallet types the schema
-    cannot; the schema only rejects the kind-lock an Expense or Income
-    violates.
-    `recurring_income_id` is the optional Recurring Income link (issue #61):
-    an Income — or a Transfer whose source is a Contact Wallet (ADR-0027) —
-    may carry it; the link pays the income's oldest Unpaid Occurrence at
-    link time, pinned on the row. A Transaction is one type, so the two
-    links can never coexist: at most one link per Transaction."""
+    `links` is the ordered list of Recurring links the Transaction pays
+    (ADR-0041, issue #165): each entry names a definition of the kind the
+    Transaction carries — a Recurring Cost for an Expense or a Transfer to
+    a Contact Wallet, a Recurring Income for an Income or a Transfer from
+    one (ADR-0027) — and pays its oldest Unpaid Occurrence at link time, in
+    list order; the same definition twice pays its next two. Empty or
+    omitted is no links. The rules live in the service, which can see the
+    Wallet types and the definitions the schema cannot."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -376,8 +425,7 @@ class TransactionCreate(BaseModel):
     source_wallet_id: int | None = None
     destination_wallet_id: int | None = None
     category_id: int | None = None
-    recurring_cost_id: int | None = None
-    recurring_income_id: int | None = None
+    links: list[RecurringLinkWrite] = Field(default_factory=list)
     description: str | None = Field(default=None, max_length=500)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90)
     longitude: Decimal | None = Field(default=None, ge=-180, le=180)
@@ -407,11 +455,6 @@ class TransactionCreate(BaseModel):
                     "Transfers use source and destination Wallets and never "
                     "carry a Category"
                 )
-            # The recurring links are NOT rejected here: a Transfer whose
-            # legs are one own Wallet and one Contact Wallet may carry the
-            # matching-direction one (ADR-0027), and only the service can
-            # see the Wallet types. The pair-and-direction rule lives in the
-            # service's `_check_create_rules`.
             if self.source_wallet_id is None or self.destination_wallet_id is None:
                 raise ValueError("Transfers need source and destination Wallets")
         else:
@@ -421,10 +464,6 @@ class TransactionCreate(BaseModel):
                 raise ValueError(
                     "source and destination Wallets are only for Transfers"
                 )
-            if self.type == "income" and self.recurring_cost_id is not None:
-                raise ValueError("Only Expenses can be linked to a Recurring Cost")
-            if self.type == "expense" and self.recurring_income_id is not None:
-                raise ValueError("Only Incomes can be linked to a Recurring Income")
         return self
 
 
@@ -434,25 +473,22 @@ class TransactionUpdate(BaseModel):
     field absent is untouched. Transfers never carry a Category — the service
     rejects a `category_id` on them. A `place_name`/`place_id` present in the
     payload replaces the Place reference; null clears it (ADR-0005).
-    `recurring_cost_id` follows the same contract (issue #57): present with a
-    value, it links (or relinks) the Expense, paying the cost's oldest Unpaid
-    Occurrence at that moment; present as null, it unlinks, freeing the
-    Occurrence; absent, the stored pin is untouched — a date edit never
-    reassigns it. The service rejects it on Income; on a Transfer it applies
-    the pair-and-direction rule (ADR-0027) — allowed only toward a Contact
-    Wallet, unlinking always allowed.
-    `recurring_income_id` mirrors it (issue #61): the same contract on
-    Incomes only — the service rejects it on Expense; on a Transfer it
-    applies the pair-and-direction rule (ADR-0027) — allowed only from a
-    Contact Wallet, unlinking always allowed."""
+    `links` is the complete ordered list of Recurring links the Transaction
+    should end with (ADR-0041, issue #165): an entry naming a `link_id`
+    keeps that link and its pin, an entry naming a `definition_id` adds a
+    link that pays the definition's oldest Unpaid Occurrence at that
+    moment, and a link the list leaves out is removed, freeing its
+    Occurrence — before the new ones resolve. Present as an empty list (or
+    null) it removes every link; absent, the stored links are untouched — a
+    date edit never moves a pin. One entry that cannot be made refuses the
+    whole edit."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     amount: Decimal | None = Field(default=None, gt=0, le=_MAX_AMOUNT)
     date: str | None = None
     category_id: int | None = None
-    recurring_cost_id: int | None = None
-    recurring_income_id: int | None = None
+    links: list[RecurringLinkWrite] | None = None
     description: str | None = Field(default=None, max_length=500)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90)
     longitude: Decimal | None = Field(default=None, ge=-180, le=180)
@@ -751,11 +787,8 @@ class TransactionOut(BaseModel):
     negative); `date` is the calendar day in Europe/Rome. Expense/Income fill
     `wallet_id`; a Transfer fills `source_wallet_id` and `destination_wallet_id`.
     `place_name`/`place_id` are the optional Place reference (ADR-0005).
-    `recurring_cost_id` is the optional Recurring Cost link (issue #57);
-    `recurring_income_id` is the optional Recurring Income link (issue #61);
-    `occurrence_date` is the Occurrence (its own date) the link paid at link
-    time — stored, never recomputed. All three are null when the Transaction
-    carries no link. `is_share` is true on a Transfer the Shared Expense
+    `links` are the Recurring links it carries, in order (ADR-0041): empty
+    when it carries no link. `is_share` is true on a Transfer the Shared Expense
     form wrote (issue #153, ADR-0040): no screen shows it — a client only
     keeps it to send it back on Undo."""
 
@@ -767,9 +800,7 @@ class TransactionOut(BaseModel):
     source_wallet_id: int | None
     destination_wallet_id: int | None
     category_id: int | None
-    recurring_cost_id: int | None
-    recurring_income_id: int | None
-    occurrence_date: str | None
+    links: list[RecurringLinkOut]
     description: str | None
     latitude: str | None
     longitude: str | None
@@ -1079,10 +1110,11 @@ class TransactionUndoRequest(BaseModel):
     the Postgres sequence so future auto-generated ids never collide.
 
     `place_name`/`place_id` follow the same contract as TransactionCreate.
-    `occurrence_date` is the original Occurrence pin, restored exactly so
-    the undo of a linked Transaction pays the same Occurrence the original
-    paid — and fails with a specific message when that Occurrence was
-    already paid by another Transaction in the window. `is_share` is the
+    `links` are the Transaction's Recurring links as it carried them
+    (ADR-0041), each with its original Occurrence pin, restored exactly so
+    the undo of a linked Transaction pays the same Occurrences the original
+    paid — and fails with a specific message when one of them was already
+    paid by another Transaction in the window. `is_share` is the
     mark of a Transfer the Shared Expense form wrote (issue #153), sent
     back as it was received; a client that knows nothing of it restores a
     Transfer typed by hand. `mirror_key` is the key of the mirrored pair
@@ -1102,9 +1134,7 @@ class TransactionUndoRequest(BaseModel):
     source_wallet_id: int | None = None
     destination_wallet_id: int | None = None
     category_id: int | None = None
-    recurring_cost_id: int | None = None
-    recurring_income_id: int | None = None
-    occurrence_date: str | None = None
+    links: list[RecurringLinkUndo] = Field(default_factory=list)
     description: str | None = Field(default=None, max_length=500)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90)
     longitude: Decimal | None = Field(default=None, ge=-180, le=180)
@@ -1120,13 +1150,6 @@ class TransactionUndoRequest(BaseModel):
     @field_validator("date")
     @classmethod
     def _date_is_a_rome_day(cls, value: str) -> str:
-        return _valid_rome_day(value)
-
-    @field_validator("occurrence_date")
-    @classmethod
-    def _occurrence_date_is_a_rome_day(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
         return _valid_rome_day(value)
 
     @model_validator(mode="after")
@@ -1152,10 +1175,6 @@ class TransactionUndoRequest(BaseModel):
                 raise ValueError(
                     "source and destination Wallets are only for Transfers"
                 )
-            if self.type == "income" and self.recurring_cost_id is not None:
-                raise ValueError("Only Expenses can be linked to a Recurring Cost")
-            if self.type == "expense" and self.recurring_income_id is not None:
-                raise ValueError("Only Incomes can be linked to a Recurring Income")
         return self
 
 

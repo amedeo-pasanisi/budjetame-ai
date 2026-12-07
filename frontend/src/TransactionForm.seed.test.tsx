@@ -12,7 +12,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from './test/renderWithIntl'
 
 import { TransactionForm, type TransactionInitialValues } from './TransactionForm'
-import type { Category, Transaction, TransactionInput, Wallet } from './api'
+import type { Category, RecurringCost, Transaction, TransactionInput, Wallet } from './api'
 
 vi.mock('./api', () => ({
   ApiError: class ApiError extends Error {
@@ -61,9 +61,7 @@ const created: Transaction = {
   source_wallet_id: null,
   destination_wallet_id: null,
   category_id: 1,
-  recurring_cost_id: null,
-  recurring_income_id: null,
-  occurrence_date: null,
+  links: [],
   description: 'Lunch',
   latitude: null,
   longitude: null,
@@ -86,18 +84,20 @@ function renderForm({
   save,
   onSaved = () => {},
   wallets: offered = wallets,
+  recurringCosts: costs = [],
 }: {
   initialValues?: TransactionInitialValues | null
   editing?: Transaction | null
   save?: (input: TransactionInput) => Promise<Transaction>
   onSaved?: (transaction: Transaction) => void
   wallets?: Wallet[]
+  recurringCosts?: RecurringCost[]
 }) {
   return renderWithIntl(
     <TransactionForm
       wallets={offered}
       categories={categories}
-      recurringCosts={[]}
+      recurringCosts={costs}
       recurringIncomes={[]}
       editing={editing}
       initialValues={initialValues}
@@ -236,8 +236,7 @@ describe('TransactionForm caller-supplied save (issue #124)', () => {
       date: '2026-11-10',
       walletId: 2,
       categoryId: 1,
-      recurringCostId: null,
-      recurringIncomeId: null,
+      links: [],
       description: 'Lunch',
       latitude: null,
       longitude: null,
@@ -281,5 +280,82 @@ describe('TransactionForm caller-supplied save (issue #124)', () => {
     expect(save).toHaveBeenCalledTimes(1)
     expect(updateTransactionMock).not.toHaveBeenCalled()
     expect(createTransactionMock).not.toHaveBeenCalled()
+  })
+})
+
+// --- Several Recurring links (ADR-0041, issue #165) -------------------
+
+describe('TransactionForm seeded link rows (issue #165)', () => {
+  const definition = (id: number, name: string) => ({
+    id,
+    name,
+    amount: '30.00',
+    interval_value: 1,
+    interval_unit: 'months' as const,
+    start_date: '2030-03-01',
+    next_due_date: '2030-03-01',
+    next_unpaid_occurrence_date: '2030-03-01',
+    backlog_count: 0,
+    freeze_date: null,
+    frozen: false,
+    created_at: createdAt,
+  })
+  const costs = [definition(11, 'Internet'), definition(12, 'Gas')]
+
+  it('seeds one new row per link of the Transaction it starts from', async () => {
+    // The links come as definitions, never as pins or link ids: saving the
+    // seeded form makes new links, which pay what is oldest then.
+    const save = vi.fn<(input: TransactionInput) => Promise<Transaction>>()
+    save.mockResolvedValue(created)
+    renderForm({
+      initialValues: {
+        ...created,
+        links: [
+          { id: 91, kind: 'cost', definition_id: 11, occurrence_date: '2030-03-01' },
+          { id: 92, kind: 'cost', definition_id: 12, occurrence_date: '2030-03-01' },
+          { id: 93, kind: 'cost', definition_id: 11, occurrence_date: '2030-04-01' },
+        ],
+      },
+      save,
+      recurringCosts: costs,
+    })
+
+    expect(screen.getByLabelText('Recurring Cost')).toHaveDisplayValue('Internet')
+    expect(screen.getByLabelText('Recurring Cost')).toBeEnabled()
+    expect(screen.getByLabelText('Recurring Cost 2')).toHaveDisplayValue('Gas')
+    expect(screen.getByLabelText('Recurring Cost 3')).toHaveDisplayValue('Internet')
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        links: [{ definitionId: 11 }, { definitionId: 12 }, { definitionId: 11 }],
+      }),
+    )
+  })
+
+  it('seeds one row from the single definition a Draft carries', async () => {
+    const save = vi.fn<(input: TransactionInput) => Promise<Transaction>>()
+    save.mockResolvedValue(created)
+    renderForm({
+      initialValues: {
+        type: 'expense',
+        amount: '30.00',
+        date: '2026-11-10',
+        wallet_id: 2,
+        recurring_cost_id: 12,
+        recurring_income_id: null,
+      },
+      save,
+      recurringCosts: costs,
+    })
+
+    expect(screen.getByLabelText('Recurring Cost')).toHaveDisplayValue('Gas')
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ links: [{ definitionId: 12 }] }),
+    )
   })
 })

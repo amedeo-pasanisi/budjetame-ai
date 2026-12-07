@@ -7,8 +7,35 @@ here and on GitHub Releases.
 
 ## [Unreleased]
 
+### Added
+
+- **One Transaction pays several Occurrences** (#165, ADR-0041): the
+  Transaction form's Recurring select is now a list of link rows, with
+  "Add another" and a remove button per row. An Expense, an Income, or a
+  Transfer between one of your Wallets and a Contact Wallet can pay
+  several Recurring Costs or Recurring Incomes at once, or the same one
+  several times — each row pays one more Occurrence, the oldest Unpaid
+  first. A link already saved is fixed on its Occurrence: remove it and
+  add another to change it. A save is all or nothing, and a link that
+  cannot be made is said under the rows. A ledger row names every
+  Recurring definition it pays, and the ledger filtered by a definition
+  lists the Transaction under each one.
+
 ### Changed
 
+- **Breaking — the Transaction API carries a list of Recurring links**
+  (#165, ADR-0041), with no legacy fields: `recurring_cost_id`,
+  `recurring_income_id` and `occurrence_date` are gone from the
+  Transaction response, from `POST` and `PATCH /transactions` and from
+  `POST /transactions/undo`. A response has `links`, in order, each
+  `{id, kind, definition_id, occurrence_date}`. A write sends the
+  complete ordered `links` the Transaction should end with, each entry
+  either `{link_id}` (an existing link, pin kept) or `{definition_id}` (a
+  new link, resolved); the kind is never sent. On `PATCH`, `links` left
+  out keeps the stored links and an empty list removes them. Undo sends
+  the links back as it received them. The Android app must be updated
+  with the server; Draft Transactions, the Assistant and the Backup
+  still carry one link (#167, #168, #169).
 - **Deploys wait for the tests**: CD (dev) and CD (release) run CI first
   and build only when it passes. A push to `dev` that touches only root
   Markdown or `docs/` no longer redeploys, and CI runs once per change —

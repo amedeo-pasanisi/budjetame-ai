@@ -209,12 +209,12 @@ async def _link_expense(
             "amount": "10.00",
             "date": _days(0),
             "wallet_id": wallet_id,
-            "recurring_cost_id": cost_id,
+            "links": [{"definition_id": cost_id}],
         },
         headers=_auth(token),
     )
     assert response.status_code == 201
-    occurrence = response.json()["occurrence_date"]
+    occurrence = response.json()["links"][0]["occurrence_date"]
     assert occurrence is not None
     return occurrence
 
@@ -232,12 +232,12 @@ async def _link_income(
             "amount": "10.00",
             "date": _days(0),
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
     assert response.status_code == 201
-    occurrence = response.json()["occurrence_date"]
+    occurrence = response.json()["links"][0]["occurrence_date"]
     assert occurrence is not None
     return occurrence
 

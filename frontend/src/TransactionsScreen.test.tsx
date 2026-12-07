@@ -250,9 +250,7 @@ const baseTransaction: Transaction = {
   source_wallet_id: null,
   destination_wallet_id: null,
   category_id: null,
-  recurring_cost_id: null,
-  recurring_income_id: null,
-  occurrence_date: null,
+  links: [],
   description: null,
   latitude: null,
   longitude: null,
@@ -779,16 +777,14 @@ describe('TransactionsScreen search (issue #54)', () => {
       ...baseTransaction,
       id: 8,
       description: 'Linked rent',
-      recurring_cost_id: 11,
-      occurrence_date: '2026-08-01',
+      links: [{ id: 501, kind: 'cost', definition_id: 11, occurrence_date: '2026-08-01' }],
     } as Transaction
     const linkedSalary = {
       ...baseTransaction,
       id: 9,
       type: 'income',
       description: 'Linked salary',
-      recurring_income_id: 12,
-      occurrence_date: '2026-08-01',
+      links: [{ id: 502, kind: 'income', definition_id: 12, occurrence_date: '2026-08-01' }],
     } as Transaction
     fetchRecurringCostsMock.mockResolvedValue([rentCost])
     fetchRecurringIncomesMock.mockResolvedValue([salaryIncome])
@@ -1745,7 +1741,10 @@ describe('TransactionsScreen inline recurring cost creation (issue #73)', () => 
 
   it('the full flow — sentinel, create, auto-select, submit — carries the new cost id and shows the paid occurrence', async () => {
     fetchRecurringCostsMock.mockResolvedValue([])
-    createTransactionMock.mockResolvedValue({ ...newCoffee, recurring_cost_id: 11 })
+    createTransactionMock.mockResolvedValue({
+      ...newCoffee,
+      links: [{ id: 501, kind: 'cost', definition_id: 11, occurrence_date: '2026-08-01' }],
+    })
     renderWithIntl(<Harness />)
     await screen.findByText(/Coffee/)
 
@@ -1801,7 +1800,7 @@ describe('TransactionsScreen inline recurring cost creation (issue #73)', () => 
     await waitFor(() =>
       expect(createTransactionMock).toHaveBeenCalledWith(
         '',
-        expect.objectContaining({ recurringCostId: 11 }),
+        expect.objectContaining({ links: [{ definitionId: 11 }] }),
       ),
     )
   })
@@ -1811,7 +1810,7 @@ describe('TransactionsScreen inline recurring cost creation (issue #73)', () => 
     createTransactionMock.mockResolvedValue({
       ...newCoffee,
       type: 'income',
-      recurring_income_id: 12,
+      links: [{ id: 502, kind: 'income', definition_id: 12, occurrence_date: '2026-08-01' }],
     })
     renderWithIntl(<Harness />)
     await screen.findByText(/Coffee/)
@@ -1853,7 +1852,7 @@ describe('TransactionsScreen inline recurring cost creation (issue #73)', () => 
     await waitFor(() =>
       expect(createTransactionMock).toHaveBeenCalledWith(
         '',
-        expect.objectContaining({ type: 'income', recurringIncomeId: 12 }),
+        expect.objectContaining({ type: 'income', links: [{ definitionId: 12 }] }),
       ),
     )
   })
@@ -1917,7 +1916,10 @@ describe('TransactionsScreen inline recurring cost creation (issue #73)', () => 
 
   it('works in edit mode: the inline Recurring Cost is auto-selected and the edit carries its id', async () => {
     fetchRecurringCostsMock.mockResolvedValue([])
-    updateTransactionMock.mockResolvedValue({ ...baseTransaction, recurring_cost_id: 11 })
+    updateTransactionMock.mockResolvedValue({
+      ...baseTransaction,
+      links: [{ id: 501, kind: 'cost', definition_id: 11, occurrence_date: '2026-08-01' }],
+    })
     renderWithIntl(<Harness />)
     await screen.findByText(/Coffee/)
 
@@ -1951,7 +1953,7 @@ describe('TransactionsScreen inline recurring cost creation (issue #73)', () => 
       expect(updateTransactionMock).toHaveBeenCalledWith(
         '',
         1,
-        expect.objectContaining({ recurringCostId: 11 }),
+        expect.objectContaining({ links: [{ definitionId: 11 }] }),
       ),
     )
   })
@@ -3120,5 +3122,70 @@ describe('TransactionsScreen dashboard pie ledger jump (issue #137)', () => {
     expect(
       screen.queryByRole('button', { name: 'Remove Expense filter' }),
     ).not.toBeInTheDocument()
+  })
+})
+
+// --- Several Recurring links (ADR-0041, issue #165) -------------------
+
+describe('TransactionsScreen Recurring links on a row (issue #165)', () => {
+  const gasCost: RecurringCost = { ...rentCost, id: 13, name: 'Gas' }
+  const bills = {
+    ...baseTransaction,
+    id: 21,
+    description: 'Bills',
+    links: [
+      { id: 601, kind: 'cost', definition_id: 11, occurrence_date: '2026-08-01' },
+      { id: 602, kind: 'cost', definition_id: 13, occurrence_date: '2026-08-01' },
+      { id: 603, kind: 'cost', definition_id: 11, occurrence_date: '2026-09-01' },
+    ],
+  } as Transaction
+
+  it('names every Recurring definition a Transaction pays, in the order of its links', async () => {
+    fetchRecurringCostsMock.mockResolvedValue([rentCost, gasCost])
+    fetchTransactionsMock.mockResolvedValue({ items: [bills, coffee], next_cursor: null })
+    renderWithIntl(<Harness />)
+
+    const row = (await screen.findByText(/Bills/)).closest('li') as HTMLElement
+    expect(within(row).getByText('Recurring: Rent, Gas, Rent')).toBeInTheDocument()
+    // A Transaction that pays nothing recurring says nothing about it.
+    const plain = screen.getByText(/Coffee/).closest('li') as HTMLElement
+    expect(within(plain).queryByText(/Recurring:/)).not.toBeInTheDocument()
+  })
+
+  it('lists the Transaction under each definition it pays', async () => {
+    // The Recurring screen's linked-Transactions view is the ledger
+    // filtered by one definition: the same Transaction answers both.
+    fetchRecurringCostsMock.mockResolvedValue([rentCost, gasCost])
+    fetchTransactionsMock.mockImplementation(async (_token, filters = {}) =>
+      filters.recurringCostId === 11 || filters.recurringCostId === 13
+        ? { items: [bills], next_cursor: null }
+        : page1,
+    )
+    renderWithIntl(<Harness />)
+    await screen.findByText(/Coffee/)
+    fireEvent.click(screen.getByRole('button', { name: /filters/i }))
+    const recurring = await screen.findByLabelText('Recurring')
+
+    for (const [value, id] of [['cost:11', 11], ['cost:13', 13]] as const) {
+      fireEvent.change(recurring, { target: { value } })
+      await waitFor(() =>
+        expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { recurringCostId: id }),
+      )
+      expect(await screen.findByText('Recurring: Rent, Gas, Rent')).toBeInTheDocument()
+    }
+  })
+
+  it('opens the edit form on every link of the row', async () => {
+    fetchRecurringCostsMock.mockResolvedValue([rentCost, gasCost])
+    fetchTransactionsMock.mockResolvedValue({ items: [bills], next_cursor: null })
+    renderWithIntl(<Harness />)
+
+    fireEvent.click(await screen.findByText(/Bills/))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit transaction' })
+
+    expect(within(dialog).getByLabelText('Recurring Cost')).toHaveDisplayValue('Rent')
+    expect(within(dialog).getByLabelText('Recurring Cost 2')).toHaveDisplayValue('Gas')
+    expect(within(dialog).getByLabelText('Recurring Cost 3')).toHaveDisplayValue('Rent')
+    expect(within(dialog).getByText('Pays the occurrence of 2026-09-01.')).toBeInTheDocument()
   })
 })

@@ -1310,6 +1310,14 @@ export function TransactionsScreen({
                   transaction.type !== 'opening_balance' &&
                   !onFrozenWallet(transaction)
                 const category = categoryName(transaction.category_id)
+                // Every Recurring definition the Transaction pays, in the
+                // order of its links (ADR-0041); the same one twice is
+                // named twice — it paid two Occurrences.
+                const linkedNames = transaction.links.flatMap((link) => {
+                  const definitions = link.kind === 'cost' ? recurringCosts : recurringIncomes
+                  const name = definitions.find((d) => d.id === link.definition_id)?.name
+                  return name === undefined ? [] : [name]
+                })
                 const walletLabel =
                   transaction.type === 'transfer'
                     ? `${walletName(transaction.source_wallet_id)} → ${walletName(
@@ -1334,6 +1342,14 @@ export function TransactionsScreen({
                           {formatLedgerDate(transaction.date)} · {walletLabel}
                           {locationSuffix(transaction)}
                         </span>
+                        {linkedNames.length > 0 && (
+                          <span className="block truncate text-xs text-slate-500">
+                            {formatMessage(
+                              { id: 'transactions.row.links' },
+                              { names: linkedNames.join(', ') },
+                            )}
+                          </span>
+                        )}
                         {/* The one fact of the other person's ledger I may
                         see (issue #156): whether their side of what I
                         recorded on their Contact Wallet is still a Draft

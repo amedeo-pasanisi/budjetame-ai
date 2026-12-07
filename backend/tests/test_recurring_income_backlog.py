@@ -110,12 +110,12 @@ async def _link_income(
             "amount": "10.00",
             "date": _days(0),
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
     assert response.status_code == 201
-    occurrence = response.json()["occurrence_date"]
+    occurrence = response.json()["links"][0]["occurrence_date"]
     assert occurrence is not None
     return occurrence
 
@@ -298,8 +298,8 @@ async def test_editing_interval_or_start_date_never_unpays(
 
     # The linked Income still pins the same Occurrence — never reassigned.
     items = (await client.get("/transactions", headers=_auth(token))).json()["items"]
-    linked = next(item for item in items if item["recurring_income_id"] == income_id)
-    assert linked["occurrence_date"] == _days(-4)
+    linked = next(item for item in items if [l["definition_id"] for l in item["links"]] == [income_id])
+    assert linked["links"][0]["occurrence_date"] == _days(-4)
 
     # A new link receives the reshaped sequence's oldest Unpaid Occurrence.
     assert await _link_income(client, token, wallet_id, income_id) == _days(-9)
@@ -324,3 +324,67 @@ async def test_the_list_exposes_the_state_read_per_income(
     ahead = await _income_state(client, token, ahead_id)
     assert behind["backlog_count"] == 3
     assert ahead["backlog_count"] == 0
+
+# --- Several links on one Transaction (ADR-0041, issue #165) ---------------
+
+
+async def test_one_transaction_clears_several_occurrences_from_the_backlog(
+    client: AsyncClient,
+) -> None:
+    """One Income linked three times — twice to one definition, once
+    to another — clears three Occurrences: each badge drops once per
+    Occurrence paid and the oldest Unpaid one, whose month is the Due
+    Month, moves on accordingly. The ledger filter by definition returns
+    the Transaction under each definition it pays."""
+    token = await _login(client)
+    wallet_id = await _create_wallet(client, token, "B165 income several wallet")
+    coffee = await _create_income(
+        client, token, name="B165 income coffee", start_date=_days(-9)
+    )
+    paper = await _create_income(
+        client, token, name="B165 income paper", start_date=_days(-4)
+    )
+    untouched = await _create_income(
+        client, token, name="B165 income untouched", start_date=_days(-4)
+    )
+    assert (await _income_state(client, token, coffee))["backlog_count"] == 10
+    assert (await _income_state(client, token, paper))["backlog_count"] == 5
+
+    response = await client.post(
+        "/transactions",
+        json={
+            "type": "income",
+            "amount": "200.00",
+            "date": _days(0),
+            "wallet_id": wallet_id,
+            "links": [
+                {"definition_id": coffee},
+                {"definition_id": paper},
+                {"definition_id": coffee},
+            ],
+        },
+        headers=_auth(token),
+    )
+    assert response.status_code == 201, response.text
+    recorded = response.json()
+
+    coffee_state = await _income_state(client, token, coffee)
+    paper_state = await _income_state(client, token, paper)
+    assert coffee_state["backlog_count"] == 8
+    assert coffee_state["next_unpaid_occurrence_date"] == _days(-7)
+    assert paper_state["backlog_count"] == 4
+    assert paper_state["next_unpaid_occurrence_date"] == _days(-3)
+
+    for definition_id, expected in ((coffee, [recorded["id"]]), (paper, [recorded["id"]]), (untouched, [])):
+        listed = await client.get(
+            "/transactions",
+            params={"recurring_income_id": definition_id},
+            headers=_auth(token),
+        )
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()["items"]] == expected
+
+    deleted = await client.delete(f"/transactions/{recorded['id']}", headers=_auth(token))
+    assert deleted.status_code == 200
+    assert (await _income_state(client, token, coffee))["backlog_count"] == 10
+    assert (await _income_state(client, token, paper))["backlog_count"] == 5

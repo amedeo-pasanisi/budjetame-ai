@@ -881,7 +881,7 @@ async def test_list_filters_by_a_specific_recurring_definition(
             "amount": "10.00",
             "date": "2030-02-15",
             "wallet_id": wallet_id,
-            "recurring_cost_id": rent,
+            "links": [{"definition_id": rent}],
         },
         headers=_auth(token),
     )
@@ -892,7 +892,7 @@ async def test_list_filters_by_a_specific_recurring_definition(
             "amount": "15.00",
             "date": "2030-02-15",
             "wallet_id": wallet_id,
-            "recurring_cost_id": netflix,
+            "links": [{"definition_id": netflix}],
         },
         headers=_auth(token),
     )
@@ -903,7 +903,7 @@ async def test_list_filters_by_a_specific_recurring_definition(
             "amount": "20.00",
             "date": "2030-02-15",
             "wallet_id": wallet_id,
-            "recurring_income_id": salary,
+            "links": [{"definition_id": salary}],
         },
         headers=_auth(token),
     )
@@ -920,7 +920,7 @@ async def test_list_filters_by_a_specific_recurring_definition(
     # cost's, not the income's, not the unlinked expense's.
     rent_rows = await _list_all(client, token, wallet_id=wallet_id, recurring_cost_id=rent)
     assert [t["id"] for t in rent_rows] == [rent_expense.json()["id"]]
-    assert all(t["recurring_cost_id"] == rent for t in rent_rows)
+    assert all([l["definition_id"] for l in t["links"]] == [rent] for t in rent_rows)
 
     netflix_rows = await _list_all(
         client, token, wallet_id=wallet_id, recurring_cost_id=netflix
@@ -931,7 +931,7 @@ async def test_list_filters_by_a_specific_recurring_definition(
         client, token, wallet_id=wallet_id, recurring_income_id=salary
     )
     assert [t["id"] for t in salary_rows] == [salary_income.json()["id"]]
-    assert all(t["recurring_income_id"] == salary for t in salary_rows)
+    assert all([l["definition_id"] for l in t["links"]] == [salary] for t in salary_rows)
 
     # Unfiltered, all four rows are present — the filter narrows, it never
     # replaces the other filters.
@@ -2463,9 +2463,7 @@ async def test_undo_restores_the_same_transaction_with_its_id(
             "source_wallet_id": original["source_wallet_id"],
             "destination_wallet_id": original["destination_wallet_id"],
             "category_id": original["category_id"],
-            "recurring_cost_id": original["recurring_cost_id"],
-            "recurring_income_id": original["recurring_income_id"],
-            "occurrence_date": original["occurrence_date"],
+            "links": original["links"],
             "description": original["description"],
             "latitude": original["latitude"],
             "longitude": original["longitude"],
@@ -2525,9 +2523,7 @@ async def test_undo_re_syncs_sequence_so_new_creates_dont_collide(
             "source_wallet_id": None,
             "destination_wallet_id": None,
             "category_id": None,
-            "recurring_cost_id": None,
-            "recurring_income_id": None,
-            "occurrence_date": None,
+            "links": [],
             "description": None,
             "latitude": None,
             "longitude": None,
@@ -2572,13 +2568,13 @@ async def test_undo_restores_recurring_pin_and_fails_when_occurrence_taken(
             "amount": "30.00",
             "date": "2030-02-15",
             "wallet_id": wallet_id,
-            "recurring_cost_id": cost_id,
+            "links": [{"definition_id": cost_id}],
         },
         headers=_auth(token),
     )
     assert expense.status_code == 201
     original = expense.json()
-    assert original["occurrence_date"] == "2030-03-01"
+    assert original["links"][0]["occurrence_date"] == "2030-03-01"
 
     # Delete it
     await client.delete(f"/transactions/{original['id']}", headers=_auth(token))
@@ -2591,7 +2587,7 @@ async def test_undo_restores_recurring_pin_and_fails_when_occurrence_taken(
             "amount": "5.00",
             "date": "2030-02-20",
             "wallet_id": wallet_id,
-            "recurring_cost_id": cost_id,
+            "links": [{"definition_id": cost_id}],
         },
         headers=_auth(token),
     )
@@ -2610,9 +2606,9 @@ async def test_undo_restores_recurring_pin_and_fails_when_occurrence_taken(
             "source_wallet_id": None,
             "destination_wallet_id": None,
             "category_id": original["category_id"],
-            "recurring_cost_id": cost_id,
-            "recurring_income_id": None,
-            "occurrence_date": "2030-03-01",
+            "links": [
+                {"kind": "cost", "definition_id": cost_id, "occurrence_date": "2030-03-01"}
+            ],
             "description": original["description"],
             "latitude": None,
             "longitude": None,
@@ -2656,14 +2652,14 @@ async def test_undo_happy_path_restores_recurring_cost_pin(
             "amount": "25.00",
             "date": "2030-03-15",
             "wallet_id": wallet_id,
-            "recurring_cost_id": cost_id,
+            "links": [{"definition_id": cost_id}],
         },
         headers=_auth(token),
     )
     assert expense.status_code == 201
     original = expense.json()
-    assert original["occurrence_date"] == "2030-04-01"
-    assert original["recurring_cost_id"] == cost_id
+    assert original["links"][0]["occurrence_date"] == "2030-04-01"
+    assert [link["definition_id"] for link in original["links"]] == [cost_id]
 
     # Delete it
     await client.delete(f"/transactions/{original['id']}", headers=_auth(token))
@@ -2680,9 +2676,9 @@ async def test_undo_happy_path_restores_recurring_cost_pin(
             "source_wallet_id": None,
             "destination_wallet_id": None,
             "category_id": original["category_id"],
-            "recurring_cost_id": cost_id,
-            "recurring_income_id": None,
-            "occurrence_date": "2030-04-01",
+            "links": [
+                {"kind": "cost", "definition_id": cost_id, "occurrence_date": "2030-04-01"}
+            ],
             "description": original["description"],
             "latitude": None,
             "longitude": None,
@@ -2695,8 +2691,8 @@ async def test_undo_happy_path_restores_recurring_cost_pin(
     restored = undo.json()
 
     # Same pin restored
-    assert restored["recurring_cost_id"] == cost_id
-    assert restored["occurrence_date"] == "2030-04-01"
+    assert [link["definition_id"] for link in restored["links"]] == [cost_id]
+    assert restored["links"][0]["occurrence_date"] == "2030-04-01"
     # Balance reflects the restored transaction (100.00 - 25.00 = 75.00)
     assert await _wallet_balance(client, token, wallet_id) == "75.00"
 
@@ -2718,14 +2714,14 @@ async def test_undo_happy_path_restores_recurring_income_pin(
             "amount": "50.00",
             "date": "2030-03-20",
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
     assert income.status_code == 201
     original = income.json()
-    assert original["occurrence_date"] == "2030-04-01"
-    assert original["recurring_income_id"] == income_id
+    assert original["links"][0]["occurrence_date"] == "2030-04-01"
+    assert [link["definition_id"] for link in original["links"]] == [income_id]
 
     # Delete it
     await client.delete(f"/transactions/{original['id']}", headers=_auth(token))
@@ -2742,9 +2738,9 @@ async def test_undo_happy_path_restores_recurring_income_pin(
             "source_wallet_id": None,
             "destination_wallet_id": None,
             "category_id": original["category_id"],
-            "recurring_cost_id": None,
-            "recurring_income_id": income_id,
-            "occurrence_date": "2030-04-01",
+            "links": [
+                {"kind": "income", "definition_id": income_id, "occurrence_date": "2030-04-01"}
+            ],
             "description": original["description"],
             "latitude": None,
             "longitude": None,
@@ -2757,8 +2753,8 @@ async def test_undo_happy_path_restores_recurring_income_pin(
     restored = undo.json()
 
     # Same pin restored
-    assert restored["recurring_income_id"] == income_id
-    assert restored["occurrence_date"] == "2030-04-01"
+    assert [link["definition_id"] for link in restored["links"]] == [income_id]
+    assert restored["links"][0]["occurrence_date"] == "2030-04-01"
     # Balance reflects the restored transaction
     assert await _wallet_balance(client, token, wallet_id) == "50.00"
 
@@ -2780,13 +2776,13 @@ async def test_undo_recurring_income_pin_fails_when_occurrence_taken(
             "amount": "70.00",
             "date": "2030-03-10",
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
     assert income.status_code == 201
     original = income.json()
-    assert original["occurrence_date"] == "2030-04-01"
+    assert original["links"][0]["occurrence_date"] == "2030-04-01"
 
     # Delete it
     await client.delete(f"/transactions/{original['id']}", headers=_auth(token))
@@ -2799,7 +2795,7 @@ async def test_undo_recurring_income_pin_fails_when_occurrence_taken(
             "amount": "20.00",
             "date": "2030-03-15",
             "wallet_id": wallet_id,
-            "recurring_income_id": income_id,
+            "links": [{"definition_id": income_id}],
         },
         headers=_auth(token),
     )
@@ -2818,9 +2814,9 @@ async def test_undo_recurring_income_pin_fails_when_occurrence_taken(
             "source_wallet_id": None,
             "destination_wallet_id": None,
             "category_id": original["category_id"],
-            "recurring_cost_id": None,
-            "recurring_income_id": income_id,
-            "occurrence_date": "2030-04-01",
+            "links": [
+                {"kind": "income", "definition_id": income_id, "occurrence_date": "2030-04-01"}
+            ],
             "description": original["description"],
             "latitude": None,
             "longitude": None,
@@ -2884,9 +2880,7 @@ async def test_undo_foreign_transaction_is_forbidden(
                 "source_wallet_id": None,
                 "destination_wallet_id": None,
                 "category_id": None,
-                "recurring_cost_id": None,
-                "recurring_income_id": None,
-                "occurrence_date": None,
+                "links": [],
                 "description": None,
                 "latitude": None,
                 "longitude": None,
@@ -2909,9 +2903,7 @@ async def test_undo_foreign_transaction_is_forbidden(
                 "source_wallet_id": None,
                 "destination_wallet_id": None,
                 "category_id": None,
-                "recurring_cost_id": None,
-                "recurring_income_id": None,
-                "occurrence_date": None,
+                "links": [],
                 "description": None,
                 "latitude": None,
                 "longitude": None,

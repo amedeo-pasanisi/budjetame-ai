@@ -426,7 +426,7 @@ async def test_backup_export_includes_transfer_with_recurring_names(
         client, token,
         type="transfer", amount="100.00", date="2026-04-01",
         source_wallet_id=wallet, destination_wallet_id=contact,
-        recurring_cost_id=response.json()["id"],
+        links=[{"definition_id": response.json()["id"]}],
         description="rent to contact",
     )
 
