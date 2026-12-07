@@ -778,8 +778,10 @@ export function TransactionsScreen({
           // A mirrored Draft (issue #156) is said from the catalog: the
           // rule by its code, or what is left to do — pick the Wallet of
           // one's own, or for a Share (issue #157), which has none to
-          // pick, the Category. A Draft of one's own Assistant keeps the
-          // ledger's message, as the Transaction form shows its own.
+          // pick, the Category. A Draft of one's own Assistant says the
+          // ledger's rule the same way when it names itself — a link that
+          // cannot be made says which (ADR-0041) — and keeps the server's
+          // message otherwise.
           setForm({
             kind: 'approve',
             draft,
@@ -794,7 +796,7 @@ export function TransactionsScreen({
                         : 'drafts.mirror.pickWallet',
                   }),
                 )
-              : error.message,
+              : ruleErrorMessage(intl, error, error.message),
           })
           return
         }

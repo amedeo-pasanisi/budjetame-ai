@@ -359,20 +359,21 @@ describe('Undo of a Transaction that paid several Occurrences (issue #170)', () 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('says in the Language that an Occurrence was paid meanwhile, and brings nothing back', async () => {
+  it('says in the Language which Occurrence was paid meanwhile, and brings nothing back', async () => {
     undoTransactionMock.mockRejectedValue(
       new ApiError(
-        'This Occurrence was already paid by another Transaction',
+        'The Occurrence of 2026-07-15 of the recurring cost "Gas" was already paid',
         422,
-        'This Occurrence was already paid by another Transaction',
+        'The Occurrence of 2026-07-15 of the recurring cost "Gas" was already paid',
         'transaction.occurrence_paid',
+        { name: 'Gas', date: '2026-07-15' },
       ),
     )
 
     await deleteThenUndo('it', 'Annulla')
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Questa occorrenza è già stata pagata da un'altra transazione.",
+      "L'occorrenza del 2026-07-15 di «Gas» è già stata pagata da un'altra transazione.",
     )
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.queryByText(/Back:/)).not.toBeInTheDocument()

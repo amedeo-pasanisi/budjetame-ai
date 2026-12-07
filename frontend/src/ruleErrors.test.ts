@@ -5,7 +5,7 @@ import { createIntl } from 'react-intl'
 import { describe, expect, it } from 'vitest'
 
 import { enMessages, itMessages } from './i18n/catalogs'
-import { ruleErrorMessage } from './ruleErrors'
+import { LINK_RULES, ruleErrorMessage } from './ruleErrors'
 
 const en = createIntl({ locale: 'en', messages: enMessages })
 const it_ = createIntl({ locale: 'it', messages: itMessages })
@@ -47,6 +47,45 @@ describe('ruleErrorMessage', () => {
     ).toBe('Impossibile salvare.')
     expect(ruleErrorMessage(en, new Error('network'), 'Could not save.')).toBe('Could not save.')
     expect(ruleErrorMessage(en, null, 'Could not save.')).toBe('Could not save.')
+  })
+
+  it('says which link a refusal is about, in both Languages', () => {
+    const paid = refusal('paid', 'transaction.occurrence_paid', {
+      name: 'Gas',
+      date: '2030-03-01',
+    })
+    expect(ruleErrorMessage(en, paid, 'fallback')).toBe(
+      'The occurrence of 2030-03-01 of “Gas” was already paid by another transaction.',
+    )
+    expect(ruleErrorMessage(it_, paid, 'fallback')).toBe(
+      "L'occorrenza del 2030-03-01 di «Gas» è già stata pagata da un'altra transazione.",
+    )
+    const kind = refusal('kind', 'transaction.cost_link_expense_only', { name: 'Rent' })
+    expect(ruleErrorMessage(en, kind, 'fallback')).toBe(
+      '“Rent” is a recurring cost: only an expense can pay it.',
+    )
+    expect(ruleErrorMessage(it_, kind, 'fallback')).toBe(
+      "«Rent» è un'uscita ricorrente: solo un'uscita può pagarla.",
+    )
+    const twice = refusal('twice', 'transaction.link_listed_twice', { name: 'Rent' })
+    expect(ruleErrorMessage(en, twice, 'fallback')).toBe(
+      'The link to “Rent” is listed twice. Close the form and open it again.',
+    )
+  })
+
+  it('has a sentence for every rule the form says at the link rows', () => {
+    for (const code of LINK_RULES) {
+      expect(enMessages, code).toHaveProperty([`rule.${code}`])
+      expect(itMessages, code).toHaveProperty([`rule.${code}`])
+    }
+    // And no link rule the catalog knows is left to the banner.
+    const linkRule = /^rule\.transaction\.(.*link.*|.*recurring.*|occurrence_paid)$/
+    expect(
+      Object.keys(enMessages)
+        .filter((id) => linkRule.test(id))
+        .map((id) => id.slice('rule.'.length))
+        .sort(),
+    ).toEqual([...LINK_RULES].sort())
   })
 
   it('has every rule in both Languages', () => {

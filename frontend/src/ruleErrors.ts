@@ -25,3 +25,27 @@ export function ruleErrorMessage(
     typeof params === 'object' && params !== null ? (params as Record<string, string>) : {},
   )
 }
+
+/** The rules a Recurring link can be refused for (ADR-0041), by code: the
+ * Transaction form says them under its link rows rather than in the banner
+ * (ADR-0029). Listed one by one, so a code is never routed by the look of
+ * its name: a new link rule the server names is added here and, as
+ * `rule.<code>`, to both catalogs — `ruleErrors.test.ts` holds the three
+ * together. Most carry the definition's `name`, and the Occurrence's
+ * `date` where one is at stake, so the sentence says which link. */
+export const LINK_RULES: ReadonlySet<string> = new Set([
+  'transaction.recurring_cost_not_found',
+  'transaction.recurring_income_not_found',
+  'transaction.frozen_recurring_cost',
+  'transaction.frozen_recurring_income',
+  'transaction.cost_link_expense_only',
+  'transaction.income_link_income_only',
+  'transaction.cost_link_destination',
+  'transaction.income_link_source',
+  'transaction.contact_to_contact_link',
+  'transaction.link_transfer_pair',
+  'transaction.link_not_on_transaction',
+  'transaction.link_listed_twice',
+  'transaction.link_occurrence_twice',
+  'transaction.occurrence_paid',
+])

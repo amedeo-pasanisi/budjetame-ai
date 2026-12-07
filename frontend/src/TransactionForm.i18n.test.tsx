@@ -157,9 +157,10 @@ describe('TransactionForm link rows in Italian (issue #165)', () => {
 
   it('says the row actions and a refused link in Italian', async () => {
     createTransactionMock.mockRejectedValue(
-      Object.assign(new Error('A frozen recurring cost cannot accept new links'), {
+      Object.assign(new Error('The recurring cost "Affitto" is frozen'), {
         status: 422,
         code: 'transaction.frozen_recurring_cost',
+        params: { name: 'Affitto' },
       }),
     )
     renderForm('it', null, [rent])
@@ -178,7 +179,7 @@ describe('TransactionForm link rows in Italian (issue #165)', () => {
 
     expect(
       await screen.findByText(
-        "Un'uscita ricorrente congelata non può essere pagata da una nuova transazione.",
+        "«Affitto» è congelata: un'uscita ricorrente congelata non può essere pagata da una nuova transazione.",
       ),
     ).toBeInTheDocument()
   })

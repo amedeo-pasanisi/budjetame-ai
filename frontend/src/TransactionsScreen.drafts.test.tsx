@@ -530,6 +530,26 @@ describe('Drafts block (ADR-0036)', () => {
       // The Draft stays behind the form.
       expect(within(block).getByText('Food · Esselunga')).toBeInTheDocument()
     })
+
+    it('a refused one-tap Approve says which link, from the catalog, when the rule names itself', async () => {
+      approveMock.mockRejectedValueOnce(
+        Object.assign(new ApiError('The recurring cost "Internet" is frozen', 422), {
+          code: 'transaction.frozen_recurring_cost',
+          params: { name: 'Internet' },
+        }),
+      )
+      renderScreen()
+      const block = await screen.findByRole('region', { name: 'Drafts' })
+      fireEvent.click(within(block).getByRole('button', { name: 'Approve' }))
+
+      const dialog = await screen.findByRole('dialog', { name: 'New transaction' })
+      expect(
+        within(dialog).getByText(
+          '“Internet” is frozen: a frozen recurring cost cannot be paid by a new transaction.',
+        ),
+      ).toBeInTheDocument()
+      expect(within(dialog).queryByText(/The recurring cost/)).not.toBeInTheDocument()
+    })
   })
 
   it('Cancel on the pre-filled form keeps the Draft', async () => {

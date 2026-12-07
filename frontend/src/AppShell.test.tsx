@@ -152,7 +152,14 @@ import {
 import { getLocale, setLocale } from './api/format'
 import { setRecurringSide } from './recurringSide'
 import { TOKEN_KEY, openChangeStream } from './api'
-import type { Account, Category, RecurringCost, RecurringIncome, Wallet } from './api'
+import type {
+  Account,
+  Category,
+  RecurringCost,
+  RecurringIncome,
+  Transaction,
+  Wallet,
+} from './api'
 
 const fetchWalletsMock = vi.mocked(fetchWallets)
 const fetchCategoriesMock = vi.mocked(fetchCategories)
@@ -1039,6 +1046,61 @@ describe('AppShell recurring ledger jump (ADR-0026)', () => {
     expect(
       screen.getByRole('button', { name: 'Remove Salary filter' }),
     ).toBeInTheDocument()
+  })
+
+  it('a Transaction that pays two definitions is found from the card of each (issue #165)', async () => {
+    // The Recurring screen's linked-Transactions view is the ledger its
+    // cards jump to, filtered by the definition: one payment of Rent and
+    // Gas is listed under both, whole.
+    setRecurringSide('costs') // the case above left the Incomes side open
+    const gas: RecurringCost = { ...costFixtures[0], id: 13, name: 'Gas' }
+    fetchRecurringCostsMock.mockResolvedValue([...costFixtures, gas])
+    fetchWalletsMock.mockResolvedValue([
+      { id: 1, name: 'Bank', type: 'checking', balance: '0.00', frozen: false, created_at: createdAt },
+    ])
+    const bills = {
+      id: 21,
+      type: 'expense',
+      amount: '200.00',
+      date: '2026-09-02',
+      wallet_id: 1,
+      source_wallet_id: null,
+      destination_wallet_id: null,
+      category_id: null,
+      links: [
+        { id: 601, kind: 'cost', definition_id: 11, occurrence_date: '2026-09-01' },
+        { id: 602, kind: 'cost', definition_id: 13, occurrence_date: '2026-09-01' },
+      ],
+      description: 'Bills',
+      latitude: null,
+      longitude: null,
+      place_name: null,
+      place_id: null,
+      warning: false,
+      created_at: createdAt,
+    } as Transaction
+    fetchTransactionsMock.mockImplementation(async (_token, filters = {}) => ({
+      items: filters.recurringCostId === 11 || filters.recurringCostId === 13 ? [bills] : [],
+      next_cursor: null,
+    }))
+    await renderShell()
+
+    for (const [name, id] of [['Rent', 11], ['Gas', 13]] as const) {
+      fireEvent.click(screen.getByRole('button', { name: 'Recurring' }))
+      await expectTab('recurring')
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }))
+
+      await expectTab('transactions')
+      await waitFor(() =>
+        expect(fetchTransactionsMock).toHaveBeenLastCalledWith('', { recurringCostId: id }),
+      )
+      expect(
+        await screen.findByRole('button', { name: `Remove ${name} filter` }),
+      ).toBeInTheDocument()
+      const row = (await screen.findByText(/Bills/)).closest('li') as HTMLElement
+      expect(within(row).getByText('Recurring: Rent, Gas')).toBeInTheDocument()
+      expect(within(row).getByText(/200[.,]00/)).toBeInTheDocument()
+    }
   })
 })
 

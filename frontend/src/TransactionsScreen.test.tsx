@@ -1857,6 +1857,56 @@ describe('TransactionsScreen inline recurring cost creation (issue #73)', () => 
     )
   })
 
+  it('a Recurring Income created inline after a Recurring Cost was, on the same form, lands in its row', async () => {
+    fetchRecurringCostsMock.mockResolvedValue([])
+    fetchRecurringIncomesMock.mockResolvedValue([])
+    createTransactionMock.mockResolvedValue({ ...newCoffee, type: 'income' })
+    renderWithIntl(<Harness />)
+    await screen.findByText(/Coffee/)
+
+    // An Expense first: its Recurring Cost is created from the row.
+    const dialog = await openCreateForm()
+    fireEvent.change(within(dialog).getByLabelText('Recurring Cost'), {
+      target: { value: SENTINEL_VALUE },
+    })
+    const costDialog = await screen.findByRole('dialog', { name: 'New recurring cost' })
+    fireEvent.change(within(costDialog).getByLabelText('Name'), { target: { value: 'Rent' } })
+    fireEvent.change(within(costDialog).getByLabelText('Amount'), {
+      target: { value: '850.00' },
+    })
+    fireEvent.click(within(costDialog).getByRole('button', { name: 'Create recurring cost' }))
+    await waitFor(() => expect(within(dialog).getByLabelText('Recurring Cost')).toHaveValue('11'))
+
+    // It was an Income after all: the cost row goes, and the Recurring
+    // Income created from the new row is selected in it.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Income' }))
+    const incomeSelect = within(dialog).getByLabelText('Recurring Income')
+    expect(incomeSelect).toHaveValue('')
+    fireEvent.change(incomeSelect, { target: { value: SENTINEL_VALUE } })
+    const incomeDialog = await screen.findByRole('dialog', { name: 'New recurring income' })
+    fireEvent.change(within(incomeDialog).getByLabelText('Name'), {
+      target: { value: 'Salary' },
+    })
+    fireEvent.change(within(incomeDialog).getByLabelText('Amount'), {
+      target: { value: '2100.00' },
+    })
+    fireEvent.click(
+      within(incomeDialog).getByRole('button', { name: 'Create recurring income' }),
+    )
+
+    await waitFor(() => expect(incomeSelect).toHaveValue('12'))
+    fireEvent.change(within(dialog).getByLabelText('Amount (€)'), {
+      target: { value: '2100.00' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save transaction' }))
+    await waitFor(() =>
+      expect(createTransactionMock).toHaveBeenCalledWith(
+        '',
+        expect.objectContaining({ type: 'income', links: [{ definitionId: 12 }] }),
+      ),
+    )
+  })
+
   it('Cancel, backdrop tap, and Escape close only the recurring modal and leave the form draft intact', async () => {
     renderWithIntl(<Harness />)
     await screen.findByText(/Coffee/)

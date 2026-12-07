@@ -1233,11 +1233,12 @@ describe('TransactionForm link rows (ADR-0041, issue #165)', () => {
     )
   })
 
-  it('a link the server refuses is said under the rows, and the form stays', async () => {
+  it('a link the server refuses is said under the rows, naming it, and the form stays', async () => {
     createTransactionMock.mockRejectedValue(
-      Object.assign(new Error('A frozen recurring cost cannot accept new links'), {
+      Object.assign(new Error('The recurring cost "Rent" is frozen'), {
         status: 422,
         code: 'transaction.frozen_recurring_cost',
+        params: { name: 'Rent' },
       }),
     )
     renderForm(null)
@@ -1247,10 +1248,54 @@ describe('TransactionForm link rows (ADR-0041, issue #165)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save transaction' }))
 
     expect(
-      await screen.findByText('A frozen recurring cost cannot be paid by a new transaction.'),
+      await screen.findByText(
+        '“Rent” is frozen: a frozen recurring cost cannot be paid by a new transaction.',
+      ),
     ).toHaveAttribute('role', 'alert')
     expect(screen.getByLabelText('Recurring Cost')).toHaveValue('1')
     expect(screen.getByRole('button', { name: 'Save transaction' })).toBeEnabled()
+  })
+
+  it('a definition that is gone is said under the rows too, not in the banner', async () => {
+    // Still a 403 (ADR-0003), and a rule the server names.
+    createTransactionMock.mockRejectedValue(
+      Object.assign(new Error('Recurring Cost not found'), {
+        status: 403,
+        code: 'transaction.recurring_cost_not_found',
+        params: {},
+      }),
+    )
+    renderForm(null)
+
+    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '200' } })
+    pick('Recurring Cost', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Save transaction' }))
+
+    expect(
+      await screen.findByText(
+        'One of these recurring costs no longer exists: remove its row and pick another.',
+      ),
+    ).toHaveAttribute('role', 'alert')
+    expect(screen.queryByText('Could not save the transaction.')).not.toBeInTheDocument()
+  })
+
+  it('an Occurrence paid meanwhile is said with the definition and the date', async () => {
+    updateTransactionMock.mockRejectedValue(
+      Object.assign(new Error('already paid'), {
+        status: 422,
+        code: 'transaction.occurrence_paid',
+        params: { name: 'Insurance', date: '2030-06-01' },
+      }),
+    )
+    renderForm(twoLinks)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(
+      await screen.findByText(
+        'The occurrence of 2030-06-01 of “Insurance” was already paid by another transaction.',
+      ),
+    ).toHaveAttribute('role', 'alert')
   })
 })
 
