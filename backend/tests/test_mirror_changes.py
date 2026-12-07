@@ -485,13 +485,31 @@ async def test_a_replacement_keeps_my_category_location_recurring_link_and_descr
         headers=ame,
     )
     assert cost.status_code == 201, cost.text
+    water = await client.post(
+        "/recurring-costs",
+        json={
+            "name": "Chg keeps water",
+            "amount": "1.00",
+            "interval_value": 1,
+            "interval_unit": "months",
+            "start_date": "2026-11-01",
+        },
+        headers=ame,
+    )
+    assert water.status_code == 201, water.text
+    coffee_id, water_id = cost.json()["id"], water.json()["id"]
     mine = await _expense(
         client,
         ame,
         on_marco,
         description="Coffee at the bar",
         category_id=category.json()["id"],
-        links=[{"definition_id": cost.json()["id"]}],
+        # One payment for two months of coffee and one of water (ADR-0041).
+        links=[
+            {"definition_id": coffee_id},
+            {"definition_id": water_id},
+            {"definition_id": coffee_id},
+        ],
         latitude="45.464200",
         longitude="9.190000",
         place_name="Bar Magenta",
@@ -521,6 +539,19 @@ async def test_a_replacement_keeps_my_category_location_recurring_link_and_descr
         on_marco,
     )
     assert proposed["entered_by"] == "Marco"
+    # The replacement carries every link my Transaction has, in order
+    # (issue #167) — and, like the rest of it, they are not mine to change.
+    assert proposed["links"] == [
+        {"kind": "cost", "definition_id": coffee_id},
+        {"kind": "cost", "definition_id": water_id},
+        {"kind": "cost", "definition_id": coffee_id},
+    ]
+    for links in ([], [{"kind": "cost", "definition_id": water_id}]):
+        refused = await client.patch(
+            f"/draft-transactions/{proposed['id']}", json={"links": links}, headers=ame
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["code"] == "draft.fixed_by_mirror"
     approved = await _approve_change(client, ame, proposed["id"])
 
     assert approved.status_code == 200, approved.text
@@ -532,8 +563,13 @@ async def test_a_replacement_keeps_my_category_location_recurring_link_and_descr
     )
     assert changed["description"] == "Coffee at the bar"
     assert changed["category_id"] == category.json()["id"]
+    # The same links on the same Occurrences: nothing was resolved anew.
     assert changed["links"] == mine["links"]
-    assert [link["definition_id"] for link in changed["links"]] == [cost.json()["id"]]
+    assert [link["definition_id"] for link in changed["links"]] == [
+        coffee_id,
+        water_id,
+        coffee_id,
+    ]
     assert (changed["latitude"], changed["longitude"]) == (
         mine["latitude"],
         mine["longitude"],

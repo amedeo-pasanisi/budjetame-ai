@@ -170,6 +170,25 @@ def admit_turn(account: Account, window: TurnWindow, *, now: float, bounds: Assi
 
 
 _DRAFT_TYPES = ("expense", "income", "transfer")
+# The Draft fields as the tools name them. The tools still speak of one
+# Recurring definition per kind, in two single fields, while a Draft stores
+# an ordered list (ADR-0041, issue #167): `_links_of_tool_fields` and
+# `_draft_payload` are the one translation between the two, until issue
+# #168 gives the tool schema the list.
+_TOOL_DRAFT_FIELDS = (
+    "type",
+    "amount",
+    "date",
+    "wallet_id",
+    "source_wallet_id",
+    "destination_wallet_id",
+    "category_id",
+    "recurring_cost_id",
+    "recurring_income_id",
+    "description",
+)
+# The tools' two single-link fields and the kind each names on a Draft.
+_LINK_FIELDS = {"recurring_cost_id": "cost", "recurring_income_id": "income"}
 _ID_FIELDS = (
     "wallet_id",
     "source_wallet_id",
@@ -506,7 +525,7 @@ def normalize_tool_input(raw: dict[str, Any]) -> dict[str, Any]:
     for ids and the amount (`1,20` accepted), id 0 becomes null, `type` is
     lowercased. Only the Draft fields: `id` is handled by the caller."""
     out: dict[str, Any] = {}
-    for name in draft_service.DRAFT_FIELDS:
+    for name in _TOOL_DRAFT_FIELDS:
         value = raw.get(name)
         out[name] = None if _is_nullish(value) else value
     if isinstance(out["amount"], str):
@@ -819,9 +838,23 @@ def bundle_keys_in_transcript(transcript: Sequence[Message]) -> set[str]:
     }
 
 
+def _links_of_tool_fields(fields: dict[str, Any]) -> list[dict[str, Any]]:
+    """The list of definitions a Draft stores (`draft_service.DraftLink`)
+    for the tools' two single-link fields: at most one of each kind."""
+    return [
+        {"kind": kind, "definition_id": fields[name]}
+        for name, kind in _LINK_FIELDS.items()
+        if fields[name] is not None
+    ]
+
+
 def _draft_payload(draft: DraftTransaction) -> dict[str, Any]:
     """A Draft as the model reads it back: the wire fields, ids only (the
-    prompt holds the names)."""
+    prompt holds the names). Of the definitions it lists, the first of
+    each kind (`_TOOL_DRAFT_FIELDS`)."""
+    first: dict[str, int] = {}
+    for link in draft_service.links_of(draft):
+        first.setdefault(link["kind"], link["definition_id"])
     return {
         "id": draft.id,
         "type": draft.type,
@@ -831,8 +864,7 @@ def _draft_payload(draft: DraftTransaction) -> dict[str, Any]:
         "source_wallet_id": draft.source_wallet_id,
         "destination_wallet_id": draft.destination_wallet_id,
         "category_id": draft.category_id,
-        "recurring_cost_id": draft.recurring_cost_id,
-        "recurring_income_id": draft.recurring_income_id,
+        **{name: first.get(kind) for name, kind in _LINK_FIELDS.items()},
         "description": draft.description,
     }
 
@@ -902,8 +934,13 @@ class AccountTools:
 
     def _create(self, raw_input: dict[str, Any]) -> dict[str, Any]:
         fields = validate_draft(self.catalog, normalize_tool_input(raw_input))
+        links = _links_of_tool_fields(fields)
+        for name in _LINK_FIELDS:
+            del fields[name]
         with _ids_must_be_listed():
-            draft = draft_service.create_draft(self.session, self.account_id, **fields)
+            draft = draft_service.create_draft(
+                self.session, self.account_id, links=links, **fields
+            )
         self.conversation_ids.add(draft.id)
         return _draft_payload(draft)
 
@@ -946,7 +983,11 @@ class AccountTools:
             {**stored, **patch},
             listed_ids=[name for name in _ID_FIELDS if patch.get(name) is not None],
         )
-        changes = {name: merged[name] for name in patch}
+        changes = {name: merged[name] for name in patch if name not in _LINK_FIELDS}
+        if any(name in patch for name in _LINK_FIELDS):
+            # A Draft's list is written whole: what the patch left alone of
+            # the two single fields is in `merged` as the Draft had it.
+            changes["links"] = _links_of_tool_fields(merged)
         with _ids_must_be_listed():
             draft = draft_service.update_draft(
                 self.session, self.account_id, draft, changes=changes

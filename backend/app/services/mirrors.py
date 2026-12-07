@@ -57,6 +57,7 @@ from app.models import (
     DeletedMirror,
     DraftOrigin,
     DraftPurpose,
+    DraftRecurringLink,
     DraftTransaction,
     MirrorRole,
     MirrorState,
@@ -236,8 +237,7 @@ _EVERY_DRAFT_FIELD = (
     "source_wallet_id",
     "destination_wallet_id",
     "category_id",
-    "recurring_cost_id",
-    "recurring_income_id",
+    "links",
     "description",
 )
 
@@ -245,7 +245,8 @@ _EVERY_DRAFT_FIELD = (
 def fixed_fields(session: Session, draft: DraftTransaction) -> tuple[str, ...]:
     """What the receiver of a mirrored Draft cannot change: it is a
     Transfer of that amount on that day with that person. The Wallet of
-    their own, the Description and the Recurring link are theirs. A Share
+    their own, the Description and the Recurring links are theirs — the
+    other person's definitions never cross into this Account (ADR-0041). A Share
     (issue #157) is an Expense of that amount on that day on the Contact
     Wallet; its Category is theirs. A replacement or a removal is the
     receiver's own Transaction, changed or removed: there is nothing to
@@ -469,9 +470,10 @@ def _change_draft(
     """A Draft proposing a change to `target`, in its own Account: the
     Transaction as that Account has it — its Wallets and Category never
     left its ledger — with the amount, date and Description proposed, or,
-    for a removal, its own."""
+    for a removal, its own. It lists the definition of every Recurring
+    link the Transaction has, in order (issue #167): Approve leaves those
+    links and their pins as they are."""
     assert target.mirror_key is not None
-    link = target.link
     return DraftTransaction(
         account_id=target.account_id,
         type=target.type,
@@ -481,8 +483,13 @@ def _change_draft(
         source_wallet_id=target.source_wallet_id,
         destination_wallet_id=target.destination_wallet_id,
         category_id=target.category_id,
-        recurring_cost_id=link.recurring_cost_id if link is not None else None,
-        recurring_income_id=link.recurring_income_id if link is not None else None,
+        links=[
+            DraftRecurringLink(
+                recurring_cost_id=link.recurring_cost_id,
+                recurring_income_id=link.recurring_income_id,
+            )
+            for link in target.links
+        ],
         description=description,
         origin=DraftOrigin.MIRROR.value,
         purpose=purpose.value,

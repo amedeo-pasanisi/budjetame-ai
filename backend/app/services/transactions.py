@@ -67,10 +67,10 @@ class LinkRequest:
     with (ADR-0041): an existing link, named by `link_id` — it keeps its
     pin — or a new one, named by `definition_id`, which is resolved. On the
     wire the kind is never sent: it follows from the Transaction. `kind` is
-    for the callers that hold a definition id of a stated kind — a Draft's
-    two single fields, until issue #167 — so that a Recurring Cost on money
-    coming in is refused by the kind rule rather than looked up as a
-    Recurring Income."""
+    for the callers that hold a definition id of a stated kind — the
+    definitions a Draft Transaction lists (issue #167) — so that a Recurring
+    Cost on money coming in is refused by the kind rule rather than looked
+    up as a Recurring Income."""
 
     link_id: int | None = None
     definition_id: int | None = None
@@ -90,18 +90,6 @@ def link_requests(
             link_id=entry.get("link_id"), definition_id=entry.get("definition_id")
         )
         for entry in entries or ()
-    ]
-
-
-def single_link_requests(
-    recurring_cost_id: int | None, recurring_income_id: int | None
-) -> list[LinkRequest]:
-    """The new links a pair of single-link fields asks for: the shape a
-    Draft Transaction still stores (issue #167 gives it a list)."""
-    return [
-        LinkRequest(definition_id=definition_id, kind=kind)
-        for kind, definition_id in ((COST, recurring_cost_id), (INCOME, recurring_income_id))
-        if definition_id is not None
     ]
 
 

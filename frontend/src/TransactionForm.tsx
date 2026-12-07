@@ -11,8 +11,10 @@ import {
   fetchRecurringIncomeNextUnpaidOccurrences,
   updateTransaction,
   type Category,
+  type DraftLink,
   type RecurringCost,
   type RecurringIncome,
+  type RecurringLink,
   type RecurringLinkInput,
   type SharedExpenseResult,
   type Transaction,
@@ -66,16 +68,15 @@ type InitialField = Exclude<keyof Transaction, 'id' | 'warning' | 'created_at'>
  * offer — missing, frozen (ADR-0002) or unknown — gives way to the first
  * active one, the way a new Transaction starts.
  *
- * Recurring links (ADR-0041): a Transaction's `links` seed one new row
- * each — its definitions, never its pins: the Save pays what is oldest
- * then. A Draft Transaction still names at most one definition, in
- * `recurring_cost_id` or `recurring_income_id` (issue #167 gives it a
- * list): the one of the kind the form opens with seeds one row. */
+ * Recurring links (ADR-0041): `links` seed one new row each, in order —
+ * the definitions, never the pins: the Save pays what is oldest then. A
+ * Transaction's links and the definitions a Draft Transaction lists
+ * (issue #167) both pass: only the kind and the definition are read, and
+ * the entries of the kind the form opens with become rows. */
 export type TransactionInitialValues = {
-  [K in InitialField]?: Transaction[K] | null
+  [K in Exclude<InitialField, 'links'>]?: Transaction[K] | null
 } & {
-  recurring_cost_id?: number | null
-  recurring_income_id?: number | null
+  links?: readonly (RecurringLink | DraftLink)[] | null
 }
 
 /** The kind of Recurring definition a Transaction's links name (ADR-0027,
@@ -434,15 +435,6 @@ export function TransactionForm({
     const seeded = (initialValues?.links ?? [])
       .filter((link) => link.kind === initialLinkKind)
       .map((link) => link.definition_id)
-    const single =
-      initialLinkKind === 'cost'
-        ? initialValues?.recurring_cost_id
-        : initialLinkKind === 'income'
-          ? initialValues?.recurring_income_id
-          : null
-    if (seeded.length === 0 && single !== null && single !== undefined) {
-      seeded.push(single)
-    }
     return seeded.length > 0 ? seeded.map((id) => newRow(id)) : [newRow()]
   })
   // Inline entity creation (ADR-0013): a row's sentinel opens the screen's

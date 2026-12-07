@@ -16,6 +16,7 @@ import { useImportDraft } from './importDraft'
 import type {
   Category,
   DraftTransaction,
+  RecurringCost,
   Transaction,
   TransactionPage,
   Wallet,
@@ -127,8 +128,7 @@ const complete: DraftTransaction = {
   source_wallet_id: null,
   destination_wallet_id: null,
   category_id: 1,
-  recurring_cost_id: null,
-  recurring_income_id: null,
+  links: [],
   description: 'Esselunga',
   created_at: createdAt,
 }
@@ -144,8 +144,7 @@ const bare: DraftTransaction = {
   source_wallet_id: null,
   destination_wallet_id: null,
   category_id: null,
-  recurring_cost_id: null,
-  recurring_income_id: null,
+  links: [],
   description: 'something at the bar',
   created_at: createdAt,
 }
@@ -160,8 +159,7 @@ const transfer: DraftTransaction = {
   source_wallet_id: 1,
   destination_wallet_id: null,
   category_id: null,
-  recurring_cost_id: null,
-  recurring_income_id: null,
+  links: [],
   description: null,
   created_at: createdAt,
 }
@@ -430,6 +428,106 @@ describe('Drafts block (ADR-0036)', () => {
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.queryByRole('region', { name: 'Drafts' })).not.toBeInTheDocument()
+  })
+
+  describe('a Draft listing several Recurring definitions (issue #167)', () => {
+    const definition = (id: number, name: string): RecurringCost => ({
+      id,
+      name,
+      amount: '30.00',
+      interval_value: 1,
+      interval_unit: 'months',
+      start_date: '2030-03-01',
+      next_due_date: '2030-03-01',
+      next_unpaid_occurrence_date: '2030-03-01',
+      backlog_count: 0,
+      freeze_date: null,
+      frozen: false,
+      created_at: createdAt,
+    })
+    /** One payment for two months of internet and one of gas. */
+    const combined: DraftTransaction = {
+      ...complete,
+      id: 13,
+      links: [
+        { kind: 'cost', definition_id: 11 },
+        { kind: 'cost', definition_id: 12 },
+        { kind: 'cost', definition_id: 11 },
+      ],
+    }
+
+    beforeEach(() => {
+      fetchRecurringCostsMock.mockResolvedValue([definition(11, 'Internet'), definition(12, 'Gas')])
+      fetchDraftsMock.mockResolvedValue([combined])
+    })
+
+    const openForm = async () => {
+      renderScreen()
+      const block = await screen.findByRole('region', { name: 'Drafts' })
+      fireEvent.click(within(block).getByRole('button', { name: 'Edit' }))
+      return screen.findByRole('dialog', { name: 'New transaction' })
+    }
+
+    it('Edit shows one link row per definition, and the Save approves with them all', async () => {
+      const dialog = await openForm()
+
+      expect(within(dialog).getByLabelText('Recurring Cost')).toHaveDisplayValue('Internet')
+      expect(within(dialog).getByLabelText('Recurring Cost 2')).toHaveDisplayValue('Gas')
+      expect(within(dialog).getByLabelText('Recurring Cost 3')).toHaveDisplayValue('Internet')
+
+      approveMock.mockResolvedValueOnce(approved)
+      fetchDraftsMock.mockResolvedValue([])
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save transaction' }))
+
+      await waitFor(() =>
+        expect(approveMock).toHaveBeenCalledWith(
+          '',
+          13,
+          expect.objectContaining({
+            links: [{ definitionId: 11 }, { definitionId: 12 }, { definitionId: 11 }],
+          }),
+        ),
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+
+    it('the rows are edited like any other: one removed, another picked', async () => {
+      const dialog = await openForm()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Recurring Cost 2' }))
+      fireEvent.change(within(dialog).getByLabelText('Recurring Cost 2'), {
+        target: { value: '12' },
+      })
+      approveMock.mockResolvedValueOnce(approved)
+      fetchDraftsMock.mockResolvedValue([])
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save transaction' }))
+
+      await waitFor(() =>
+        expect(approveMock).toHaveBeenCalledWith(
+          '',
+          13,
+          expect.objectContaining({ links: [{ definitionId: 11 }, { definitionId: 12 }] }),
+        ),
+      )
+    })
+
+    it('a refused one-tap Approve opens the form on the same rows, the rule said in the banner', async () => {
+      approveMock.mockRejectedValueOnce(
+        new ApiError('A frozen recurring cost cannot accept new links', 422),
+      )
+      renderScreen()
+      const block = await screen.findByRole('region', { name: 'Drafts' })
+      fireEvent.click(within(block).getByRole('button', { name: 'Approve' }))
+
+      const dialog = await screen.findByRole('dialog', { name: 'New transaction' })
+      expect(approveMock).toHaveBeenCalledWith('', 13)
+      expect(
+        within(dialog).getByText('A frozen recurring cost cannot accept new links'),
+      ).toBeInTheDocument()
+      expect(within(dialog).getByLabelText('Recurring Cost 3')).toHaveDisplayValue('Internet')
+      // The Draft stays behind the form.
+      expect(within(block).getByText('Food · Esselunga')).toBeInTheDocument()
+    })
   })
 
   it('Cancel on the pre-filled form keeps the Draft', async () => {

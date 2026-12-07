@@ -319,6 +319,52 @@ async def test_second_turn_updates_the_draft_of_the_transcript(
     assert len(fake.calls[-1].messages) == len(transcript) + 3
 
 
+async def test_the_tools_recurring_definition_is_the_drafts_one_listed_definition(
+    turn_client: tuple[AsyncClient, ScriptedAssistantModel],
+) -> None:
+    """A Draft lists the definitions it is meant to pay (issue #167); the
+    tools still name one per kind until issue #168, so what the model
+    sends is the Draft's one entry, read back to it as it sent it. An
+    update that names no definition leaves the list alone, and one that
+    names another replaces it."""
+    client, fake = turn_client
+    token = await _login(client)
+    await _configure(client, token)
+    wallet_id = await _create_wallet(client, token, _name("Link wallet"))
+    rent = await _create_recurring(client, token, "cost", _name("Link rent"))
+    gas = await _create_recurring(client, token, "cost", _name("Link gas"))
+
+    async def links() -> list[dict[str, Any]]:
+        return {d["id"]: d for d in await _list_drafts(client, token)}[draft_id]["links"]
+
+    draft_id, transcript = await _create_turn(
+        client, fake, token, type="expense", amount=30, wallet_id=wallet_id, recurring_cost_id=rent
+    )
+    created = json.loads(transcript[2]["content"][0]["content"])
+    assert (created["recurring_cost_id"], created["recurring_income_id"]) == (rent, None)
+    assert await links() == [{"kind": "cost", "definition_id": rent}]
+
+    fake.script(
+        _tool_call("update_draft_transaction", {"id": draft_id, **_draft_input(amount=35)}, "c2"),
+        _say("ok"),
+    )
+    await _turn(client, token, "no, erano 35", transcript)
+    assert await links() == [{"kind": "cost", "definition_id": rent}]
+
+    fake.script(
+        _tool_call(
+            "update_draft_transaction",
+            {"id": draft_id, **_draft_input(recurring_cost_id=gas)},
+            "c3",
+        ),
+        _say("ok"),
+    )
+    result = await _turn(client, token, "era il gas", transcript)
+    updated = json.loads(result["transcript_tail"][2]["content"][0]["content"])
+    assert updated["recurring_cost_id"] == gas
+    assert await links() == [{"kind": "cost", "definition_id": gas}]
+
+
 async def test_second_turn_discards_the_draft_of_the_transcript(
     turn_client: tuple[AsyncClient, ScriptedAssistantModel],
 ) -> None:

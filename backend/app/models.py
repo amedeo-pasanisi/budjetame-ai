@@ -276,15 +276,6 @@ class Transaction(Base):
     )
 
     @property
-    def link(self) -> "RecurringLink | None":
-        """The first Recurring link of the Transaction, or None: the shim
-        for the readers that still carry at most one link through
-        (ADR-0041, issue #165) — the Backup's three sheet columns (issue
-        #169) and a replacement Draft's single definition fields (issue
-        #167). Everything else reads `links`."""
-        return self.links[0] if self.links else None
-
-    @property
     def in_live_pair(self) -> bool:
         """Whether this Transaction is still a half of a mirrored pair: it
         has a key and the link the pair runs over is still there (issues
@@ -530,8 +521,10 @@ class DraftTransaction(Base):
     Draft cannot leak into a Balance. The references are ON DELETE SET
     NULL: a Wallet deleted, a Category merged away or a Restore that
     replaced everything leaves the Draft in place with that field missing,
-    and the create rules judge it at Approve time. The location fields are
-    left out — the Assistant never sets them. Drafts never expire.
+    and the create rules judge it at Approve time. The Recurring
+    definitions it is meant to pay are rows of their own (`links`, issue
+    #167), each going with its definition. The location fields are left
+    out — the Assistant never sets them. Drafts never expire.
     """
 
     __tablename__ = "draft_transactions"
@@ -557,12 +550,6 @@ class DraftTransaction(Base):
     )
     category_id: Mapped[int | None] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"), index=True
-    )
-    recurring_cost_id: Mapped[int | None] = mapped_column(
-        ForeignKey("recurring_costs.id", ondelete="SET NULL"), index=True
-    )
-    recurring_income_id: Mapped[int | None] = mapped_column(
-        ForeignKey("recurring_incomes.id", ondelete="SET NULL"), index=True
     )
     description: Mapped[str | None] = mapped_column(Text)
     # Who produced the Draft (ADR-0039, issue #156): the Account's own
@@ -598,6 +585,47 @@ class DraftTransaction(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+    # The Recurring definitions the Draft's Transaction is meant to pay
+    # (ADR-0041, issue #167), in the order they were listed. Rows of their
+    # own that go with the Draft; a list written anew replaces them.
+    links: Mapped[list["DraftRecurringLink"]] = relationship(
+        order_by="DraftRecurringLink.id",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+    )
+
+
+class DraftRecurringLink(Base):
+    """One Recurring definition a Draft Transaction is meant to pay
+    (ADR-0041, issue #167): a Recurring Cost or a Recurring Income, exactly
+    one of the two (the CHECK enforces it, as on RecurringLink). It is an
+    intention, not a link: it pins no Occurrence — Approve turns each into
+    a Recurring link under the Transaction's rules, paying what is oldest
+    then — so the same definition may be listed more than once and nothing
+    is unique. The list's order is the row id. A row goes with its Draft
+    and with its definition (ON DELETE CASCADE): a definition deleted or a
+    Restore leaves the Draft in place without that entry.
+    """
+
+    __tablename__ = "draft_recurring_links"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(recurring_cost_id, recurring_income_id) = 1",
+            name="ck_draft_recurring_links_one_definition",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    draft_transaction_id: Mapped[int] = mapped_column(
+        ForeignKey("draft_transactions.id", ondelete="CASCADE"), index=True
+    )
+    recurring_cost_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recurring_costs.id", ondelete="CASCADE"), index=True
+    )
+    recurring_income_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recurring_incomes.id", ondelete="CASCADE"), index=True
     )
 
 

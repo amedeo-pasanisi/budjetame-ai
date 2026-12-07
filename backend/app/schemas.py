@@ -1179,6 +1179,20 @@ class TransactionUndoRequest(BaseModel):
 
 
 
+class DraftLink(BaseModel):
+    """One Recurring definition a Draft Transaction is meant to pay
+    (ADR-0041, issue #167), on a write and on a read alike: the `kind` and
+    the `definition_id` (a Recurring Cost's or a Recurring Income's, by the
+    kind). No Occurrence: the pin is made at Approve time. Unlike a
+    Transaction's link entry it states its kind — a Draft may have no type
+    yet to tell it, and the two kinds number their definitions apart."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["cost", "income"]
+    definition_id: int
+
+
 class DraftTransactionWrite(BaseModel):
     """Create or patch a Draft Transaction (ADR-0036, issues #122/#123): the
     fields of `TransactionCreate`, every one of them optional — the
@@ -1186,8 +1200,10 @@ class DraftTransactionWrite(BaseModel):
     whole at Approve time, never here. What is present must still be
     well-formed (a known type, a positive amount, a Rome day). On PATCH a
     field present is applied even when null (clearing it); absent is
-    untouched — the Transaction edit's contract. No location fields: the
-    Assistant never sets them."""
+    untouched — the Transaction edit's contract. `links` is the complete
+    ordered list of Recurring definitions the Draft is meant to pay: on
+    PATCH it replaces the stored list, null or empty clearing it. No
+    location fields: the Assistant never sets them."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -1198,8 +1214,7 @@ class DraftTransactionWrite(BaseModel):
     source_wallet_id: int | None = None
     destination_wallet_id: int | None = None
     category_id: int | None = None
-    recurring_cost_id: int | None = None
-    recurring_income_id: int | None = None
+    links: list[DraftLink] | None = None
     description: str | None = Field(default=None, max_length=500)
 
     @field_validator("date")
@@ -1217,7 +1232,9 @@ class DraftTransactionOut(BaseModel):
     """A Draft Transaction as seen through the API (ADR-0036): the same
     columns as a Transaction row, each nullable because the Assistant may
     not have caught it, so the pinned Drafts block can mark what is
-    missing. `date` is the Europe/Rome calendar day."""
+    missing. `date` is the Europe/Rome calendar day. `links` is the
+    ordered list of Recurring definitions it is meant to pay, none of them
+    pinned to an Occurrence yet (issue #167)."""
 
     id: int
     type: TransactionType | None
@@ -1227,8 +1244,7 @@ class DraftTransactionOut(BaseModel):
     source_wallet_id: int | None
     destination_wallet_id: int | None
     category_id: int | None
-    recurring_cost_id: int | None
-    recurring_income_id: int | None
+    links: list[DraftLink]
     description: str | None
     # Where the Draft came from (ADR-0039, issue #156). A Draft whose
     # `origin` is `mirror` has no Discard; `purpose` says what Approving
