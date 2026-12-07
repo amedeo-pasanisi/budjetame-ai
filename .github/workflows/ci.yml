@@ -1,8 +1,14 @@
 name: CI
 
+# One run per change: a pull request is tested by `pull_request`, a push to
+# dev or a v* tag by the CD workflow that calls this one before it builds
+# (`workflow_call`), and main by `push`. A bare `push:` ran every pull
+# request branch twice.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   frontend:

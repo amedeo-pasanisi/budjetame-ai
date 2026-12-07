@@ -3,6 +3,12 @@ name: CD (dev)
 on:
   push:
     branches: [dev]
+    # Nothing here reaches an image: both build contexts are a subdirectory
+    # (./backend, ./frontend), so a docs-only push would redeploy the same
+    # code. `*.md` matches the repo root only.
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
 
 env:
   REGISTRY: ghcr.io
@@ -23,8 +29,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The deploy is gated on the tests: nothing is built, let alone deployed,
+  # from a commit CI refuses.
+  test:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: Build images
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

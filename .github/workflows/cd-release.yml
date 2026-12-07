@@ -28,6 +28,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A release candidate is tested before it is built: the tag push is the
+  # only trigger that sees this exact commit as a release.
+  test:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   # Each platform is built natively on its own runner (no QEMU emulation —
   # the frontend's npm/tsc/vite toolchain grinds for hours under it) and
   # pushed under a platform-suffixed tag. Pushing both platforms to the
@@ -35,6 +41,7 @@ jobs:
   # job below assembles the combined :vX.Y.Z tag afterwards.
   build-amd64:
     name: Build linux/amd64
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,6 +76,7 @@ jobs:
 
   build-arm64:
     name: Build linux/arm64
+    needs: test
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
