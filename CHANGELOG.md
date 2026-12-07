@@ -29,6 +29,16 @@ here and on GitHub Releases.
   changing nothing, a Backup that pays one Occurrence twice or whose
   link names a Transaction or a definition the file does not hold, and
   says which. The ledger Export and the Import are unchanged.
+- **Each link row says the Occurrence it will pay** (#166, ADR-0041): the
+  same Recurring definition picked in several rows shows its consecutive
+  Unpaid Occurrences, Skipped ones stepped over, and removing a row —
+  or a saved link, whose Occurrence is then free again — updates the
+  rows after it. Changing the type or the Transfer Wallets of a new
+  Transaction so that it pays the other kind of Recurring clears the
+  rows and says under the field how many links were removed.
+  New read: `GET /recurring-costs/{id}/next-unpaid-occurrences` (and
+  `/recurring-incomes/…`) `?count=N&freed_link_id=…` answers the dates
+  the next N new links would pay.
 - **Undo brings back every Recurring link** (#170, ADR-0031): undoing the
   delete of a Transaction that paid several Occurrences returns it with
   each link on the Occurrence it paid, in the same order. If one of them

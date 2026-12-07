@@ -7,6 +7,8 @@ import {
   apiErrorMessage,
   createTransaction,
   deleteTransaction,
+  fetchRecurringCostNextUnpaidOccurrences,
+  fetchRecurringIncomeNextUnpaidOccurrences,
   updateTransaction,
   type Category,
   type RecurringCost,
@@ -463,6 +465,7 @@ export function TransactionForm({
         row === target ? { ...row, definitionId: definitionToSelect } : row,
       )
     })
+    setLinksRemovedByFlip(0)
     rowAwaitingDefinition.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps -- newRow only reads a ref
   }, [definitionToSelect])
@@ -524,17 +527,87 @@ export function TransactionForm({
   // rows of that kind, and none for a Transfer that carries no link. Type
   // and Wallets are fixed while editing, so the kind only changes on a new
   // Transaction: its rows were picked for the other kind and are cleared,
-  // so a link of the wrong kind never reaches the API.
+  // so a link of the wrong kind never reaches the API. Nothing is asked:
+  // a notice under the field says how many links went and why (issue
+  // #166), until a row is picked again.
   const linkKind = linkKindOf(type, sourceWallet, destinationWallet)
   const previousLinkKind = useRef(initialLinkKind)
+  const [linksRemovedByFlip, setLinksRemovedByFlip] = useState(0)
   useEffect(() => {
     if (previousLinkKind.current === linkKind) return
     previousLinkKind.current = linkKind
     if (!isEditing) {
+      const picked = linkRows.filter((row) => row.definitionId !== null).length
+      if (picked > 0) {
+        setLinksRemovedByFlip(picked)
+      }
       setLinkRows([newRow()])
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- newRow only reads a ref
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on a kind flip only: it reads the rows of that render, and newRow only reads a ref
   }, [linkKind, isEditing])
+  // The Occurrence each new row will pay (ADR-0041, issue #166). The
+  // Save resolves the new links of one definition in row order, after
+  // freeing the saved links the edit removed. One new row of a definition
+  // with nothing freed pays what the list already says
+  // (`next_unpaid_occurrence_date`); a repeat, or a freed link of that
+  // definition, is the server's to say: the rules are asked, not copied.
+  // Answers are kept per definition and freed links, with the count
+  // asked for, so removing a row needs no new question.
+  const [nextUnpaid, setNextUnpaid] = useState<
+    Record<string, { asked: number; dates: string[] }>
+  >({})
+  const newRowsByDefinition = new Map<number, LinkRow[]>()
+  for (const row of linkRows) {
+    if (row.linkId === null && row.definitionId !== null) {
+      newRowsByDefinition.set(row.definitionId, [
+        ...(newRowsByDefinition.get(row.definitionId) ?? []),
+        row,
+      ])
+    }
+  }
+  const freedLinks = (editing?.links ?? []).filter(
+    (link) => !linkRows.some((row) => row.linkId === link.id),
+  )
+  const paying: Record<number, string | null> = {}
+  const toAsk: { key: string; definitionId: number; count: number; freed: number[] }[] = []
+  for (const [definitionId, rows] of newRowsByDefinition) {
+    const freed = freedLinks
+      .filter((link) => link.definition_id === definitionId)
+      .map((link) => link.id)
+    const key = `${linkKind}:${definitionId}:${freed.join(',')}`
+    const answer = nextUnpaid[key]
+    const listed = (linkKind === 'cost' ? recurringCosts : recurringIncomes).find(
+      (definition) => definition.id === definitionId,
+    )?.next_unpaid_occurrence_date
+    const dates = answer?.dates ?? (freed.length === 0 && listed ? [listed] : [])
+    rows.forEach((row, index) => {
+      paying[row.key] = dates[index] ?? null
+    })
+    if ((rows.length > 1 || freed.length > 0) && (answer?.asked ?? 0) < rows.length) {
+      toAsk.push({ key, definitionId, count: rows.length, freed })
+    }
+  }
+  const asking = toAsk.map((question) => `${question.key}:${question.count}`).join('|')
+  useEffect(() => {
+    const token = localStorage.getItem(TOKEN_KEY) ?? ''
+    for (const { key, definitionId, count, freed } of toAsk) {
+      const fetchNextUnpaid =
+        linkKind === 'cost'
+          ? fetchRecurringCostNextUnpaidOccurrences
+          : fetchRecurringIncomeNextUnpaidOccurrences
+      fetchNextUnpaid(token, definitionId, count, freed)
+        .then((dates) =>
+          setNextUnpaid((answers) =>
+            (answers[key]?.asked ?? 0) < count
+              ? { ...answers, [key]: { asked: count, dates } }
+              : answers,
+          ),
+        )
+        // The row then names no date; the Save still pays the right one.
+        .catch(() => {})
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `asking` is the questions as a value
+  }, [asking])
   const selectedWallet = wallets.find((w) => w.id === walletId)
   // The tolerant Amount Input parser (ADR-0029) is the only amount reader
   // here — Number.parseFloat would read a typed "1.000,45" as 1. The
@@ -914,11 +987,15 @@ export function TransactionForm({
           kind={linkKind}
           definitions={linkKind === 'cost' ? recurringCosts : recurringIncomes}
           rows={linkRows}
-          onPick={(key, definitionId) =>
+          paying={paying}
+          onPick={(key, definitionId) => {
             setLinkRows((rows) =>
               rows.map((row) => (row.key === key ? { ...row, definitionId } : row)),
             )
-          }
+            if (definitionId !== null) {
+              setLinksRemovedByFlip(0)
+            }
+          }}
           onRemove={(key) =>
             setLinkRows((rows) => {
               const left = rows.filter((row) => row.key !== key)
@@ -936,6 +1013,13 @@ export function TransactionForm({
           }}
           errors={errors}
         />
+      )}
+      {/* Shown where the rows were even when the Transfer now carries
+      no link at all. */}
+      {linksRemovedByFlip > 0 && (
+        <p role="status" className="text-sm text-amber-700">
+          {formatMessage({ id: 'txForm.links.removedByKind' }, { count: linksRemovedByFlip })}
+        </p>
       )}
 
       <div>

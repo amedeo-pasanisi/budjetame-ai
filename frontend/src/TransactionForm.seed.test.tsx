@@ -26,6 +26,8 @@ vi.mock('./api', () => ({
   apiErrorMessage: (error: { message: string }) => error.message,
   formatEuros: (value: string) => `€${value}`,
   createTransaction: vi.fn(),
+  // A definition seeded in two rows asks which Occurrences they pay (#166).
+  fetchRecurringCostNextUnpaidOccurrences: vi.fn(() => Promise.resolve([])),
   updateTransaction: vi.fn(),
   deleteTransaction: vi.fn(),
 }))

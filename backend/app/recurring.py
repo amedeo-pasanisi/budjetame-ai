@@ -8,7 +8,7 @@ too (issues #58, #62): the red "N unpaid" badge comes from here. Guards:
 names unique per Account case-insensitively; all data scoped to the Account
 (foreign data is a 403, ADR-0003)."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,10 @@ from app.schemas import (
 )
 from app.services import occurrences, recurring, scoping
 from app.services.recurring import COST, INCOME, Definition, Kind
+
+# The most Occurrences one preview answers (issue #166): far more link rows
+# than a form holds, and a bound on the walk a request can ask for.
+MAX_NEXT_UNPAID = 100
 
 
 def _definition_out(session: Session, definition: Definition) -> RecurringDefinitionOut:
@@ -228,6 +232,31 @@ def make_router(kind: Kind) -> APIRouter:
         needs."""
         definition = owned_or_403(session, account, definition_id)
         return _occurrences_out(session, definition)
+
+    @router.get(
+        "/{definition_id}/next-unpaid-occurrences", response_model=list[str]
+    )
+    def list_next_unpaid_occurrences(
+        definition_id: int,
+        count: int = Query(1, ge=1, le=MAX_NEXT_UNPAID),
+        freed_link_id: list[int] = Query(default_factory=list),
+        account: Account = Depends(get_current_account),
+        session: Session = Depends(get_session),
+    ) -> list[str]:
+        """The dates of the Occurrences the next `count` new links to the
+        definition would pay, in order (ADR-0041, issue #166): what the
+        Transaction form names on each link row before the Save, the same
+        definition picked in several rows included. `freed_link_id`
+        (repeatable) names the saved links the edit in progress removes:
+        a write frees them before it resolves its new links, so their
+        Occurrences are payable again. Skipped Occurrences are stepped
+        over; a frozen definition answers nothing (ADR-0028). A read: the
+        Save resolves again, at its own time."""
+        definition = owned_or_403(session, account, definition_id)
+        timeline = occurrences.timeline_for(
+            session, definition, exclude_link_ids=freed_link_id
+        )
+        return [due.isoformat() for due in timeline.next_unpaid(count)]
 
     @router.put(
         "/{definition_id}/occurrences/{occurrence_date}",

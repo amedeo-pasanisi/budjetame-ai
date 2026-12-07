@@ -1261,3 +1261,31 @@ async def test_a_transaction_linked_to_a_frozen_definition_still_gains_and_loses
     )
     assert again.status_code == 422
     assert again.json()["code"] == "transaction.frozen_recurring_income"
+
+
+# --- What the next links would pay (ADR-0041, issue #166) -------------------
+
+
+async def test_the_next_unpaid_occurrences_of_an_income_are_what_a_save_then_pins(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Preview Income Wallet")
+    salary = await _definition(client, token, "Preview Salary")
+    first = await _record(client, token, wallet_id, _new(salary))  # pays March
+    await _record(client, token, wallet_id, _new(salary))  # pays April
+
+    response = await client.get(
+        f"/recurring-incomes/{salary}/next-unpaid-occurrences",
+        params={"count": 2, "freed_link_id": [first["links"][0]["id"]]},
+        headers=_auth(token),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == ["2030-03-01", "2030-05-01"]
+    edited = await client.patch(
+        f"/transactions/{first['id']}",
+        json={"links": _new(salary, salary)},
+        headers=_auth(token),
+    )
+    assert [date for _, date in _paid(edited.json())] == response.json()

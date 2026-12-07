@@ -188,6 +188,22 @@ class Timeline:
         pays its next two Occurrences."""
         return replace(self, paid=self.paid | {due})
 
+    def next_unpaid(self, count: int) -> list[date]:
+        """The Occurrences the next `count` new links would pay, in order
+        (ADR-0041, issue #166): each the oldest Unpaid, un-Skipped one once
+        the ones before it are paid — what the Transaction form names on
+        its link rows before the Save. Empty for a frozen definition: it
+        accepts no link (ADR-0028)."""
+        timeline = self
+        dues: list[date] = []
+        for _ in range(count):
+            due = timeline.oldest_unpaid()
+            if due is None:
+                break
+            dues.append(due)
+            timeline = timeline.paying(due)
+        return dues
+
     def states(self, today: date) -> list[tuple[date, bool]]:
         """The Occurrences section's read (ADR-0026): every non-Paid
         Occurrence — its own date (ADR-0024) and whether the user excused

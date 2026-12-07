@@ -22,3 +22,4 @@ export const deleteRecurringCost = api.delete
 export const undoRecurringCostDelete = api.undoDelete
 export const fetchRecurringCostOccurrences = api.fetchOccurrences
 export const setRecurringCostOccurrenceSkipped = api.setOccurrenceSkipped
+export const fetchRecurringCostNextUnpaidOccurrences = api.fetchNextUnpaidOccurrences

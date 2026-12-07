@@ -1239,3 +1239,100 @@ async def test_a_transaction_linked_to_a_frozen_definition_still_gains_and_loses
     )
     assert again.status_code == 422
     assert again.json()["code"] == "transaction.frozen_recurring_cost"
+
+
+# --- What the next links would pay (ADR-0041, issue #166) -------------------
+#
+# The form names the Occurrence each new link row will pay before the Save:
+# the read answers the next N for one definition, under the write's rules.
+
+
+async def _would_pay(
+    client: AsyncClient,
+    token: str,
+    definition_id: int,
+    count: int,
+    freed: tuple[int, ...] = (),
+) -> list[str]:
+    response = await client.get(
+        f"/recurring-costs/{definition_id}/next-unpaid-occurrences",
+        params={"count": count, "freed_link_id": list(freed)},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_the_next_unpaid_occurrences_are_what_a_save_then_pins(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Preview Wallet")
+    internet = await _definition(client, token, "Preview Internet")
+    skipped = await client.put(
+        f"/recurring-costs/{internet}/occurrences/2030-04-01",
+        json={"skipped": True},
+        headers=_auth(token),
+    )
+    assert skipped.status_code == 200
+    await _record(client, token, wallet_id, _new(internet))  # pays March
+
+    # April is Skipped and March Paid: both are stepped over.
+    preview = await _would_pay(client, token, internet, 3)
+
+    assert preview == ["2030-05-01", "2030-06-01", "2030-07-01"]
+    recorded = await _record(client, token, wallet_id, _new(internet, internet, internet))
+    assert [date for _, date in _paid(recorded)] == preview
+
+
+async def test_the_links_an_edit_drops_count_as_freed_in_the_preview(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    wallet_id = await _create_wallet(client, token, "Freed Wallet")
+    internet = await _definition(client, token, "Freed Internet")
+    first = await _record(client, token, wallet_id, _new(internet))  # pays March
+    await _record(client, token, wallet_id, _new(internet))  # pays April
+    march_link = first["links"][0]["id"]
+
+    assert await _would_pay(client, token, internet, 2) == ["2030-05-01", "2030-06-01"]
+    preview = await _would_pay(client, token, internet, 2, freed=(march_link,))
+
+    assert preview == ["2030-03-01", "2030-05-01"]
+    edited = await client.patch(
+        f"/transactions/{first['id']}",
+        json={"links": _new(internet, internet)},
+        headers=_auth(token),
+    )
+    assert [date for _, date in _paid(edited.json())] == preview
+
+
+async def test_the_preview_follows_the_rules_of_the_definition(
+    client: AsyncClient,
+) -> None:
+    token = await _fresh(client)
+    other = await _fresh(client)
+    internet = await _definition(client, token, "Rules Internet")
+
+    # Another Account's definition is not found (ADR-0003).
+    foreign = await client.get(
+        f"/recurring-costs/{internet}/next-unpaid-occurrences",
+        params={"count": 1},
+        headers=_auth(other),
+    )
+    assert foreign.status_code == 403
+    # The count is at least one.
+    none = await client.get(
+        f"/recurring-costs/{internet}/next-unpaid-occurrences",
+        params={"count": 0},
+        headers=_auth(token),
+    )
+    assert none.status_code == 422
+    # One Occurrence when no count is given.
+    default = await client.get(
+        f"/recurring-costs/{internet}/next-unpaid-occurrences", headers=_auth(token)
+    )
+    assert default.json() == ["2030-03-01"]
+    # A frozen definition takes no link (ADR-0028): nothing would be paid.
+    await client.post(f"/recurring-costs/{internet}/freeze", headers=_auth(token))
+    assert await _would_pay(client, token, internet, 2) == []
