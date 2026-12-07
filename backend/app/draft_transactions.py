@@ -8,6 +8,8 @@ it in the same step, taking the form's edited payload as an optional
 override. Foreign or missing answers 403 (ADR-0003), a broken rule 422
 with the message as `detail`, like every other resource."""
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
@@ -32,12 +34,25 @@ from app.schemas import (
 from app.services import bundle_keys
 from app.services import draft_transactions as draft_service
 from app.services import mirrors as mirror_service
+from app.services import recurring as recurring_service
 from app.services import scoping, transactions as transaction_service
-from app.transactions import _transaction_out, _write_warning
+from app.transactions import _transaction_out, _write_warning, link_requests
 
 router = APIRouter(prefix="/draft-transactions", tags=["draft-transactions"])
 
 _REFERENCE_NOT_FOUND = "Wallet, Category, Recurring Cost, or Recurring Income not found"
+
+
+def _written(payload: DraftTransactionWrite, *, exclude_unset: bool) -> dict[str, Any]:
+    """The fields of a Draft write as the service takes them: the listed
+    Recurring definitions as `LinkEntry`s, each of the kind it states."""
+    fields = payload.model_dump(exclude_unset=exclude_unset)
+    if fields.get("links") is not None:
+        fields["links"] = [
+            recurring_service.LinkEntry(recurring_service.KINDS[link.kind], link.definition_id)
+            for link in payload.links or ()
+        ]
+    return fields
 
 
 def _owned_draft_or_403(
@@ -71,7 +86,10 @@ def _draft_out(session: Session, draft: DraftTransaction) -> DraftTransactionOut
         source_wallet_id=draft.source_wallet_id,
         destination_wallet_id=draft.destination_wallet_id,
         category_id=draft.category_id,
-        links=[DraftLink(**link) for link in draft_service.links_of(draft)],
+        links=[
+            DraftLink(kind=link.kind.noun, definition_id=link.definition_id)
+            for link in draft_service.links_of(draft)
+        ],
         description=draft.description,
         created_at=draft.created_at,
     )
@@ -97,7 +115,7 @@ def create_draft_transaction(
 ) -> DraftTransactionOut:
     try:
         draft = draft_service.create_draft(
-            session, account.id, **payload.model_dump()
+            session, account.id, **_written(payload, exclude_unset=False)
         )
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
@@ -114,7 +132,7 @@ def update_draft_transaction(
     draft = _owned_draft_or_403(session, account, draft_id)
     try:
         draft = draft_service.update_draft(
-            session, account.id, draft, changes=payload.model_dump(exclude_unset=True)
+            session, account.id, draft, changes=_written(payload, exclude_unset=True)
         )
     except scoping.NotOwned:
         raise HTTPException(status_code=403, detail=_REFERENCE_NOT_FOUND) from None
@@ -167,12 +185,12 @@ def approve_draft_transaction(
     own Assistant on a linked Contact Wallet proposes its mirror to the
     other Account."""
     draft = _owned_draft_or_403(session, account, draft_id)
+    override: dict[str, Any] | None = None
+    if payload is not None:
+        override = {**payload.model_dump(), "links": link_requests(payload.links)}
     try:
         transaction = draft_service.approve_draft(
-            session,
-            account.id,
-            draft,
-            override=payload.model_dump() if payload is not None else None,
+            session, account.id, draft, override=override
         )
     except scoping.NotOwned as error:
         raise not_owned(error, _REFERENCE_NOT_FOUND) from None

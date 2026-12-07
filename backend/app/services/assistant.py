@@ -98,8 +98,10 @@ from app.models import (
 from app.services import draft_bundles as bundle_service
 from app.services import draft_transactions as draft_service
 from app.services.assistant_settings import assistant_key_for
+from app.services.recurring import COST, INCOME, LinkEntry
 from app.services.scoping import NotOwned
 from app.services.shared_expenses import SharedExpense, SharedExpenseRuleError
+from app.services.transactions import linkable_kinds
 
 # What the server itself answers, keyed by the Account's Locale (CONTEXT.md:
 # every client formats and speaks in the Locale; a server-written reply too).
@@ -175,21 +177,15 @@ _DRAFT_TYPES = ("expense", "income", "transfer")
 # #167); the tools name them as one list of ids per kind (issue #168),
 # because the prompt lists Costs and Incomes apart and the two number
 # their ids apart: `_links_of_tool_fields` and `_draft_payload` are the
-# one translation between the two.
-_TOOL_DRAFT_FIELDS = (
-    "type",
-    "amount",
-    "date",
-    "wallet_id",
-    "source_wallet_id",
-    "destination_wallet_id",
-    "category_id",
-    "recurring_cost_ids",
-    "recurring_income_ids",
-    "description",
-)
+# one translation between the two. The other fields are the Draft's own,
+# under the same names and in the same order.
 # The tools' two lists of Recurring definitions and the kind each holds.
-_LINK_FIELDS = {"recurring_cost_ids": "cost", "recurring_income_ids": "income"}
+_LINK_FIELDS = {"recurring_cost_ids": COST, "recurring_income_ids": INCOME}
+_TOOL_DRAFT_FIELDS = tuple(
+    name
+    for field in draft_service.DRAFT_FIELDS
+    for name in (_LINK_FIELDS if field == "links" else (field,))
+)
 _ID_FIELDS = (
     "wallet_id",
     "source_wallet_id",
@@ -674,7 +670,9 @@ def validate_draft(
                 "in the prompt; use a listed id or leave category_id null"
             )
     for name, link_kind in _LINK_FIELDS.items():
-        out[name] = _definition_ids(catalog, name, link_kind, out[name], listed=name in listed)
+        out[name] = _definition_ids(
+            catalog, name, link_kind.noun, out[name], listed=name in listed
+        )
     costs, incomes = out["recurring_cost_ids"], out["recurring_income_ids"]
 
     if kind in ("expense", "income"):
@@ -695,9 +693,17 @@ def validate_draft(
             )
         if out["category_id"] is not None:
             raise ToolError("a transfer never carries a category; leave category_id null")
-    if kind == "income" and costs:
+    # The ledger's own rule (ADR-0027/0041), as far as the Draft says:
+    # each leg it already names is enough to tell, and what it does not
+    # say yet rules nothing out.
+    fitting = linkable_kinds(
+        kind,
+        source_is_contact=_is_contact(catalog, out["source_wallet_id"]),
+        destination_is_contact=_is_contact(catalog, out["destination_wallet_id"]),
+    )
+    if kind == "income" and costs and COST not in fitting:
         raise ToolError("an income cannot pay recurring costs; leave recurring_cost_ids empty")
-    if kind == "expense" and incomes:
+    if kind == "expense" and incomes and INCOME not in fitting:
         raise ToolError(
             "an expense cannot receive recurring incomes; leave recurring_income_ids empty"
         )
@@ -706,18 +712,13 @@ def validate_draft(
             "the recurring links of a draft are all one kind; leave recurring_cost_ids or "
             "recurring_income_ids empty"
         )
-    if kind == "transfer" and (costs or incomes):
-        # Each leg the Draft already names is enough to tell (ADR-0027):
-        # a Cost is paid from an own Wallet to a Contact Wallet, an Income
-        # is received the other way round.
-        from_contact = _is_contact(catalog, out["source_wallet_id"])
-        to_contact = _is_contact(catalog, out["destination_wallet_id"])
-        if costs and (from_contact is True or to_contact is False):
+    if kind == "transfer":
+        if costs and COST not in fitting:
             raise ToolError(
                 "a transfer pays recurring costs only from one of the user's own wallets to "
                 "a contact wallet; leave recurring_cost_ids empty"
             )
-        if incomes and (from_contact is False or to_contact is True):
+        if incomes and INCOME not in fitting:
             raise ToolError(
                 "a transfer receives recurring incomes only from a contact wallet to one of "
                 "the user's own wallets; leave recurring_income_ids empty"
@@ -908,12 +909,12 @@ def bundle_keys_in_transcript(transcript: Sequence[Message]) -> set[str]:
     }
 
 
-def _links_of_tool_fields(fields: dict[str, Any]) -> list[dict[str, Any]]:
-    """The list of definitions a Draft stores (`draft_service.DraftLink`)
+def _links_of_tool_fields(fields: dict[str, Any]) -> list[LinkEntry]:
+    """The list of definitions a Draft stores (`draft_service.links_of`)
     for the tools' two validated lists, each in its order. Only one of the
     two has entries (`validate_draft`)."""
     return [
-        {"kind": kind, "definition_id": definition_id}
+        LinkEntry(kind, definition_id)
         for name, kind in _LINK_FIELDS.items()
         for definition_id in fields[name]
     ]
@@ -934,7 +935,7 @@ def _draft_payload(draft: DraftTransaction) -> dict[str, Any]:
         "destination_wallet_id": draft.destination_wallet_id,
         "category_id": draft.category_id,
         **{
-            name: [link["definition_id"] for link in links if link["kind"] == kind]
+            name: [link.definition_id for link in links if link.kind is kind]
             for name, kind in _LINK_FIELDS.items()
         },
         "description": draft.description,

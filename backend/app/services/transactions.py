@@ -25,11 +25,10 @@ freed before its new ones resolve. The write is atomic: one link that
 cannot be made refuses it whole, and nothing is ever severed silently.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date as DateObj, datetime
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -45,7 +44,14 @@ from app.models import (
 )
 from app.services import recurring as recurring_service
 from app.services.occurrences import Timeline, timeline_for
-from app.services.recurring import COST, INCOME, Definition, Kind, kind_of
+from app.services.recurring import (
+    COST,
+    INCOME,
+    Definition,
+    Kind,
+    LinkEntry,
+    kind_of,
+)
 from app.services.rules import RuleError
 from app.services.scoping import NotOwned, owned_or_raise
 
@@ -55,10 +61,6 @@ class TransactionRuleError(RuleError):
     Each rule names itself with a code (issue #152): a Shared Expense, a
     bundle Approve or a proposed change can meet any of them, and those
     screens say every refusal from the catalog in the user's Language."""
-
-
-# The kinds by the name the wire and the Backup give them.
-_KINDS: dict[str, Kind] = {COST.noun: COST, INCOME.noun: INCOME}
 
 
 @dataclass(frozen=True)
@@ -75,22 +77,6 @@ class LinkRequest:
     link_id: int | None = None
     definition_id: int | None = None
     kind: Kind | None = None
-
-
-def link_requests(
-    entries: Iterable[LinkRequest | Mapping[str, Any]] | None,
-) -> list[LinkRequest]:
-    """The entries of a write as `LinkRequest`s: the HTTP layer hands the
-    schema's dumped entries, the other services build them. No list at all
-    is no links."""
-    return [
-        entry
-        if isinstance(entry, LinkRequest)
-        else LinkRequest(
-            link_id=entry.get("link_id"), definition_id=entry.get("definition_id")
-        )
-        for entry in entries or ()
-    ]
 
 
 class LinkDefinitionNotFound(NotOwned, RuleError):
@@ -140,7 +126,7 @@ def _frozen_link_error(definition: Definition) -> TransactionRuleError:
 
 
 def _check_pin_free(
-    session: Session, definition: Definition, occurrence_date: str | None
+    session: Session, definition: Definition, occurrence_date: DateObj | None
 ) -> None:
     """An undo's pin must land on a free Occurrence (ADR-0031): the
     definition accepts links (not frozen, ADR-0028) and no Transaction pins
@@ -149,14 +135,14 @@ def _check_pin_free(
         raise _frozen_link_error(definition)
     if occurrence_date is None:
         return
-    if timeline_for(session, definition).is_paid(DateObj.fromisoformat(occurrence_date)):
+    if timeline_for(session, definition).is_paid(occurrence_date):
         raise TransactionRuleError(
-            f"The Occurrence of {occurrence_date} of the recurring "
+            f"The Occurrence of {occurrence_date.isoformat()} of the recurring "
             f'{kind_of(definition).noun} "{definition.name}" was already paid '
             "by another Transaction",
             code="transaction.occurrence_paid",
             name=definition.name,
-            date=occurrence_date,
+            date=occurrence_date.isoformat(),
         )
 
 
@@ -615,7 +601,7 @@ def create_transaction(
     source_wallet_id: int | None = None,
     destination_wallet_id: int | None = None,
     category_id: int | None = None,
-    links: Iterable[LinkRequest | Mapping[str, Any]] | None = None,
+    links: Iterable[LinkRequest] | None = None,
     description: str | None = None,
     latitude: Decimal | None = None,
     longitude: Decimal | None = None,
@@ -643,7 +629,7 @@ def create_transaction(
     # Occurrence" invariant against a concurrent double-link race. A new
     # Transaction has no link to keep: an entry naming a link id is refused.
     _, new_links = _resolve_links(
-        session, account_id, link_requests(links), type=type, wallets=wallets
+        session, account_id, list(links or ()), type=type, wallets=wallets
     )
     # Lock the touched Wallets in ascending id order and enforce the freeze
     # rule under the lock, so the write serializes with a concurrent freeze
@@ -724,10 +710,10 @@ def update_transaction(
             )
         transaction.category_id = category_id
     if "links" in changes:
-        # The complete list the Transaction should end with (ADR-0041);
-        # null is the empty list. Absent, the stored links are untouched:
-        # an edit of the date or the amount never moves a pin.
-        _set_links(session, account_id, transaction, link_requests(changes["links"]))
+        # The complete list the Transaction should end with (ADR-0041), as
+        # `LinkRequest`s; null is the empty list. Absent, the stored links
+        # are untouched: an edit of the date or the amount never moves a pin.
+        _set_links(session, account_id, transaction, list(changes["links"] or ()))
     if "amount" in changes:
         transaction.amount = changes["amount"]
     if "date" in changes:
@@ -787,7 +773,7 @@ def undo_transaction(
     source_wallet_id: int | None = None,
     destination_wallet_id: int | None = None,
     category_id: int | None = None,
-    links: Sequence[Mapping[str, Any]] = (),
+    links: Sequence[LinkEntry] = (),
     description: str | None = None,
     latitude: Decimal | None = None,
     longitude: Decimal | None = None,
@@ -860,27 +846,24 @@ def undo_transaction(
     # — no Transaction ever carried that — is refused here by name rather
     # than by the one-payer-per-Occurrence index.
     replayed: list[tuple[Definition, DateObj | None]] = []
-    seen: set[tuple[Kind, int, str]] = set()
+    seen: set[LinkEntry] = set()
     for entry in links:
-        kind = _KINDS[entry["kind"]]
-        definition = _owned_definition(session, kind, account_id, entry["definition_id"])
-        if kind is not _fitting_kind(type, wallets):
+        definition = _owned_definition(session, entry.kind, account_id, entry.definition_id)
+        if entry.kind is not _fitting_kind(type, wallets):
             raise _refuse_kind(definition, type, wallets)
-        pinned: str | None = entry.get("occurrence_date")
-        if pinned is not None:
-            if (kind, definition.id, pinned) in seen:
+        if entry.occurrence_date is not None:
+            if entry in seen:
                 raise TransactionRuleError(
                     f"A Transaction cannot pay the same Occurrence twice: the "
-                    f'recurring {kind.noun} "{definition.name}" on {pinned}',
+                    f'recurring {entry.kind.noun} "{definition.name}" on '
+                    f"{entry.occurrence_date.isoformat()}",
                     code="transaction.link_occurrence_twice",
                     name=definition.name,
-                    date=pinned,
+                    date=entry.occurrence_date.isoformat(),
                 )
-            seen.add((kind, definition.id, pinned))
-        _check_pin_free(session, definition, pinned)
-        replayed.append(
-            (definition, DateObj.fromisoformat(pinned) if pinned else None)
-        )
+            seen.add(entry)
+        _check_pin_free(session, definition, entry.occurrence_date)
+        replayed.append((definition, entry.occurrence_date))
 
     # Lock wallets in ascending id order
     lock_wallets(session, *(w.id for w in wallets))

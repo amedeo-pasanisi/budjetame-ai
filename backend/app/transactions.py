@@ -1,8 +1,8 @@
 import base64
 import binascii
 import json
-from datetime import datetime, timedelta
-from typing import Literal
+from collections.abc import Iterable
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import Select, func, select
@@ -26,6 +26,7 @@ from app.models import (
 from app.rule_errors import not_owned, rule_violation
 from app.schemas import (
     RecurringLinkOut,
+    RecurringLinkWrite,
     TransactionCreate,
     TransactionDeleteOut,
     TransactionOut,
@@ -35,6 +36,7 @@ from app.schemas import (
     fmt_coord,
 )
 from app.services import mirrors as mirror_service
+from app.services import recurring as recurring_service
 from app.services import scoping, transactions as transaction_service
 from app.services import wallets as wallet_service
 from app.services.exports import ExportRow, build_export_workbook
@@ -67,22 +69,29 @@ def _owned_transaction_or_403(
 
 
 def _link_out(link: RecurringLink) -> RecurringLinkOut:
-    """The API view of one Recurring link (ADR-0041): exactly one of its
-    two definition columns is set, and says the kind."""
-    if link.recurring_cost_id is not None:
-        kind: Literal["cost", "income"] = "cost"
-        definition_id = link.recurring_cost_id
-    else:
-        assert link.recurring_income_id is not None
-        kind, definition_id = "income", link.recurring_income_id
+    """The API view of one Recurring link (ADR-0041)."""
+    entry = recurring_service.link_entry(link)
     return RecurringLinkOut(
         id=link.id,
-        kind=kind,
-        definition_id=definition_id,
+        kind=entry.kind.noun,
+        definition_id=entry.definition_id,
         occurrence_date=(
-            link.occurrence_date.isoformat() if link.occurrence_date is not None else None
+            entry.occurrence_date.isoformat() if entry.occurrence_date is not None else None
         ),
     )
+
+
+def link_requests(
+    entries: Iterable[RecurringLinkWrite] | None,
+) -> list[transaction_service.LinkRequest]:
+    """The list of links a write names, as the service takes it; no list
+    at all (or null) is no links."""
+    return [
+        transaction_service.LinkRequest(
+            link_id=entry.link_id, definition_id=entry.definition_id
+        )
+        for entry in entries or ()
+    ]
 
 
 def _transaction_out(
@@ -504,7 +513,7 @@ def create_transaction(
             source_wallet_id=payload.source_wallet_id,
             destination_wallet_id=payload.destination_wallet_id,
             category_id=payload.category_id,
-            links=[entry.model_dump() for entry in payload.links],
+            links=link_requests(payload.links),
             description=payload.description,
             latitude=payload.latitude,
             longitude=payload.longitude,
@@ -539,12 +548,12 @@ def update_transaction(
     an Approved other half is proposed a replacement — never changed. The
     Account whose side changed is told (issue #159)."""
     transaction = _owned_transaction_or_403(session, account, transaction_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if "links" in changes:
+        changes["links"] = link_requests(payload.links)
     try:
         transaction, told = mirror_service.edit_by_hand(
-            session,
-            account.id,
-            transaction,
-            changes=payload.model_dump(exclude_unset=True),
+            session, account.id, transaction, changes=changes
         )
     except scoping.NotOwned as error:
         raise not_owned(
@@ -622,7 +631,16 @@ def undo_transaction(
             source_wallet_id=payload.source_wallet_id,
             destination_wallet_id=payload.destination_wallet_id,
             category_id=payload.category_id,
-            links=[entry.model_dump() for entry in payload.links],
+            links=[
+                recurring_service.LinkEntry(
+                    recurring_service.KINDS[entry.kind],
+                    entry.definition_id,
+                    date.fromisoformat(entry.occurrence_date)
+                    if entry.occurrence_date is not None
+                    else None,
+                )
+                for entry in payload.links
+            ],
             description=payload.description,
             latitude=payload.latitude,
             longitude=payload.longitude,

@@ -21,7 +21,7 @@ its own table and no derived read, Export, Backup, Restore or Duplicate
 check ever selects from it.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from datetime import date as DateObj
 from decimal import Decimal
 from typing import Any
@@ -39,7 +39,7 @@ from app.models import (
 from app.services import bundle_keys
 from app.services import mirrors as mirror_service
 from app.services import recurring as recurring_service
-from app.services.recurring import COST, INCOME, Kind
+from app.services.recurring import LinkEntry, link_entry
 from app.services.rules import RuleError
 from app.services.scoping import owned_or_raise
 from app.services.transactions import (
@@ -50,7 +50,9 @@ from app.services.transactions import (
 
 # The fields a Draft carries, in the wire's order; the endpoints write any
 # subset of them. `links` is the ordered list of Recurring definitions the
-# Draft is meant to pay (`links_of`); the others are columns.
+# Draft is meant to pay (`links_of`); the others are columns. The one list
+# of them: a replacement or a removal fixes them all (`_check_fixed_fields`),
+# and the Assistant's tools name the same fields (`assistant.py`).
 DRAFT_FIELDS = (
     "type",
     "amount",
@@ -72,36 +74,19 @@ _REFERENCES: dict[str, Any] = {
     "category_id": Category,
 }
 
-# The kinds by the name the wire gives them.
-_KINDS: dict[str, Kind] = {COST.noun: COST, INCOME.noun: INCOME}
 
-# One listed definition as the wire and the callers name it: `kind`
-# ("cost" or "income") and `definition_id`. Unlike a Transaction's link
-# entry it says its kind: a Draft may have no type yet to tell it, and the
-# two kinds number their definitions apart.
-DraftLink = Mapping[str, Any]
-
-
-def links_of(draft: DraftTransaction) -> list[dict[str, Any]]:
-    """The Recurring definitions a Draft is meant to pay, in order, each as
-    `{"kind", "definition_id"}` — what a write takes back."""
-    return [
-        {"kind": COST.noun, "definition_id": link.recurring_cost_id}
-        if link.recurring_cost_id is not None
-        else {"kind": INCOME.noun, "definition_id": link.recurring_income_id}
-        for link in draft.links
-    ]
+def links_of(draft: DraftTransaction) -> list[LinkEntry]:
+    """The Recurring definitions a Draft is meant to pay, in order — what a
+    write takes back. Each is a `LinkEntry` with no Occurrence: unlike a
+    Transaction's link request it says its kind, because a Draft may have
+    no type yet to tell it and the two kinds number their definitions
+    apart."""
+    return [link_entry(link) for link in draft.links]
 
 
-def _link_rows(links: Iterable[DraftLink] | None) -> list[DraftRecurringLink]:
+def _link_rows(links: Iterable[LinkEntry] | None) -> list[DraftRecurringLink]:
     """The rows of a list of intended definitions; no list is no rows."""
-    return [
-        DraftRecurringLink(
-            recurring_cost_id=link["definition_id"] if link["kind"] == COST.noun else None,
-            recurring_income_id=link["definition_id"] if link["kind"] == INCOME.noun else None,
-        )
-        for link in links or ()
-    ]
+    return [DraftRecurringLink(**link.column) for link in links or ()]
 
 
 class DraftRuleError(RuleError):
@@ -116,7 +101,14 @@ def _check_fixed_fields(
     #156): it is a Transfer of that amount on that day with that person,
     and only the Wallet of one's own is to pick. A field sent back with the
     value it already has is no change — the form sends every field."""
-    for field in mirror_service.fixed_fields(session, draft):
+    # A replacement or a removal is the receiver's own Transaction,
+    # changed or removed: there is nothing to complete on it (issue #158).
+    fixed = (
+        DRAFT_FIELDS
+        if mirror_service.is_change(draft)
+        else mirror_service.fixed_fields(session, draft)
+    )
+    for field in fixed:
         if field not in fields:
             continue
         value = fields[field]
@@ -125,7 +117,7 @@ def _check_fixed_fields(
         if field == "links":
             # Only a replacement or a removal fixes them (issue #158); on a
             # new mirrored Draft they are the receiver's own to fill.
-            unchanged = [dict(link) for link in value or ()] == links_of(draft)
+            unchanged = list(value or ()) == links_of(draft)
         else:
             unchanged = value == getattr(draft, field)
         if not unchanged:
@@ -156,9 +148,7 @@ def _check_references(session: Session, account_id: int, fields: dict[str, Any])
         if value is not None:
             owned_or_raise(session, model, account_id, value)
     for link in fields.get("links") or ():
-        recurring_service.owned(
-            session, _KINDS[link["kind"]], account_id, link["definition_id"]
-        )
+        recurring_service.owned(session, link.kind, account_id, link.definition_id)
 
 
 def _as_day(value: str | None) -> DateObj | None:
@@ -188,13 +178,13 @@ def create_draft(
     source_wallet_id: int | None = None,
     destination_wallet_id: int | None = None,
     category_id: int | None = None,
-    links: Iterable[DraftLink] | None = None,
+    links: Iterable[LinkEntry] | None = None,
     description: str | None = None,
 ) -> DraftTransaction:
     """Store a Draft with any subset of a Transaction's fields (ADR-0036).
     `date` is a Europe/Rome calendar day (`YYYY-MM-DD`) or none; `links`
-    is the ordered list of Recurring definitions it is meant to pay
-    (`DraftLink`), the same one allowed more than once."""
+    is the ordered list of Recurring definitions it is meant to pay, the
+    same one allowed more than once."""
     links = list(links or ())
     references: dict[str, Any] = {
         "wallet_id": wallet_id,
@@ -228,8 +218,8 @@ def update_draft(
     """Apply `changes` — the fields present in the PATCH, each applied even
     when null (clearing it), absent ones untouched — after checking that
     every new reference is the Account's own (ADR-0003). `links`, when
-    present, is the whole list the Draft ends with (none or empty clears
-    it). A mirrored Draft keeps what the other person's Transaction fixed:
+    present, is the whole list the Draft ends with, as `LinkEntry`s (none
+    or empty clears it). A mirrored Draft keeps what the other person's Transaction fixed:
     `DraftRuleError`."""
     if mirror_service.is_mirror(draft):
         _check_fixed_fields(session, draft, changes)
@@ -294,7 +284,7 @@ def _draft_as_create(draft: DraftTransaction) -> dict[str, Any]:
     # Recurring Cost on money coming in is refused by the kind rule rather
     # than looked up as a Recurring Income.
     fields["links"] = [
-        LinkRequest(definition_id=link["definition_id"], kind=_KINDS[link["kind"]])
+        LinkRequest(definition_id=link.definition_id, kind=link.kind)
         for link in links_of(draft)
     ]
     return fields
@@ -311,7 +301,8 @@ def approve_draft(
     in one database transaction. `override`, when given, is the full
     create payload the form sent back after a rejected one-tap Approve
     (the edited fields, `TransactionCreate`'s keyword arguments); without
-    it the Draft is judged as it stands. Either way the rules are the
+    it the Draft is judged as it stands; its `links` are `LinkRequest`s.
+    Either way the rules are the
     ledger's own `create_transaction` — Wallet and Category types, frozen
     Wallets, Recurring pins — so a typed Transaction and an approved Draft
     cannot drift; a rule it breaks raises `TransactionRuleError` (422) and

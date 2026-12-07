@@ -26,6 +26,7 @@ from app.models import (
     Wallet,
 )
 from app.services import contact_links as contact_link_service
+from app.services.recurring import COST, INCOME, link_entry
 from app.services.backup import (
     BackupCategory,
     BackupLink,
@@ -105,22 +106,20 @@ def export_backup(
 
     # --- Build BackupLink rows: every link of every Transaction, in the
     # Transaction's own order (issue #169, ADR-0041) ---
+    definition_names = {COST: recurring_cost_names, INCOME: recurring_income_names}
     backup_links = [
         BackupLink(
             transaction_id=t.id,
-            kind="cost" if link.recurring_cost_id else "income",
-            definition_name=(
-                recurring_cost_names[link.recurring_cost_id]
-                if link.recurring_cost_id
-                else recurring_income_names[link.recurring_income_id or 0]
-            ),
+            kind=entry.kind.noun,
+            definition_name=definition_names[entry.kind][entry.definition_id],
             occurrence_date=(
-                link.occurrence_date.isoformat() if link.occurrence_date else None
+                entry.occurrence_date.isoformat() if entry.occurrence_date else None
             ),
             id=link.id,
         )
         for t in transactions
         for link in t.links
+        for entry in (link_entry(link),)
     ]
 
     # --- Build BackupWallet rows ---

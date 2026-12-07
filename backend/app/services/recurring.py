@@ -27,7 +27,7 @@ frozen definition with no linked Transaction — delete and its undo
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import cast
+from typing import Literal, cast
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select, text
@@ -52,15 +52,16 @@ LinkColumn = InstrumentedAttribute[int | None]
 class Kind:
     """One kind of Recurring definition — everything that differs between
     the Costs side and the Incomes side (ADR-0011): the mapped model, the
-    noun the rule messages use ("recurring cost"), the label the HTTP
-    details use ("Recurring Cost"), and how the kind hangs off the shared
+    noun the rule messages use ("recurring cost") — also the name the wire
+    and the Backup give the kind — the label the HTTP details use
+    ("Recurring Cost"), and how the kind hangs off the shared
     tables — the column on RecurringLink that carries its pins (issue #164)
     and the column on RecurringSkip that carries its skips, plus the keyword that
     sets the latter on a new skip row. Identity-compared: the two kinds are
     the module's singletons."""
 
     model: type[RecurringCost] | type[RecurringIncome]
-    noun: str
+    noun: Literal["cost", "income"]
     label: str
     pin_column: LinkColumn
     skip_column: LinkColumn

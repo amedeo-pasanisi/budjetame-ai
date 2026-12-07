@@ -46,7 +46,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
-from app.services.recurring import KINDS
+from app.services.recurring import COST, KINDS, LinkEntry
 from app.services.transactions import linkable_kinds
 
 TRANSACTIONS_HEADER = [
@@ -978,20 +978,9 @@ def restore_from_backup(
                     if link.occurrence_date
                     else None
                 )
-                if link.kind == "cost":
-                    t.links.append(
-                        RecurringLink(
-                            recurring_cost_id=cost_name_map[link.definition_name.lower()],
-                            occurrence_date=pin,
-                        )
-                    )
-                else:
-                    t.links.append(
-                        RecurringLink(
-                            recurring_income_id=income_name_map[link.definition_name.lower()],
-                            occurrence_date=pin,
-                        )
-                    )
+                names = cost_name_map if link.kind == COST.noun else income_name_map
+                entry = LinkEntry(KINDS[link.kind], names[link.definition_name.lower()], pin)
+                t.links.append(RecurringLink(**entry.column, occurrence_date=pin))
             session.add(t)
 
         session.commit()

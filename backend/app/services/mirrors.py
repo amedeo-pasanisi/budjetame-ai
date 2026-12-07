@@ -229,30 +229,17 @@ def contact_slot(session: Session, draft: DraftTransaction) -> _ContactSlot:
     return "destination_wallet_id"
 
 
-_EVERY_DRAFT_FIELD = (
-    "type",
-    "amount",
-    "date",
-    "wallet_id",
-    "source_wallet_id",
-    "destination_wallet_id",
-    "category_id",
-    "links",
-    "description",
-)
-
-
 def fixed_fields(session: Session, draft: DraftTransaction) -> tuple[str, ...]:
     """What the receiver of a mirrored Draft cannot change: it is a
     Transfer of that amount on that day with that person. The Wallet of
     their own, the Description and the Recurring links are theirs — the
     other person's definitions never cross into this Account (ADR-0041). A Share
     (issue #157) is an Expense of that amount on that day on the Contact
-    Wallet; its Category is theirs. A replacement or a removal is the
-    receiver's own Transaction, changed or removed: there is nothing to
-    complete on it (issue #158)."""
-    if is_change(draft):
-        return _EVERY_DRAFT_FIELD
+    Wallet; its Category is theirs. Not for a replacement or a removal:
+    that is the receiver's own Transaction, changed or removed, and fixes
+    every field a Draft has (issue #158) — the Draft service, which holds
+    the list of them, says so itself."""
+    assert not is_change(draft)
     slot = contact_slot(session, draft)
     fixed = ("type", "amount", "date", "wallet_id")
     return fixed if slot in fixed else (*fixed, slot)
