@@ -599,6 +599,59 @@ async def test_editing_again_updates_the_replacement_and_editing_back_withdraws_
     assert await _drafts(client, pair.marco) == []
 
 
+async def test_a_replacement_still_pending_lists_the_links_my_transaction_has_now(
+    client: AsyncClient,
+) -> None:
+    """Marco links his half while Ame's correction of it is still waiting:
+    the replacement lists what his Transaction pays now (issue #167), and
+    still does after Ame corrects again."""
+    pair = await _approved(client, "replace-links")
+    incomes = []
+    for name in ("Chg relinks internet", "Chg relinks gas"):
+        created = await client.post(
+            "/recurring-incomes",
+            json={
+                "name": name,
+                "amount": "10.00",
+                "interval_value": 1,
+                "interval_unit": "months",
+                "start_date": "2026-11-01",
+            },
+            headers=pair.marco,
+        )
+        assert created.status_code == 201, created.text
+        incomes.append(created.json()["id"])
+    internet, gas = incomes
+    await _edit(client, pair.ame, pair.mine["id"], amount="30.00")
+    (first,) = await _drafts(client, pair.marco)
+    assert first["links"] == []
+
+    linked = await _edit(
+        client, pair.marco, pair.twin["id"], links=[{"definition_id": internet}]
+    )
+
+    assert linked.status_code == 200, linked.text
+    (waiting,) = await _drafts(client, pair.marco)
+    assert (waiting["id"], waiting["amount"]) == (first["id"], "30.00")
+    assert waiting["links"] == [{"kind": "income", "definition_id": internet}]
+
+    kept = linked.json()["links"][0]["id"]
+    await _edit(
+        client,
+        pair.marco,
+        pair.twin["id"],
+        links=[{"link_id": kept}, {"definition_id": gas}],
+    )
+    await _edit(client, pair.ame, pair.mine["id"], amount="35.00")
+
+    (second,) = await _drafts(client, pair.marco)
+    assert (second["id"], second["amount"]) == (first["id"], "35.00")
+    assert second["links"] == [
+        {"kind": "income", "definition_id": internet},
+        {"kind": "income", "definition_id": gas},
+    ]
+
+
 async def test_deleting_my_half_of_a_pair_proposes_a_removal_and_leaves_the_twin_alone(
     client: AsyncClient,
 ) -> None:

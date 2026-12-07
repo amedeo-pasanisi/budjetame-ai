@@ -457,6 +457,28 @@ def _carries_description(
     return shape is not None and shape.with_description
 
 
+def _listed_links(target: Transaction) -> list[DraftRecurringLink]:
+    """The definition of every Recurring link `target` has, in order, as
+    the rows of a Draft proposing a change to it (issue #167)."""
+    return [
+        DraftRecurringLink(
+            recurring_cost_id=link.recurring_cost_id,
+            recurring_income_id=link.recurring_income_id,
+        )
+        for link in target.links
+    ]
+
+
+def _relist_links(session: Session, target: Transaction) -> None:
+    """Make every replacement and removal waiting for `target` in its own
+    Account list the links it has now (issue #167): such a Draft says what
+    the Transaction is, and Approve leaves its links as they are."""
+    if target.mirror_key is None:
+        return
+    for draft in _changes_waiting(session, target.account_id, target.mirror_key):
+        draft.links[:] = _listed_links(target)
+
+
 def _change_draft(
     target: Transaction,
     purpose: DraftPurpose,
@@ -483,13 +505,7 @@ def _change_draft(
         source_wallet_id=target.source_wallet_id,
         destination_wallet_id=target.destination_wallet_id,
         category_id=target.category_id,
-        links=[
-            DraftRecurringLink(
-                recurring_cost_id=link.recurring_cost_id,
-                recurring_income_id=link.recurring_income_id,
-            )
-            for link in target.links
-        ],
+        links=_listed_links(target),
         description=description,
         origin=DraftOrigin.MIRROR.value,
         purpose=purpose.value,
@@ -579,6 +595,10 @@ def follow_edit(
             draft.amount = transaction.amount
             draft.date = _day(transaction)
             draft.description = description
+            # The replacement is the other Account's Transaction as it is
+            # now: every link it has today, not the ones it had when the
+            # first edit was proposed (issue #167).
+            draft.links[:] = _listed_links(other)
         return True
     session.add(
         _change_draft(
@@ -647,6 +667,9 @@ def edit_by_hand(
     before = (transaction.amount, transaction.date, transaction.description)
     with _one_transaction(session):
         update_transaction(session, account_id, transaction, changes=changes, commit=False)
+        if "links" in changes:
+            # One's own Drafts only: links never cross Accounts.
+            _relist_links(session, transaction)
         touched = follow_edit(
             session,
             transaction,
