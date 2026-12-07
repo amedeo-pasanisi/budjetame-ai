@@ -69,6 +69,22 @@ handler says so:
   renders `AppShell` or `App` signed in lists it in its `vi.mock('./api')`
   (`openChangeStream: vi.fn(() => () => {})`).
 
+## What a push starts
+
+The table is in `docs/deploy-oracle.md` (Environments & pipeline); read it
+before pushing. What it means for the work:
+
+- **A branch with no pull request gets no CI.** Run its suites locally
+  before handing it over, or open a pull request to have them run.
+- **A push to `dev` deploys to `dev.budjetame.de`** once CI passes, about
+  8 minutes later; a red CI means nothing was deployed. Watch it with
+  `gh run watch`.
+- **A push to `dev` touching only root `*.md` or `docs/` runs nothing**,
+  CI included: docs can be pushed alone without a redeploy.
+- **A change to `.github/workflows/` is tested by pushing it**: it is not
+  in the ignore list, so the push to `dev` runs the new pipeline end to
+  end. Report the run's result with the change.
+
 ## Backend tests
 
 - The seam is HTTP: tests call the app through `httpx`; `app.services` is

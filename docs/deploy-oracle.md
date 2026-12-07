@@ -15,15 +15,35 @@ land on dev):
 Pushing to `main` deploys nothing (CI only); releases are cut from `main`
 commits as tags.
 
-- **CI** (`.github/workflows/ci.yml`): on every push/PR — frontend lint +
-  build + vitest; backend mypy + pytest (testcontainers).
+What each push starts (since 2026-12-07):
+
+| You push | Runs |
+|---|---|
+| `dev`, with a change outside root `*.md` and `docs/` | **CD (dev)**: CI, then build, then deploy — about 8 minutes |
+| `dev`, touching only root `*.md` or `docs/` | nothing |
+| `main` | CI |
+| a branch with an open pull request | CI, once |
+| a branch with no pull request | nothing |
+| a `v*` tag | **CD (release)**: CI, then build, then deploy to dev |
+
+- **CI** (`.github/workflows/ci.yml`): frontend lint + build + vitest;
+  backend mypy + pytest (testcontainers). It runs on pull requests, on
+  pushes to `main`, and as the first job of both CD workflows, which call
+  it as a reusable workflow (`workflow_call`). One run per change: `dev`
+  and tags are tested inside their CD run, never by a second CI run.
 - **CD — dev** (`.github/workflows/cd.yml`): on push to the `dev` branch —
-  builds `backend:dev`/`frontend:dev` (linux/amd64, on the AMD64 runner),
-  pushes them to GHCR, then SSHes to the dev VM and runs
-  `docker compose -f compose.deploy.yaml -p budjetame-ai up -d`. Fast
-  iteration; a floating tag, rebuilt on every push.
+  runs CI, and only when it passes builds `backend:dev`/`frontend:dev`
+  (linux/amd64, on the AMD64 runner), pushes them to GHCR, then SSHes to
+  the dev VM and runs
+  `docker compose -f compose.deploy.yaml -p budjetame-ai up -d`. A commit
+  CI refuses is never built or deployed. A floating tag, rebuilt on every
+  push that can change an image: both build contexts are a subdirectory
+  (`./backend`, `./frontend`), so a push touching only root `*.md` or
+  `docs/` is ignored (`paths-ignore`). A new top-level path that an image
+  comes to depend on must stay out of that list.
 - **CD — release** (`.github/workflows/cd-release.yml`): on a `v*` tag —
-  the release candidate. Builds the exact artifact prod will run: both
+  the release candidate. Runs CI first, then builds the exact artifact
+  prod will run: both
   platforms, each natively (linux/amd64 on the AMD64 runner, linux/arm64
   on GitHub's free ARM64 runner — no QEMU emulation, which makes JS
   toolchain builds grind for hours), pushed as platform-suffixed tags and
@@ -55,8 +75,9 @@ commits as tags.
 
 ### Release ritual
 
-1. **Ride on dev** — do the work on the `dev` branch; every push previews
-   on `dev.budjetame.de`. Dev is where problems surface, not stage.
+1. **Ride on dev** — do the work on the `dev` branch; every push that
+   passes CI previews on `dev.budjetame.de` (docs-only pushes deploy
+   nothing). Dev is where problems surface, not stage.
 2. **Cut the tag** — update `CHANGELOG.md` (that section becomes the
    release notes), commit, then `git tag -a vX.Y.Z` on the green `main`
    commit and push it. `cd-release.yml` builds both platforms and deploys

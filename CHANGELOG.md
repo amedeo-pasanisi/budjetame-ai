@@ -7,6 +7,15 @@ here and on GitHub Releases.
 
 ## [Unreleased]
 
+### Changed
+
+- **Deploys wait for the tests**: CD (dev) and CD (release) run CI first
+  and build only when it passes. A push to `dev` that touches only root
+  Markdown or `docs/` no longer redeploys, and CI runs once per change —
+  on pull requests, on `main`, and inside the CD workflows — instead of on
+  every push. A branch with no pull request is no longer tested by CI
+  (`docs/deploy-oracle.md`).
+
 ## [v1.15.0] — 2026-12-04
 
 ### Added

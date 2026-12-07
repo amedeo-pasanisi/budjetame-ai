@@ -14,4 +14,4 @@ Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/do
 
 ### Working in this repo
 
-Before adding an endpoint, a screen action or a test, read `docs/agents/working-in-this-repo.md`: the per-tier shape of a change and the test traps (shared test database, mocked api barrel, remembered Recurring side).
+Before adding an endpoint, a screen action or a test, or pushing a branch, read `docs/agents/working-in-this-repo.md`: the per-tier shape of a change, the test traps (shared test database, mocked api barrel, remembered Recurring side), and what a push starts (CI, deploy, or nothing).
