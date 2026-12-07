@@ -276,14 +276,6 @@ class Transaction(Base):
     )
 
     @property
-    def link(self) -> "RecurringLink | None":
-        """The first Recurring link of the Transaction, or None: the shim
-        for the one reader that still carries at most one link through
-        (ADR-0041, issue #165) — the Backup's three sheet columns (issue
-        #169). Everything else reads `links`."""
-        return self.links[0] if self.links else None
-
-    @property
     def in_live_pair(self) -> bool:
         """Whether this Transaction is still a half of a mirrored pair: it
         has a key and the link the pair runs over is still there (issues

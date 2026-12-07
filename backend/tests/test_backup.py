@@ -14,6 +14,7 @@ from decimal import Decimal
 from io import BytesIO
 from itertools import count
 
+import pytest
 from httpx import AsyncClient
 from openpyxl import load_workbook
 from sqlalchemy import select
@@ -29,6 +30,7 @@ from app.models import (
     Wallet,
     WalletType,
 )
+from account_helpers import Auth, register_person
 from conftest import (
     SEED_EMAIL,
     SEED_PASSWORD,
@@ -39,8 +41,7 @@ _UNIQUE = count(1)
 
 TRANSACTIONS_HEADER = [
     "date", "type", "amount", "wallet", "source wallet", "destination wallet",
-    "category", "description", "location", "recurring cost", "recurring income",
-    "occurrence date", "id",
+    "category", "description", "location", "id",
 ]
 WALLETS_HEADER = ["name", "type", "frozen", "id"]
 CATEGORIES_HEADER = ["name", "type", "icon", "color", "id"]
@@ -400,7 +401,7 @@ async def test_backup_export_includes_transfer_with_recurring_names(
     client: AsyncClient,
 ) -> None:
     """A Transfer linked to a Recurring Cost carries the cost name in the
-    recurring columns."""
+    Links sheet (issue #169)."""
     token = await _login(client)
     wallet_name = _name("Backup Transfer W")
     contact_name = _name("Backup Contact")
@@ -440,10 +441,10 @@ async def test_backup_export_includes_transfer_with_recurring_names(
     # source and destination wallets
     assert transfer[4] == wallet_name
     assert transfer[5] == contact_name
-    # recurring cost name (column 9)
-    assert transfer[9] == cost_name
-    # no recurring income
-    assert transfer[10] == ""
+    # its link is a row of the Links sheet, keyed by the Transaction's id
+    assert [r[:4] for r in sheets["Links"][1:] if r[2] == cost_name] == [
+        [transfer[-1], "cost", cost_name, "2026-04-01"]
+    ]
 
 
 async def test_backup_export_has_attachment_headers(client: AsyncClient) -> None:
@@ -528,6 +529,8 @@ async def test_restore_round_trip(client: AsyncClient) -> None:
     # Metadata: origin should match, exported_at differs
     assert cells1["Metadata"][1] == cells2["Metadata"][1]  # same origin
     assert cells1["Metadata"][2] != cells2["Metadata"][2]  # different timestamps
+
+
 async def test_restore_origin_mismatch_warns(client: AsyncClient) -> None:
     """A backup whose origin doesn't match the signed-in Account warns but
     can still proceed."""
@@ -613,6 +616,7 @@ async def test_restore_empty_backup_clears_data(client: AsyncClient) -> None:
         recurring_costs=[],
         recurring_incomes=[],
         skips=[],
+        links=[],
         origin=SEED_EMAIL,
     )
 
@@ -633,3 +637,285 @@ async def test_restore_empty_backup_clears_data(client: AsyncClient) -> None:
     assert len(cells_after["Recurring Costs"]) == 1  # just header
     assert len(cells_after["Recurring Incomes"]) == 1  # just header
     assert len(cells_after["Skips"]) == 1  # just header
+
+
+# --- Every Recurring link (issue #169, ADR-0041) ------------------------------
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+LINKS_HEADER = ["transaction id", "kind", "definition name", "occurrence date", "id"]
+OLD_TRANSACTIONS_HEADER = [
+    "date", "type", "amount", "wallet", "source wallet", "destination wallet",
+    "category", "description", "location", "recurring cost", "recurring income",
+    "occurrence date", "id",
+]
+
+
+async def _fresh(client: AsyncClient) -> Auth:
+    """A new Account: a Restore replaces everything, so each of these cases
+    has its own."""
+    return (await register_person(client, "links", prefix="backup")).auth
+
+
+async def _definition(
+    client: AsyncClient, auth: Auth, kind: str, name: str, start_date: str
+) -> int:
+    response = await client.post(
+        f"/recurring-{kind}s",
+        json={
+            "name": name,
+            "amount": "50.00",
+            "interval_value": 1,
+            "interval_unit": "months",
+            "start_date": start_date,
+        },
+        headers=auth,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _post(client: AsyncClient, auth: Auth, path: str, **payload: object) -> dict:
+    response = await client.post(path, json=payload, headers=auth)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _paid(client: AsyncClient, auth: Auth) -> dict[str, list[tuple[str, str, str]]]:
+    """What a client reads back: per Transaction (by description), its links
+    in order as (kind, definition name, Occurrence date)."""
+    names: dict[tuple[str, int], str] = {}
+    for kind in ("cost", "income"):
+        response = await client.get(
+            f"/recurring-{kind}s?include_frozen=true", headers=auth
+        )
+        assert response.status_code == 200, response.text
+        for definition in response.json():
+            names[(kind, definition["id"])] = definition["name"]
+    response = await client.get("/transactions", headers=auth)
+    assert response.status_code == 200, response.text
+    return {
+        t["description"]: [
+            (link["kind"], names[(link["kind"], link["definition_id"])], link["occurrence_date"])
+            for link in t["links"]
+        ]
+        for t in response.json()["items"]
+        if t["description"]
+    }
+
+
+async def _restore(client: AsyncClient, auth: Auth, content: bytes):  # type: ignore[no-untyped-def]
+    return await client.post(
+        "/backup/restore",
+        files={"file": ("backup.xlsx", content, XLSX)},
+        headers=auth,
+    )
+
+
+async def _backup(client: AsyncClient, auth: Auth) -> bytes:
+    response = await client.get("/backup/export", headers=auth)
+    assert response.status_code == 200, response.text
+    return response.content
+
+
+def _edited(content: bytes, edit) -> bytes:  # type: ignore[no-untyped-def]
+    """The workbook after `edit(workbook)`, as a hand-altered Backup."""
+    workbook = load_workbook(BytesIO(content))
+    edit(workbook)
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+async def _account_with_links(client: AsyncClient) -> Auth:
+    """An Expense paying Rent twice and Gas once, and an Income covering one
+    Salary Occurrence."""
+    auth = await _fresh(client)
+    wallet = (await _post(client, auth, "/wallets", name="Bank", type="checking"))["id"]
+    rent = await _definition(client, auth, "cost", "Rent", "2026-01-01")
+    gas = await _definition(client, auth, "cost", "Gas", "2026-02-10")
+    salary = await _definition(client, auth, "income", "Salary", "2026-03-27")
+    await _post(
+        client, auth, "/transactions",
+        type="expense", amount="130.00", date="2026-04-02", wallet_id=wallet,
+        description="one debit",
+        links=[{"definition_id": rent}, {"definition_id": gas}, {"definition_id": rent}],
+    )
+    await _post(
+        client, auth, "/transactions",
+        type="income", amount="2000.00", date="2026-04-03", wallet_id=wallet,
+        description="pay", links=[{"definition_id": salary}],
+    )
+    await _post(
+        client, auth, "/transactions",
+        type="expense", amount="5.00", date="2026-04-04", wallet_id=wallet,
+        description="coffee",
+    )
+    return auth
+
+
+PAID = {
+    "one debit": [
+        ("cost", "Rent", "2026-01-01"),
+        ("cost", "Gas", "2026-02-10"),
+        ("cost", "Rent", "2026-02-01"),
+    ],
+    "pay": [("income", "Salary", "2026-03-27")],
+    "coffee": [],
+}
+
+
+async def test_backup_and_restore_carry_every_link(client: AsyncClient) -> None:
+    """A Transaction with several links, the same definition twice among
+    them, comes back from a Restore paying the same Occurrences."""
+    auth = await _account_with_links(client)
+    assert await _paid(client, auth) == PAID
+
+    content = await _backup(client, auth)
+    sheets = _cells(content)
+    assert sheets["Transactions"][0] == TRANSACTIONS_HEADER
+    assert sheets["Links"][0] == LINKS_HEADER
+    assert sorted(row[1:4] for row in sheets["Links"][1:]) == [
+        ["cost", "Gas", "2026-02-10"],
+        ["cost", "Rent", "2026-01-01"],
+        ["cost", "Rent", "2026-02-01"],
+        ["income", "Salary", "2026-03-27"],
+    ]
+
+    response = await _restore(client, auth, content)
+    assert response.status_code == 200, response.text
+    assert await _paid(client, auth) == PAID
+
+
+def _to_old_layout(workbook) -> None:  # type: ignore[no-untyped-def]
+    """Rewrite a Backup the way the app wrote it before issue #169: no
+    Links sheet, and three link columns on the Transactions sheet holding
+    one link per Transaction."""
+    links: dict[str, tuple[str, str, str]] = {}
+    for transaction_id, kind, name, occurrence_date, _ in list(
+        workbook["Links"].iter_rows(values_only=True)
+    )[1:]:
+        links[str(transaction_id)] = (kind, name, occurrence_date)
+    del workbook["Links"]
+    sheet = workbook["Transactions"]
+    sheet.insert_cols(10, 3)
+    for column, title in enumerate(OLD_TRANSACTIONS_HEADER, start=1):
+        sheet.cell(row=1, column=column, value=title)
+    for row in range(2, sheet.max_row + 1):
+        link = links.get(str(sheet.cell(row=row, column=13).value))
+        if link is not None:
+            kind, name, occurrence_date = link
+            sheet.cell(row=row, column=10 if kind == "cost" else 11, value=name)
+            sheet.cell(row=row, column=12, value=occurrence_date)
+
+
+def _without_transactions(workbook) -> None:  # type: ignore[no-untyped-def]
+    sheet = workbook["Transactions"]
+    sheet.delete_rows(2, sheet.max_row)
+
+
+async def test_restore_reads_a_backup_in_the_old_three_column_layout(
+    client: AsyncClient,
+) -> None:
+    """A Backup taken before the Links sheet existed still restores: each
+    Transaction's three link columns are one link (ADR-0030)."""
+    auth = await _fresh(client)
+    wallet = (await _post(client, auth, "/wallets", name="Bank", type="checking"))["id"]
+    rent = await _definition(client, auth, "cost", "Rent", "2026-01-01")
+    salary = await _definition(client, auth, "income", "Salary", "2026-03-27")
+    for month in ("01", "02"):
+        await _post(
+            client, auth, "/transactions",
+            type="expense", amount="700.00", date=f"2026-{month}-05",
+            wallet_id=wallet, description=f"rent {month}",
+            links=[{"definition_id": rent}],
+        )
+    await _post(
+        client, auth, "/transactions",
+        type="income", amount="2000.00", date="2026-04-03", wallet_id=wallet,
+        description="pay", links=[{"definition_id": salary}],
+    )
+    old = _edited(await _backup(client, auth), _to_old_layout)
+    assert _cells(old)["Transactions"][0] == OLD_TRANSACTIONS_HEADER
+    assert "Links" not in _sheet_names(old)
+
+    # Empty the ledger first, so what is read back can only come from the file.
+    response = await _restore(client, auth, _edited(old, _without_transactions))
+    assert response.status_code == 200, response.text
+    assert await _paid(client, auth) == {}
+
+    response = await _restore(client, auth, old)
+    assert response.status_code == 200, response.text
+    assert await _paid(client, auth) == {
+        "rent 01": [("cost", "Rent", "2026-01-01")],
+        "rent 02": [("cost", "Rent", "2026-02-01")],
+        "pay": [("income", "Salary", "2026-03-27")],
+    }
+
+
+def _link_cell(workbook, definition: str, occurrence_date: str, column: int):  # type: ignore[no-untyped-def]
+    """A cell of the Links row paying that Occurrence (columns from 1, in
+    LINKS_HEADER order)."""
+    for row in workbook["Links"].iter_rows(min_row=2):
+        if row[2].value == definition and row[3].value == occurrence_date:
+            return row[column - 1]
+    raise AssertionError(f"no link row for {definition} {occurrence_date}")
+
+
+def _pays_an_occurrence_twice(workbook) -> None:  # type: ignore[no-untyped-def]
+    _link_cell(workbook, "Rent", "2026-02-01", 4).value = "2026-01-01"
+
+
+def _names_an_unknown_transaction(workbook) -> None:  # type: ignore[no-untyped-def]
+    _link_cell(workbook, "Gas", "2026-02-10", 1).value = 987654321
+
+
+def _names_an_unknown_definition(workbook) -> None:  # type: ignore[no-untyped-def]
+    _link_cell(workbook, "Gas", "2026-02-10", 3).value = "Electricity"
+
+
+def _names_a_definition_of_the_other_kind(workbook) -> None:  # type: ignore[no-untyped-def]
+    _link_cell(workbook, "Salary", "2026-03-27", 2).value = "cost"
+
+
+def _old_layout_paying_an_occurrence_twice(workbook) -> None:  # type: ignore[no-untyped-def]
+    """Two Transactions of an old-layout Backup on one Rent Occurrence."""
+    sheet = workbook["Transactions"]
+    sheet.insert_cols(10, 3)
+    for column, title in enumerate(OLD_TRANSACTIONS_HEADER, start=1):
+        sheet.cell(row=1, column=column, value=title)
+    del workbook["Links"]
+    for row in (2, 3):
+        sheet.cell(row=row, column=10, value="Rent")
+        sheet.cell(row=row, column=12, value="2026-01-01")
+
+
+@pytest.mark.parametrize(
+    ("edit", "said"),
+    [
+        (_pays_an_occurrence_twice, ["Rent", "2026-01-01", "twice"]),
+        (_names_an_unknown_transaction, ["987654321"]),
+        (_names_an_unknown_definition, ["Electricity"]),
+        (_names_a_definition_of_the_other_kind, ["Salary"]),
+        (_old_layout_paying_an_occurrence_twice, ["Rent", "2026-01-01", "twice"]),
+    ],
+)
+async def test_restore_refuses_links_that_cannot_be_and_changes_nothing(
+    client: AsyncClient, edit, said: list[str]  # type: ignore[no-untyped-def]
+) -> None:
+    """One Occurrence paid twice, or a link naming a Transaction or a
+    definition the file does not hold: the Restore is refused as a whole,
+    says what is wrong, and the Account stays as it was."""
+    auth = await _account_with_links(client)
+    before = await _backup(client, auth)
+
+    response = await _restore(client, auth, _edited(before, edit))
+
+    assert response.status_code == 422, response.text
+    for word in said:
+        assert word in response.json()["detail"]
+    assert await _paid(client, auth) == PAID
+    after = _cells(await _backup(client, auth))
+    del after["Metadata"]
+    expected = _cells(before)
+    del expected["Metadata"]
+    assert after == expected

@@ -28,6 +28,22 @@ here and on GitHub Releases.
   linked person leaves the links to you; one proposing a correction to a
   Transaction of yours shows every link that Transaction has, and
   approving it keeps them on their Occurrences.
+- **A Backup holds every Recurring link** (#169, ADR-0041): the workbook
+  has a Links sheet, one row per link — the Transaction's id, the kind,
+  the definition name, the Occurrence date — so a Restore brings back
+  exactly which Occurrences were Paid, also for a Transaction that pays
+  several. The Transactions sheet no longer has its three link columns;
+  a Backup taken before this change still restores. A Restore refuses,
+  changing nothing, a Backup that pays one Occurrence twice or whose
+  link names a Transaction or a definition the file does not hold, and
+  says which. The ledger Export and the Import are unchanged.
+- **Undo brings back every Recurring link** (#170, ADR-0031): undoing the
+  delete of a Transaction that paid several Occurrences returns it with
+  each link on the Occurrence it paid, in the same order. If one of them
+  was paid by another Transaction in the meantime, the undo fails as a
+  whole and the toast says so — now in the app's Language, like every
+  other rule an undo can meet. A replay naming one Occurrence twice is
+  refused (`transaction.link_occurrence_twice`).
 
 ### Changed
 
@@ -42,8 +58,7 @@ here and on GitHub Releases.
   new link, resolved); the kind is never sent. On `PATCH`, `links` left
   out keeps the stored links and an empty list removes them. Undo sends
   the links back as it received them. The Android app must be updated
-  with the server; the Assistant and the Backup still carry one link
-  (#168, #169).
+  with the server; the Assistant still carries one link (#168).
 - **Breaking — the Draft Transaction API carries a list of Recurring
   definitions** (#167, ADR-0041), with no legacy fields:
   `recurring_cost_id` and `recurring_income_id` are gone from the Draft

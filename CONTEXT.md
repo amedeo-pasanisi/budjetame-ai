@@ -227,7 +227,7 @@ _Avoid_: API key, token, credential, secret
 ### Backup and recovery
 
 **Backup**:
-A multi-sheet .xlsx exported on demand from Settings carrying the Account's whole data state: Transactions including Opening Balances, Wallets, Categories, Recurring Costs and Recurring Incomes, and skips. Entities are keyed by name (the restore path rebuilds by name), with the original database ids carried alongside for reference. Unlike an Export it is unfiltered and complete, and it is downloaded to wherever the user wants — the app's off-site safety net.
+A multi-sheet .xlsx exported on demand from Settings carrying the Account's whole data state: Transactions including Opening Balances, Wallets, Categories, Recurring Costs and Recurring Incomes, skips, and every Recurring link of every Transaction with the Occurrence it pays. Entities are keyed by name (the restore path rebuilds by name), with the original database ids carried alongside for reference; a Recurring link names its Transaction by that row's id, a key inside the file only. Unlike an Export it is unfiltered and complete, and it is downloaded to wherever the user wants — the app's off-site safety net.
 _Avoid_: export all, full export, dump, snapshot
 
 **Restore**:
@@ -235,7 +235,7 @@ The Settings action that replaces the Account's current data — Transactions, W
 _Avoid_: re-import, import a backup, rollback
 
 **Undo**:
-The 10-second window after deleting a Transaction, a Frozen Wallet or a frozen Recurring definition in which that deletion can be reversed: one stack of up to three toasts (newest first) sits at the bottom of the screen on every tab, each naming what was deleted and running its own countdown, and tapping Undo re-creates the very same entity — same id; for a Transaction the same Recurring pin, for a Wallet or definition still frozen — through a dedicated endpoint. If the pinned Occurrence was already paid by another Transaction in the meantime, or the deleted Wallet's or definition's name was taken, the undo fails with a specific message rather than silently re-linking or renaming. The window is client-enforced and dies with the session.
+The 10-second window after deleting a Transaction, a Frozen Wallet or a frozen Recurring definition in which that deletion can be reversed: one stack of up to three toasts (newest first) sits at the bottom of the screen on every tab, each naming what was deleted and running its own countdown, and tapping Undo re-creates the very same entity — same id; for a Transaction every Recurring link on the Occurrence it paid, for a Wallet or definition still frozen — through a dedicated endpoint. If one of those Occurrences was already paid by another Transaction in the meantime, or the deleted Wallet's or definition's name was taken, the undo fails as a whole with a specific message rather than silently re-linking, renaming, or restoring only some of the links. The window is client-enforced and dies with the session.
 _Avoid_: undo history, redo, soft delete, trash
 
 ### Forms
@@ -308,6 +308,7 @@ _Avoid_: language setting, regional format, i18n setting
 - An invitation works once and can be revoked while nobody has opened it; a Contact Wallet has at most one pending, and creating another replaces it. Only an active Contact Wallet that carries no Contact link can be invited from or picked, and freezing a Contact Wallet revokes its pending invitation. An Account cannot open its own invitation, and two Accounts have at most one Contact link between them.
 - Each side of a Contact link sees the other person under one name: the Account that opened the invitation, the name the inviter typed on it; the inviter, the name of its own Contact Wallet. Nothing the opener types crosses back.
 - Cutting a Contact link drops the pending mirrored Draft Transactions between the two Accounts, in both directions; Approved Transactions and both Contact Wallets stay. Deleting a linked Contact Wallet, or the Account, cuts its Contact links the same way: a linked Frozen Contact Wallet is not refused Delete, since having no Transaction it loses nothing, and its Undo brings it back unlinked. After any end, the two Accounts can link again only with a new invitation, and mirroring starts again from that moment.
+- A Restore brings back each Recurring link on the Occurrence the Backup says it paid; it never resolves a pin again. A Backup that pays one Occurrence twice, or whose link names a Transaction or a Recurring definition the file does not hold, is refused as a whole. A Backup taken when a Transaction had one link at most still restores (ADR-0030, ADR-0041).
 - A Backup carries no Contact link. A Restore cuts every Contact link of the Account; linking again takes a new invitation.
 
 ## Non-goals

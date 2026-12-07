@@ -762,8 +762,13 @@ def undo_transaction(
     # as the client kept it — its kind, its definition, its Occurrence —
     # and that Occurrence must still be free on the definition's Timeline,
     # or the undo fails with an explicit message rather than re-linking
-    # elsewhere. The kind must be the one the Transaction carries.
+    # elsewhere. The kind must be the one the Transaction carries. Every
+    # link is checked before anything is written, so the undo comes back
+    # whole or not at all (issue #170); a list naming one Occurrence twice
+    # — no Transaction ever carried that — is refused here by name rather
+    # than by the one-payer-per-Occurrence index.
     replayed: list[tuple[Definition, DateObj | None]] = []
+    seen: set[tuple[Kind, int, str]] = set()
     for entry in links:
         kind = _KINDS[entry["kind"]]
         if kind is not _fitting_kind(type, wallets):
@@ -772,6 +777,13 @@ def undo_transaction(
             session, kind, account_id, entry["definition_id"]
         )
         pinned: str | None = entry.get("occurrence_date")
+        if pinned is not None:
+            if (kind, definition.id, pinned) in seen:
+                raise TransactionRuleError(
+                    "A Transaction cannot pay the same Occurrence twice",
+                    code="transaction.link_occurrence_twice",
+                )
+            seen.add((kind, definition.id, pinned))
         _check_pin_free(session, definition, pinned)
         replayed.append(
             (definition, DateObj.fromisoformat(pinned) if pinned else None)
