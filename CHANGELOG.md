@@ -7,6 +7,8 @@ here and on GitHub Releases.
 
 ## [Unreleased]
 
+## [v1.16.0] — 2026-12-07
+
 ### Added
 
 - **One Transaction pays several Occurrences** (#165, ADR-0041): the
@@ -971,3 +973,5 @@ behind the live deployment at budjetame.de.
 [v1.12.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.12.0
 [v1.13.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.13.0
 [v1.14.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.14.0
+[v1.15.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.15.0
+[v1.16.0]: https://github.com/amedeo-pasanisi/budjetame-ai/releases/tag/v1.16.0
