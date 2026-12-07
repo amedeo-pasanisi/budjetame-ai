@@ -87,6 +87,10 @@ INCOME = Kind(
 )
 
 
+# The kinds by the name the wire and the Backup give them: "cost", "income".
+KINDS: dict[str, Kind] = {COST.noun: COST, INCOME.noun: INCOME}
+
+
 def kind_of(definition: Definition) -> Kind:
     """The kind of a definition row."""
     return COST if isinstance(definition, RecurringCost) else INCOME

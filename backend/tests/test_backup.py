@@ -786,6 +786,44 @@ async def test_backup_and_restore_carry_every_link(client: AsyncClient) -> None:
     assert await _paid(client, auth) == PAID
 
 
+async def test_restore_keeps_the_links_of_transfers_with_a_contact_wallet(
+    client: AsyncClient,
+) -> None:
+    """A Transfer to a Contact Wallet pays Recurring Costs and one from it
+    receives Recurring Incomes (ADR-0027): both come back from a Restore."""
+    auth = await _fresh(client)
+    bank = (await _post(client, auth, "/wallets", name="Bank", type="checking"))["id"]
+    chiara = (await _post(client, auth, "/wallets", name="Chiara", type="contact"))["id"]
+    loan = await _definition(client, auth, "cost", "Loan", "2026-01-01")
+    internet = await _definition(client, auth, "income", "Internet", "2026-01-05")
+    await _post(
+        client, auth, "/transactions",
+        type="transfer", amount="50.00", date="2026-02-02",
+        source_wallet_id=bank, destination_wallet_id=chiara,
+        description="to chiara", links=[{"definition_id": loan}],
+    )
+    await _post(
+        client, auth, "/transactions",
+        type="transfer", amount="60.00", date="2026-02-03",
+        source_wallet_id=chiara, destination_wallet_id=bank,
+        description="from chiara",
+        links=[{"definition_id": internet}, {"definition_id": internet}],
+    )
+    paid = {
+        "to chiara": [("cost", "Loan", "2026-01-01")],
+        "from chiara": [
+            ("income", "Internet", "2026-01-05"),
+            ("income", "Internet", "2026-02-05"),
+        ],
+    }
+    assert await _paid(client, auth) == paid
+
+    response = await _restore(client, auth, await _backup(client, auth))
+
+    assert response.status_code == 200, response.text
+    assert await _paid(client, auth) == paid
+
+
 def _to_old_layout(workbook) -> None:  # type: ignore[no-untyped-def]
     """Rewrite a Backup the way the app wrote it before issue #169: no
     Links sheet, and three link columns on the Transactions sheet holding
@@ -889,6 +927,53 @@ def _old_layout_paying_an_occurrence_twice(workbook) -> None:  # type: ignore[no
         sheet.cell(row=row, column=12, value="2026-01-01")
 
 
+def _transaction_row(workbook, description: str):  # type: ignore[no-untyped-def]
+    """The cells of the Transactions row with that description (in
+    TRANSACTIONS_HEADER order)."""
+    for row in workbook["Transactions"].iter_rows(min_row=2):
+        if row[7].value == description:
+            return row
+    raise AssertionError(f"no Transaction row described {description}")
+
+
+def _add_link(  # type: ignore[no-untyped-def]
+    workbook, description: str, kind: str, definition: str, occurrence_date: str
+) -> None:
+    """One more Links row, on the Transaction with that description."""
+    transaction_id = _transaction_row(workbook, description)[9].value
+    workbook["Links"].append([transaction_id, kind, definition, occurrence_date, 0])
+
+
+def _a_cost_link_on_an_income(workbook) -> None:  # type: ignore[no-untyped-def]
+    """Beside its Salary: two kinds on one Transaction."""
+    _add_link(workbook, "pay", "cost", "Gas", "2026-03-10")
+
+
+def _an_income_link_on_an_expense(workbook) -> None:  # type: ignore[no-untyped-def]
+    _add_link(workbook, "coffee", "income", "Salary", "2026-04-27")
+
+
+def _a_link_on_a_transfer_between_own_wallets(workbook) -> None:  # type: ignore[no-untyped-def]
+    workbook["Wallets"].append(["Savings", "checking", "False", 0])
+    row = _transaction_row(workbook, "coffee")
+    row[1].value, row[3].value, row[4].value, row[5].value = (
+        "transfer", None, "Bank", "Savings",
+    )
+    _add_link(workbook, "coffee", "cost", "Gas", "2026-03-10")
+
+
+def _a_link_on_an_opening_balance(workbook) -> None:  # type: ignore[no-untyped-def]
+    _transaction_row(workbook, "coffee")[1].value = "opening_balance"
+    _add_link(workbook, "coffee", "cost", "Gas", "2026-03-10")
+
+
+def _old_layout_with_a_cost_on_an_income(workbook) -> None:  # type: ignore[no-untyped-def]
+    """An old-layout Backup whose Income row names a Recurring Cost."""
+    _to_old_layout(workbook)
+    row = _transaction_row(workbook, "pay")
+    row[9].value, row[10].value, row[11].value = "Gas", None, "2026-03-10"
+
+
 @pytest.mark.parametrize(
     ("edit", "said"),
     [
@@ -897,6 +982,12 @@ def _old_layout_paying_an_occurrence_twice(workbook) -> None:  # type: ignore[no
         (_names_an_unknown_definition, ["Electricity"]),
         (_names_a_definition_of_the_other_kind, ["Salary"]),
         (_old_layout_paying_an_occurrence_twice, ["Rent", "2026-01-01", "twice"]),
+        # A link of a kind its Transaction cannot carry (ADR-0041).
+        (_a_cost_link_on_an_income, ["Gas", "income"]),
+        (_an_income_link_on_an_expense, ["Salary", "expense"]),
+        (_a_link_on_a_transfer_between_own_wallets, ["Gas", "transfer"]),
+        (_a_link_on_an_opening_balance, ["Gas", "opening_balance"]),
+        (_old_layout_with_a_cost_on_an_income, ["Gas", "income"]),
     ],
 )
 async def test_restore_refuses_links_that_cannot_be_and_changes_nothing(

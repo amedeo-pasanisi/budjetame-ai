@@ -134,23 +134,53 @@ def _is_contact(wallet: Wallet) -> bool:
     return wallet.type == WalletType.CONTACT.value
 
 
-def _fitting_kind(type: str, wallets: Sequence[Wallet]) -> Kind | None:
-    """The kind every link of a Transaction must have (ADR-0027/0041),
-    picked by its type and, for a Transfer, its direction: money going out
-    pays Recurring Costs, money coming in Recurring Incomes. None for a
-    Transaction that carries no link: a Transfer whose pair is not exactly
-    one own Wallet and one Contact Wallet. `wallets` is the Wallet of an
-    Expense or Income, or a Transfer's Source and Destination."""
+def linkable_kinds(
+    type: str | None,
+    *,
+    source_is_contact: bool | None = None,
+    destination_is_contact: bool | None = None,
+) -> frozenset[Kind]:
+    """The kinds of Recurring link a Transaction may carry (ADR-0027/0041),
+    as far as what is known of it tells — the one statement of the rule,
+    for the ledger's writes, Restore and the Assistant's Drafts. The type
+    picks the kind and, for a Transfer, the direction: money going out to
+    a Contact Wallet pays Recurring Costs, money coming in from one
+    Recurring Incomes. None stands for what is not known yet — a Draft's
+    missing type, or a leg it does not name — and rules nothing out. A
+    Transaction known whole has one kind, or none: a Transfer whose pair
+    is not exactly one own Wallet and one Contact Wallet, an Opening
+    Balance."""
+    if type is None:
+        return frozenset((COST, INCOME))
     if type == TransactionType.EXPENSE.value:
-        return COST
+        return frozenset((COST,))
     if type == TransactionType.INCOME.value:
-        return INCOME
+        return frozenset((INCOME,))
     if type != TransactionType.TRANSFER.value:
-        return None
-    source, destination = wallets
-    if _is_contact(source) == _is_contact(destination):
-        return None
-    return COST if _is_contact(destination) else INCOME
+        return frozenset()
+    kinds = set()
+    if source_is_contact is not True and destination_is_contact is not False:
+        kinds.add(COST)
+    if source_is_contact is not False and destination_is_contact is not True:
+        kinds.add(INCOME)
+    return frozenset(kinds)
+
+
+def _fitting_kind(type: str, wallets: Sequence[Wallet]) -> Kind | None:
+    """The kind every link of a Transaction must have (`linkable_kinds`),
+    or None for a Transaction that carries no link. `wallets` is the
+    Wallet of an Expense or Income, or a Transfer's Source and
+    Destination."""
+    if type == TransactionType.TRANSFER.value:
+        source, destination = wallets
+        kinds = linkable_kinds(
+            type,
+            source_is_contact=_is_contact(source),
+            destination_is_contact=_is_contact(destination),
+        )
+    else:
+        kinds = linkable_kinds(type)
+    return next(iter(kinds), None)
 
 
 def _refuse_kind(

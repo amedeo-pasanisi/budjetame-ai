@@ -44,7 +44,10 @@ from app.models import (
     RecurringSkip,
     Transaction,
     Wallet,
+    WalletType,
 )
+from app.services.recurring import KINDS
+from app.services.transactions import linkable_kinds
 
 TRANSACTIONS_HEADER = [
     "date",
@@ -421,6 +424,43 @@ def _check_links(
         paid.add(key)
 
 
+def _check_link_kinds(
+    transactions: list[BackupTransaction],
+    links: dict[int, list[BackupLink]],
+    *,
+    contact_wallets: set[str],
+) -> None:
+    """Raise 422 unless every link is of the kind its Transaction carries
+    (ADR-0041: one kind per Transaction, picked by its type and, for a
+    Transfer, its direction) — the ledger's own rule, `linkable_kinds`, so
+    a hand-edited Backup cannot restore what no write could have made: a
+    Recurring Cost paid by an Income, two kinds on one Transaction, a link
+    on a Transfer between two own Wallets or on an Opening Balance.
+    `links` come keyed by the position of their Transaction;
+    `contact_wallets` are the lower-cased names of the file's Contact
+    Wallets. Checked before anything is deleted, like `_check_links`."""
+    for position, row_links in links.items():
+        transaction = transactions[position]
+        fitting = linkable_kinds(
+            transaction.type,
+            source_is_contact=(transaction.source_wallet or "").lower() in contact_wallets,
+            destination_is_contact=(
+                (transaction.destination_wallet or "").lower() in contact_wallets
+            ),
+        )
+        for link in row_links:
+            if KINDS[link.kind] not in fitting:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"A link names the recurring {link.kind} "
+                        f"{link.definition_name!r} on a Transaction that cannot "
+                        f"carry it: the {transaction.type} of {transaction.date} "
+                        f"(id {transaction.id})"
+                    ),
+                )
+
+
 def _validate_and_parse_workbook(
     content: bytes,
 ) -> tuple[
@@ -717,6 +757,15 @@ def _validate_and_parse_workbook(
         [link for row_links in links.values() for link in row_links],
         cost_names=seen_cost_names,
         income_names=seen_income_names,
+    )
+    _check_link_kinds(
+        transactions,
+        links,
+        contact_wallets={
+            wallet.name.lower()
+            for wallet in wallets
+            if wallet.type == WalletType.CONTACT.value
+        },
     )
 
     workbook.close()
