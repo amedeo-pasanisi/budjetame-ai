@@ -347,7 +347,7 @@ export function RecurringLinksField({
                   value={row.definitionId ?? ''}
                   onChange={(id) => onPick(row.key, id === '' ? null : id)}
                   options={options}
-                  entity={kind === 'cost' ? 'recurring cost' : 'recurring income'}
+                  entity={kind === 'cost' ? 'recurringCost' : 'recurringIncome'}
                   onAdd={() => onAddDefinition(row.key)}
                   required={saved}
                   disabled={saved}

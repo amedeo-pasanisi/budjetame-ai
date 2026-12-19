@@ -2,20 +2,19 @@
  * text, the ordering and the Due Month sections read the same on the Costs
  * and the Incomes sides (ADR-0011, ADR-0033). */
 
+import type { IntlShape } from 'react-intl'
+
 import type { IntervalUnit } from './api'
 
-const UNIT_LABELS: Record<IntervalUnit, [string, string]> = {
-  days: ['day', 'days'],
-  weeks: ['week', 'weeks'],
-  months: ['month', 'months'],
-  years: ['year', 'years'],
-}
-
 /** The interval as display text: "Every month", "Every 2 weeks", "Every
- * 5 days", "Every year" — singular for 1, plural otherwise. */
-export function intervalText(value: number, unit: IntervalUnit): string {
-  const [one, many] = UNIT_LABELS[unit]
-  return value === 1 ? `Every ${one}` : `Every ${value} ${many}`
+ * 5 days", "Every year" — singular for 1, plural otherwise, said in the
+ * Locale by the catalog's `interval.every.<unit>` plural. */
+export function intervalText(
+  value: number,
+  unit: IntervalUnit,
+  intl: Pick<IntlShape, 'formatMessage'>,
+): string {
+  return intl.formatMessage({ id: `interval.every.${unit}` }, { count: value })
 }
 
 /** Definitions ordered by the date of their oldest Unpaid, un-Skipped

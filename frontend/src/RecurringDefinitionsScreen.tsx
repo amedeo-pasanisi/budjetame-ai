@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import type { LedgerFilterRequest } from './App'
 import { TOKEN_KEY, formatEuros, type RecurringDefinition } from './api'
 import { useDataVersion } from './api/dataVersion'
@@ -181,10 +182,10 @@ export function RecurringDefinitionsScreen({
             <span className="block truncate text-xs text-slate-500">
               {definition.frozen
                 ? text('frozenLine', {
-                    interval: intervalText(definition.interval_value, definition.interval_unit),
+                    interval: intervalText(definition.interval_value, definition.interval_unit, { formatMessage }),
                   })
                 : text('due', {
-                    interval: intervalText(definition.interval_value, definition.interval_unit),
+                    interval: intervalText(definition.interval_value, definition.interval_unit, { formatMessage }),
                     date: definition.next_unpaid_occurrence_date,
                   })}
             </span>
@@ -225,7 +226,7 @@ export function RecurringDefinitionsScreen({
         </button>
       </div>
 
-      {loadError !== null && <p className="mb-4 mt-2 text-sm text-red-600">{loadError}</p>}
+      {loadError !== null && <FormError className="mb-4 mt-2 text-sm text-red-600">{loadError}</FormError>}
 
       {definitions === null ? (
         <p className="mt-3 text-sm text-slate-500">{text('loading')}</p>

@@ -1149,7 +1149,7 @@ describe('TransactionsScreen inline category creation (ADR-0013)', () => {
 
     expect(
       await within(categoryDialog).findByText('A category with this name already exists.'),
-    ).toBeInTheDocument()
+    ).toHaveAttribute('role', 'alert')
     // The modal stays open and nothing is selected; the outer draft is intact.
     expect(screen.getByRole('dialog', { name: 'New category' })).toBeInTheDocument()
     expect(categorySelect).toHaveValue('1')
@@ -1621,7 +1621,7 @@ describe('TransactionsScreen inline wallet creation (issue #72)', () => {
 
     expect(
       await within(walletDialog).findByText('A wallet with this name already exists.'),
-    ).toBeInTheDocument()
+    ).toHaveAttribute('role', 'alert')
     // The modal stays open and nothing is selected; the outer draft is intact.
     expect(screen.getByRole('dialog', { name: 'New wallet' })).toBeInTheDocument()
     expect(walletSelect).toHaveValue('1')
@@ -2628,7 +2628,7 @@ describe('TransactionsScreen export (US 7.3)', () => {
 
     expect(
       await screen.findByText(/could not export transactions/i),
-    ).toBeInTheDocument()
+    ).toHaveAttribute('role', 'alert')
   })
 
   it('hides Import, New transaction, and Export while the import draft is open', async () => {

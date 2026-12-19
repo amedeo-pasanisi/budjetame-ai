@@ -726,7 +726,7 @@ describe('a Save the server refuses', () => {
     pickSharedExpense()
     fillAndSave()
 
-    expect(await screen.findByText('Could not save the shared expense.')).toBeInTheDocument()
+    expect(await screen.findByText('Could not save the shared expense.')).toHaveAttribute('role', 'alert')
     expect(screen.queryByText('The English detail')).not.toBeInTheDocument()
     // The form stays, ready for another attempt.
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()

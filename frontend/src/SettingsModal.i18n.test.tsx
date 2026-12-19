@@ -202,3 +202,24 @@ describe('SettingsModal i18n (issue #117)', () => {
     expect(screen.getByRole('button', { name: 'Export all' })).toBeInTheDocument()
   })
 })
+
+describe('SettingsModal privacy notice (GDPR art. 12-13)', () => {
+  it('always links the notice, in a new tab', () => {
+    renderModal('en')
+
+    const link = screen.getByRole('link', { name: 'Privacy Policy (opens in a new tab)' })
+    expect(link).toHaveAttribute('href', '/privacy.html')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('links the Italian notice under locale it', () => {
+    renderModal('it', 'it')
+
+    expect(
+      screen.getByRole('link', {
+        name: 'Informativa sulla privacy (si apre in una nuova scheda)',
+      }),
+    ).toHaveAttribute('href', '/privacy.it.html')
+  })
+})

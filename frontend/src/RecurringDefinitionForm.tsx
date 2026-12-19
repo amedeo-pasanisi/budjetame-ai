@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   ApiError,
   TOKEN_KEY,
@@ -370,7 +371,7 @@ export function RecurringDefinitionForm({
         </label>
         {readOnly ? (
           <p className="mt-1 text-sm text-slate-900">
-            {intervalText(intervalNumber, intervalUnit)}
+            {intervalText(intervalNumber, intervalUnit, { formatMessage })}
           </p>
         ) : (
           <div className="mt-1 flex gap-2">
@@ -433,7 +434,7 @@ export function RecurringDefinitionForm({
         <div className="space-y-2">
           <h3 className="text-sm font-medium text-slate-700">{text('occurrences')}</h3>
           {occurrencesError !== null && (
-            <p className="text-sm text-red-600">{occurrencesError}</p>
+            <FormError>{occurrencesError}</FormError>
           )}
           {occurrences === null ? (
             occurrencesError === null && (
@@ -478,7 +479,7 @@ export function RecurringDefinitionForm({
         </div>
       )}
 
-      {error !== null && <p className="text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError>{error}</FormError>}
 
       {!readOnly && (
         <div className="flex gap-3">

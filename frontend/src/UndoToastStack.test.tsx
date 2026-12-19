@@ -387,3 +387,79 @@ describe('Undo of a Transaction that paid several Occurrences (issue #170)', () 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not undo transaction')
   })
 })
+
+describe('Undo toast timing and announcements (WCAG 2.2.1, 4.1.3)', () => {
+  /** A screen as the provider sees one: it reports a delete. */
+  function Ledger() {
+    const { pushDeleted } = useUndo()
+    return (
+      <button onClick={() => pushDeleted({ kind: 'transaction', entity: t1 })}>Delete</button>
+    )
+  }
+
+  const deleteOne = async () => {
+    renderWithIntl(
+      <UndoProvider>
+        <Ledger />
+      </UndoProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    return await screen.findByRole('status')
+  }
+
+  it('keeps the countdown out of the live region and names the stack as a region', async () => {
+    const toast = await deleteOne()
+
+    expect(screen.getByText('10s')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByRole('region', { name: 'Undo opportunities' })).toContainElement(toast)
+  })
+
+  it('does not expire while the pointer is over the toast, and resumes with the time it had left', async () => {
+    const toast = await deleteOne()
+    act(() => { vi.advanceTimersByTime(3000) })
+    expect(screen.getByText('7s')).toBeInTheDocument()
+
+    fireEvent.mouseEnter(toast)
+    act(() => { vi.advanceTimersByTime(30000) })
+
+    expect(screen.getByRole('status')).toHaveTextContent('Transaction deleted · Coffee')
+    expect(screen.getByText('7s')).toBeInTheDocument()
+
+    fireEvent.mouseLeave(toast)
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(screen.getByText('2s')).toBeInTheDocument()
+
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('does not expire while the focus is inside the toast, moving between its buttons included', async () => {
+    await deleteOne()
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' })
+
+    act(() => undo.focus())
+    act(() => { vi.advanceTimersByTime(20000) })
+    act(() => dismiss.focus())
+    act(() => { vi.advanceTimersByTime(20000) })
+
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getByText('10s')).toBeInTheDocument()
+
+    act(() => dismiss.blur())
+    act(() => { vi.advanceTimersByTime(12000) })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('stays paused under the pointer after the focus leaves', async () => {
+    const toast = await deleteOne()
+    const undo = screen.getByRole('button', { name: 'Undo' })
+
+    fireEvent.mouseEnter(toast)
+    act(() => undo.focus())
+    act(() => undo.blur())
+    act(() => { vi.advanceTimersByTime(30000) })
+
+    expect(screen.getByRole('status')).toBeInTheDocument()
+  })
+})

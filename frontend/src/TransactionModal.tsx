@@ -1,3 +1,5 @@
+import { useIntl } from 'react-intl'
+
 import {
   type Category,
   type RecurringCost,
@@ -104,9 +106,10 @@ export function TransactionModal({
   onAddRecurringIncome,
   recurringIncomeToSelect,
 }: TransactionModalProps) {
+  const { formatMessage } = useIntl()
   return (
     <ModalShell
-      label={editing === null ? 'New transaction' : 'Edit transaction'}
+      label={formatMessage({ id: editing === null ? 'txForm.title.new' : 'txForm.title.edit' })}
       onClose={onClose}
     >
       <TransactionForm

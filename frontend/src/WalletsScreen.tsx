@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import type { LedgerFilterRequest } from './App'
 import {
   TOKEN_KEY,
@@ -227,7 +228,7 @@ export function WalletsScreen({
         </button>
       </div>
 
-      {loadError !== null && <p className="mb-4 mt-2 text-sm text-red-600">{loadError}</p>}
+      {loadError !== null && <FormError className="mb-4 mt-2 text-sm text-red-600">{loadError}</FormError>}
 
       {wallets === null ? (
         <p className="mt-3 text-sm text-slate-500">{formatMessage({ id: 'wallets.loading' })}</p>
@@ -347,7 +348,7 @@ export function WalletsScreen({
             </ul>
           )}
           {unfreezeError !== null && (
-            <p className="mt-2 text-sm text-red-600">{unfreezeError}</p>
+            <FormError className="mt-2 text-sm text-red-600">{unfreezeError}</FormError>
           )}
         </div>
       )}

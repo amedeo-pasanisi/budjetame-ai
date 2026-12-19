@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import type { LedgerFilterRequest } from './App'
 import { TOKEN_KEY, fetchCategories, type Category, type CategoryType } from './api'
 import { useDataVersion } from './api/dataVersion'
@@ -120,7 +121,7 @@ export function CategoriesScreen({
       </div>
 
       {loadError !== null && (
-        <p className="mb-4 mt-2 text-sm text-red-600">{loadError}</p>
+        <FormError className="mb-4 mt-2 text-sm text-red-600">{loadError}</FormError>
       )}
 
       {categories === null ? (

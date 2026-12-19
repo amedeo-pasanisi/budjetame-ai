@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import { fetchPlaceName } from './placeLookup'
 import { DEFAULT_MAP_CENTER, type LatLng, type Place } from './location'
 
@@ -11,6 +13,20 @@ import { DEFAULT_MAP_CENTER, type LatLng, type Place } from './location'
  * component mounts — which the MapPicker dispatcher only does when
  * `VITE_MAP_PROVIDER=google` is configured.
  */
+
+/** Why the script did not load: the picker says each in the Locale
+ * (`map.loadError.<reason>`), so the loader carries the reason, never an
+ * English sentence. */
+type MapLoadFailure = 'timeout' | 'script' | 'generic'
+
+class MapLoadError extends Error {
+  readonly reason: MapLoadFailure
+
+  constructor(reason: MapLoadFailure) {
+    super(`Google Maps failed to load (${reason})`)
+    this.reason = reason
+  }
+}
 
 /** One dynamic script load per API key, shared across mounts. */
 const scriptPromises = new Map<string, Promise<void>>()
@@ -35,7 +51,7 @@ function loadGoogleMaps(apiKey: string): Promise<void> {
     }
     const timeout = window.setTimeout(() => {
       delete window.__budjetameMapsReady
-      reject(new Error('Timed out loading Google Maps (ad-blocker or network?).'))
+      reject(new MapLoadError('timeout'))
     }, 15000)
     window.__budjetameMapsReady = () => {
       window.clearTimeout(timeout)
@@ -54,7 +70,7 @@ function loadGoogleMaps(apiKey: string): Promise<void> {
     script.onerror = () => {
       window.clearTimeout(timeout)
       delete window.__budjetameMapsReady
-      reject(new Error('Google Maps script failed to load.'))
+      reject(new MapLoadError('script'))
     }
     document.head.appendChild(script)
   })
@@ -84,6 +100,7 @@ export function GoogleMapPicker({
   onPick: (position: LatLng, place?: Place) => void
   onLookingUpChange?: (lookingUp: boolean) => void
 }) {
+  const { formatMessage } = useIntl()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const mapRef = useRef<google.maps.Map | null>(null)
@@ -95,7 +112,7 @@ export function GoogleMapPicker({
   // pick or one that was cancelled by unmounting the picker.
   const pickTokenRef = useRef(0)
 
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<MapLoadFailure | null>(null)
   const [loading, setLoading] = useState(true)
   // True while a tap's place name is being fetched (issue #34): the map is
   // covered with "Looking up…" so the lookup is visible to the user.
@@ -182,9 +199,7 @@ export function GoogleMapPicker({
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setLoadError(
-            error instanceof Error ? error.message : 'Google Maps failed to load.',
-          )
+          setLoadError(error instanceof MapLoadError ? error.reason : 'generic')
         }
       })
       .finally(() => {
@@ -213,10 +228,15 @@ export function GoogleMapPicker({
 
   if (loadError !== null) {
     return (
-      <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
-        Google Maps failed to load: {loadError} You can switch the picker back
-        to the free Leaflet map with <code>VITE_MAP_PROVIDER=leaflet</code>.
-      </p>
+      <FormError className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+        {formatMessage(
+          { id: 'map.loadError' },
+          {
+            reason: formatMessage({ id: `map.loadError.${loadError}` }),
+            code: (chunks) => <code>{chunks}</code>,
+          },
+        )}
+      </FormError>
     )
   }
 
@@ -225,12 +245,13 @@ export function GoogleMapPicker({
       <input
         ref={searchRef}
         type="text"
-        placeholder="Search for a place…"
+        aria-label={formatMessage({ id: 'map.search' })}
+        placeholder={formatMessage({ id: 'map.search.placeholder' })}
         disabled={loading || lookingUp}
         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
       />
       {loading && (
-        <p className="text-xs text-slate-500">Loading Google Map…</p>
+        <p className="text-xs text-slate-500">{formatMessage({ id: 'map.loading' })}</p>
       )}
       <div className="relative">
         <div
@@ -239,7 +260,7 @@ export function GoogleMapPicker({
         />
         {lookingUp && (
           <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/90 text-sm text-slate-600">
-            Looking up…
+            {formatMessage({ id: 'map.lookingUp' })}
           </div>
         )}
       </div>

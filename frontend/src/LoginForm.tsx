@@ -2,7 +2,9 @@ import { useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
 import { ApiError } from './api'
+import { FormError, FormStatus } from './FormError'
 import { GoogleButton } from './GoogleButton'
+import { PrivacyNoticeLink } from './PrivacyNoticeLink'
 import { Card, Screen } from './Screen'
 
 type Mode = 'signin' | 'signup' | 'forgot'
@@ -32,6 +34,21 @@ export function LoginForm({
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [resetSent, setResetSent] = useState(false)
+  // A rejected Google sign-in, said beside the Google button: it is not a
+  // refusal of the form below, whose own error line stays for the fields.
+  const [googleFailed, setGoogleFailed] = useState(false)
+
+  /** Hand Google's ID token on. A rejection (clock skew, wrong origin, an
+   * unverified Google email) used to leave the screen exactly as it was;
+   * the visitor is told, and the password form remains the fallback. */
+  const handleGoogleIdToken = async (idToken: string) => {
+    setGoogleFailed(false)
+    try {
+      await onGoogleSignIn(idToken)
+    } catch {
+      setGoogleFailed(true)
+    }
+  }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -47,7 +64,11 @@ export function LoginForm({
         await onSignUp(email, password)
       }
     } catch (err) {
-      if (mode === 'forgot') {
+      // The auth doors are metered (backend `app/auth_throttle.py`): a 429
+      // is no verdict on what was typed, so it is said as what it is.
+      if (err instanceof ApiError && err.status === 429) {
+        setError(formatMessage({ id: 'auth.error.tooMany' }))
+      } else if (mode === 'forgot') {
         setError(formatMessage({ id: 'auth.error.forgot' }))
       } else if (mode === 'signin') {
         setError(
@@ -73,6 +94,7 @@ export function LoginForm({
     setMode(next)
     setError(null)
     setResetSent(false)
+    setGoogleFailed(false)
   }
 
   const signUp = mode === 'signup'
@@ -96,7 +118,12 @@ export function LoginForm({
         {mode !== 'forgot' && (
           <>
             <div className="mt-6">
-              <GoogleButton onIdToken={onGoogleSignIn} />
+              <GoogleButton onIdToken={handleGoogleIdToken} />
+              {googleFailed && (
+                <FormError className="mt-2 text-sm text-red-600">
+                  {formatMessage({ id: 'auth.error.google' })}
+                </FormError>
+              )}
             </div>
             <div className="mt-4 flex items-center gap-3">
               <div className="h-px flex-1 bg-slate-200" />
@@ -107,9 +134,9 @@ export function LoginForm({
         )}
         {resetSent ? (
           <div className="mt-6 space-y-4">
-            <p className="text-sm text-slate-700">
+            <FormStatus className="text-sm text-slate-700">
               {formatMessage({ id: 'auth.resetSentTitle' })}
-            </p>
+            </FormStatus>
             <button
               type="button"
               onClick={() => switchMode('signin')}
@@ -152,7 +179,7 @@ export function LoginForm({
                 />
               </div>
             )}
-            {error !== null && <p className="text-sm text-red-600">{error}</p>}
+            {error !== null && <FormError>{error}</FormError>}
             <button
               type="submit"
               disabled={submitting}
@@ -172,6 +199,19 @@ export function LoginForm({
             </button>
           </form>
         )}
+        {/* The privacy notice (GDPR art. 13), at the point of collection:
+         * creating an Account is where the data starts, so that mode says
+         * what the visitor confirms; the other modes keep the plain link. */}
+        <p className="mt-4 text-center text-xs text-slate-500">
+          {signUp ? (
+            formatMessage(
+              { id: 'auth.privacy.signUp' },
+              { link: (chunks) => <PrivacyNoticeLink>{chunks}</PrivacyNoticeLink> },
+            )
+          ) : (
+            <PrivacyNoticeLink />
+          )}
+        </p>
         <p className="mt-4 text-center text-sm text-slate-500">
           {mode === 'signin' && (
             <>

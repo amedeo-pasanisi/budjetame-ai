@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormStatus } from './FormError'
 import { ApiError, TOKEN_KEY, sendAssistantTurn, type AssistantMessage } from './api'
 import { playStartTone, playStopTone, primeTones } from './dictationTones'
 import { ModalShell } from './ModalShell'
@@ -262,10 +263,14 @@ export function AssistantModal({ locale, onClose, onNoSettings }: AssistantModal
       </div>
 
       {dictationFailed && (
-        <p className="mt-2 text-xs text-red-700">{formatMessage({ id: 'assistant.dictation.error' })}</p>
+        <FormStatus className="mt-2 text-xs text-red-700">
+          {formatMessage({ id: 'assistant.dictation.error' })}
+        </FormStatus>
       )}
       {listening && (
-        <p className="mt-2 text-xs text-slate-500">{formatMessage({ id: 'assistant.dictation.listening' })}</p>
+        <FormStatus className="mt-2 text-xs text-slate-500">
+          {formatMessage({ id: 'assistant.dictation.listening' })}
+        </FormStatus>
       )}
 
       <form onSubmit={handleSend} className="mt-3 flex items-center gap-2">

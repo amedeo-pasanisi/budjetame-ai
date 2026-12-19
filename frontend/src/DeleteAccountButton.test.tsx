@@ -39,7 +39,7 @@ describe('DeleteAccountButton (issue #84)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete account' }))
 
     await waitFor(() =>
-      expect(screen.getByText('Could not delete the Account. Please try again.')).toBeInTheDocument(),
+      expect(screen.getByText('Could not delete the Account. Please try again.')).toHaveAttribute('role', 'alert'),
     )
     expect(onDeleted).not.toHaveBeenCalled()
   })

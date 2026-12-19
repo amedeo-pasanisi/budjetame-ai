@@ -1292,7 +1292,8 @@ describe('AppShell undo stack (ADR-0034)', () => {
 
     await waitFor(() => expect(restoreBackupMock).toHaveBeenCalled())
     expect(await screen.findByText('Restore complete')).toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    // The Restore's own "done" line is a status too; the toast is gone.
+    expect(screen.queryByText(/Wallet deleted/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
   })
 })
@@ -1443,5 +1444,115 @@ describe('AppShell live signal (issue #159)', () => {
       expect(fetchDashboardSummaryMock.mock.calls.length).toBeGreaterThan(dashboardReads)
       expect(fetchWalletsMock.mock.calls.length).toBeGreaterThan(walletReads)
     })
+  })
+})
+
+describe('AppShell bottom nav and focus (WCAG 2.4.3, 4.1.2)', () => {
+  it('names the nav and marks the active tab as the current page', async () => {
+    await renderShell()
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+
+    expect(within(nav).getByRole('button', { name: 'Dashboard' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(within(nav).getByRole('button', { name: 'Wallets' })).not.toHaveAttribute(
+      'aria-current',
+    )
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Wallets' }))
+    await expectTab('wallets')
+
+    expect(within(nav).getByRole('button', { name: 'Wallets' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(within(nav).getByRole('button', { name: 'Dashboard' })).not.toHaveAttribute(
+      'aria-current',
+    )
+  })
+
+  it('names the nav in Italian', async () => {
+    await renderShell('it')
+
+    expect(screen.getByRole('navigation', { name: 'Principale' })).toBeInTheDocument()
+  })
+
+  it('a nav button activated from the keyboard keeps the focus', async () => {
+    await renderShell()
+    const wallets = screen.getByRole('button', { name: 'Wallets' })
+    wallets.focus()
+
+    fireEvent.click(wallets)
+    await expectTab('wallets')
+
+    expect(wallets).toHaveFocus()
+  })
+
+  it('a control focused inside the tab being left loses the focus, so nothing hidden holds it', async () => {
+    await renderShell()
+    fireEvent.click(screen.getByRole('button', { name: 'Wallets' }))
+    await expectTab('wallets')
+    const inPanel = screen.getByRole('button', { name: 'New wallet' })
+    inPanel.focus()
+
+    // A swipe: the tab changes without the focus moving to the nav.
+    swipe(screen.getByRole('main'), { x: 400, y: 200 }, { x: 280, y: 205 })
+    await expectTab('transactions')
+
+    expect(inPanel).not.toHaveFocus()
+    expect(document.body).toHaveFocus()
+  })
+})
+
+describe('App document language (WCAG 3.1.1)', () => {
+  beforeEach(() => {
+    localStorage.setItem(TOKEN_KEY, 'test-token')
+    fetchCurrentAccountMock.mockResolvedValue({
+      id: 1,
+      email: 'demo@budjetame.example',
+      language: 'en',
+    } satisfies Account)
+  })
+
+  afterEach(() => {
+    localStorage.removeItem(TOKEN_KEY)
+    setLocale('en')
+    document.documentElement.lang = 'en'
+  })
+
+  it("follows the Account's stored Italian, whatever the browser says", async () => {
+    fetchAccountLanguageMock.mockResolvedValue('it')
+    const languageSpy = vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-US')
+    try {
+      renderWithIntl(<App />)
+      await screen.findByText('demo@budjetame.example')
+
+      await waitFor(() => expect(document.documentElement).toHaveAttribute('lang', 'it'))
+    } finally {
+      languageSpy.mockRestore()
+    }
+  })
+
+  it('is en for an English Account on an English browser', async () => {
+    document.documentElement.lang = ''
+    renderWithIntl(<App />)
+    await screen.findByText('demo@budjetame.example')
+
+    await waitFor(() => expect(fetchAccountLanguageMock).toHaveBeenCalled())
+    expect(document.documentElement).toHaveAttribute('lang', 'en')
+  })
+
+  it('shows the sign-in screen in Italian, and says so, on an Italian browser', async () => {
+    localStorage.removeItem(TOKEN_KEY)
+    const languageSpy = vi.spyOn(navigator, 'language', 'get').mockReturnValue('it-IT')
+    try {
+      renderWithIntl(<App />)
+
+      expect(await screen.findByRole('button', { name: 'Accedi' })).toBeInTheDocument()
+      expect(document.documentElement).toHaveAttribute('lang', 'it')
+    } finally {
+      languageSpy.mockRestore()
+    }
   })
 })

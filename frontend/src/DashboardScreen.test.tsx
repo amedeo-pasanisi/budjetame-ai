@@ -246,7 +246,7 @@ describe('Dashboard Budget card', () => {
     fetchBudgetMock.mockRejectedValue(new Error('network down'))
     renderWithIntl(<DashboardScreen />)
 
-    expect(await screen.findByText('Could not load the budget.')).toBeInTheDocument()
+    expect(await screen.findByText('Could not load the budget.')).toHaveAttribute('role', 'alert')
     expect(screen.queryByText(/per day/)).not.toBeInTheDocument()
     expect(screen.queryByText('€0.00')).not.toBeInTheDocument()
   })
@@ -377,6 +377,20 @@ describe('Dashboard trend', () => {
     fireEvent.click(screen.getByRole('button', { name: /€42.00/ }))
     expect(await screen.findByText('€42.00')).toBeInTheDocument()
     expect(screen.queryByText('March 2026 · €42.00')).not.toBeInTheDocument()
+  })
+
+  it('the chart is a named group whose bars are reachable as buttons — not an image, which hides its children (WCAG 4.1.2)', async () => {
+    fetchTrendMock.mockImplementation(async (_token, _kind, fromMonth, toMonth) => ({
+      from_month: fromMonth,
+      to_month: toMonth,
+      months: [{ month: '2026-03', amount: '42.00' }],
+    }))
+    renderWithIntl(<DashboardScreen />)
+    await screen.findByText(/Expenses Trend ·/)
+
+    const chart = await screen.findByRole('group', { name: /^Monthly .* trend$/ })
+    expect(within(chart).getByRole('button', { name: /€42.00/ })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /^Monthly .* trend$/ })).not.toBeInTheDocument()
   })
 
   it('toggles to the income trend and refetches with the new kind', async () => {
@@ -550,7 +564,7 @@ describe('Dashboard trend', () => {
     fetchTrendMock.mockRejectedValue(new Error('network down'))
     renderWithIntl(<DashboardScreen />)
 
-    expect(await screen.findByText('Could not load the trend.')).toBeInTheDocument()
+    expect(await screen.findByText('Could not load the trend.')).toHaveAttribute('role', 'alert')
   })
 })
 
