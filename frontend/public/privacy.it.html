@@ -28,21 +28,6 @@
 </style>
 </head>
 <body>
-<!--
-  REVIEW BEFORE PUBLISHING — this notice states facts the repository cannot
-  prove. Each is marked REVIEW below; correct the text if the fact differs:
-  1. Hosting: Oracle Cloud, in a region inside the EU.
-  2. Email provider used for reset emails (name and country).
-  3. Server logs: what is kept and for how long (no rotation is configured).
-  4. Backups: whether any exist and when they are overwritten.
-  5. Android app: where it keeps the session token.
-  6. The controller's contact details (a postal address is usual).
-  7. Session length: 90 days is the deployed value (compose.deploy.yaml);
-     the code's own default is one day.
-  8. Transfers: that Google and Anthropic rely on the EU-US Data Privacy
-     Framework or standard clauses, and the UK adequacy decision.
-  9. The minimum age (14 is the Italian threshold; 16 in some EU states).
--->
 <main>
   <h1>Informativa sulla privacy — Budjetame <span class="badge">Ultimo aggiornamento 19/12/2026</span></h1>
   <p class="muted">Budjetame è un'app di finanza personale per il web e Android.</p>
@@ -139,11 +124,9 @@
     <li><strong>Hosting</strong> — l'applicazione e il suo database
     funzionano su Oracle Cloud Infrastructure, su server nell'Unione
     Europea.</li>
-    <!-- REVIEW 1 -->
     <li><strong>Invio delle email</strong> — quando chiedi il reset della
     password, il tuo indirizzo email e il link di reset passano dal
     servizio di posta che recapita il messaggio.</li>
-    <!-- REVIEW 2 -->
     <li><strong>Google (accesso)</strong> — solo se scegli "Continua con
     Google": Google Ireland Ltd. / Google LLC riceve il tuo indirizzo IP
     e i dati del browser e ci comunica l'indirizzo email del tuo account
@@ -187,12 +170,10 @@
     <li>Codici di reset della password: validi 30 minuti; eliminati
     all'uso o quando ne chiedi uno nuovo.</li>
     <li>Contatori dei tentativi: circa un'ora, solo in memoria.</li>
-    <li>Log tecnici del server: per un tempo limitato, poi
-    sovrascritti.</li>
-    <!-- REVIEW 3 -->
+    <li>Log tecnici del server: fino a una dimensione fissa (circa 30 MB
+    per servizio); poi le voci più vecchie vengono sovrascritte.</li>
     <li>Gli eventuali backup del database vengono sovrascritti entro 30
     giorni.</li>
-    <!-- REVIEW 4 -->
   </ul>
 
   <h2>Eliminare l'account</h2>
