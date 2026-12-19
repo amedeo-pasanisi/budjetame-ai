@@ -780,3 +780,22 @@ async def test_undo_of_a_foreign_wallet_id_returns_403(
         assert undo.status_code == 403
     finally:
         delete_account(database_url, account_id)
+
+
+async def test_undo_refuses_an_id_no_wallet_ever_had(client: AsyncClient) -> None:
+    """An undo brings back a Wallet that existed (ADR-0034): an id the
+    server never gave out names nothing of the Account's — 403 (ADR-0003)
+    — and the next Wallet's id is the one it would have had."""
+    token = await _login(client)
+    wallet_id = await _create_wallet_via_api(client, token, "Undo Never Issued", "cash")
+    await _freeze(client, token, wallet_id)
+    deleted = (await client.delete(f"/wallets/{wallet_id}", headers=_auth(token))).json()
+    never_issued = wallet_id + 1000
+
+    undo = await client.post(
+        "/wallets/undo", json={**deleted, "id": never_issued}, headers=_auth(token)
+    )
+
+    assert undo.status_code == 403
+    following = await _create_wallet_via_api(client, token, "After Undo Never Issued", "cash")
+    assert following < never_issued

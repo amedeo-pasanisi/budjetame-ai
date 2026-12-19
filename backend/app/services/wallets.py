@@ -9,7 +9,7 @@ Wallet with no history with its undo (ADR-0034).
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import case, delete, func, or_, select, text
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -183,9 +183,11 @@ def undo_delete_wallet(
     (ADR-0034, mirroring the Transaction undo of ADR-0031). The replay is
     safe because the delete's preconditions guarantee nothing referenced the
     row. The one domain failure is a name taken in the meantime; an id now
-    held by another Account is foreign (`scoping.NotOwned`), one held by the
-    caller means there is nothing to undo. The Postgres sequence is re-synced
-    afterwards so later auto-generated ids never collide."""
+    held by another Account is foreign (`scoping.NotOwned`), and so is an id
+    no Wallet ever had (`scoping.ensure_id_was_issued`, which is also why
+    the sequence needs no re-sync); one held by the caller means there is
+    nothing to undo."""
+    scoping.ensure_id_was_issued(session, Wallet, wallet_id)
     existing = session.get(Wallet, wallet_id)
     if existing is not None:
         if existing.account_id != account_id:
@@ -202,13 +204,6 @@ def undo_delete_wallet(
         created_at=created_at,
     )
     session.add(wallet)
-    session.flush()
-    session.execute(
-        text(
-            "SELECT setval(pg_get_serial_sequence('wallets', 'id'), "
-            "COALESCE((SELECT MAX(id) FROM wallets), 1))"
-        )
-    )
     session.commit()
     session.refresh(wallet)
     return wallet

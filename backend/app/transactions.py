@@ -611,12 +611,12 @@ def undo_transaction(
     The client keeps the full Transaction row after deleting (the DELETE
     response already returns TransactionDeleteOut — the client holds the
     former Transaction row from its buffer) and sends it back here.
-    The server re-inserts with the original id, re-syncs the Postgres
-    sequence so future auto-generated ids never collide, and restores
-    the original recurring pins — failing with 422 when a pinned
-    Occurrence was already paid by another Transaction.
+    The server re-inserts with the original id and restores the original
+    recurring pins — failing with 422 when a pinned Occurrence was already
+    paid by another Transaction.
 
-    Foreign or missing referenced entities answer 403 (ADR-0003).
+    Foreign or missing referenced entities answer 403 (ADR-0003), and so
+    does an id no Transaction ever had.
     """
     try:
         transaction = mirror_service.undo_by_hand(

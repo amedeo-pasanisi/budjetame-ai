@@ -14,6 +14,12 @@ import app.assistant_anthropic
 import app.assistant_openai_compatible
 from app.assistant_settings import router as assistant_settings_router
 from app.auth import router as auth_router
+from app.auth_throttle import (
+    AuthLimits,
+    AuthThrottle,
+    TooManyAttempts,
+    too_many_attempts_handler,
+)
 from app.change_notifier import ChangeNotifier, InProcessChangeNotifier
 from app.changes import router as changes_router
 from app.categories import router as categories_router
@@ -53,6 +59,7 @@ def create_app(
     assistant_bounds: AssistantBounds | None = None,
     assistant_clock: Clock | None = None,
     change_notifier: ChangeNotifier | None = None,
+    auth_throttle: AuthThrottle | None = None,
 ) -> FastAPI:
     """Build the application. `database_url` and the seed credentials override
     settings for tests; `google_client_id`/`google_verifier` override the
@@ -66,10 +73,14 @@ def create_app(
     per-Account bounds and the clock its turn budget is measured on (issue
     #129: the settings and the system clock otherwise), and
     `change_notifier` the live signal's seam (issue #159, ADR-0040: a
-    recording fake in tests, the in-process notifier otherwise)."""
+    recording fake in tests, the in-process notifier otherwise), and
+    `auth_throttle` the limits on the auth doors (`app.auth_throttle`:
+    small limits on a fake clock in tests, the settings otherwise)."""
     app = FastAPI(title="Budjetame API", version="0.1.0")
     # A broken rule that names itself is answered with its code (issue #152).
     app.add_exception_handler(RuleViolation, rule_violation_handler)
+    # A limit reached at an auth door is a 429 (`app.auth_throttle`).
+    app.add_exception_handler(TooManyAttempts, too_many_attempts_handler)
     engine = create_db_engine(database_url or settings.database_url)
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
     app.state.engine = engine  # tests dispose it at teardown to release the pool
@@ -104,6 +115,9 @@ def create_app(
     )
 
     app.state.change_notifier = change_notifier or InProcessChangeNotifier()
+    app.state.auth_throttle = auth_throttle or AuthThrottle(
+        AuthLimits.from_settings(), SystemClock()
+    )
 
     seed_account(
         app.state.sessionmaker,

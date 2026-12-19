@@ -10,7 +10,7 @@ the Account (Wallets, Recurring Costs) or within the Account and Type
 
 from typing import Any, Protocol, TypeVar
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 
@@ -48,6 +48,28 @@ def owned_or_raise(
     if row is None or row.account_id != account_id:
         raise NotOwned()
     return row
+
+
+def ensure_id_was_issued(session: Session, model: type[Scoped], row_id: int) -> None:
+    """Raise `NotOwned` unless the table of `model` has already given
+    `row_id` out. An undo re-inserts a deleted row under its own id
+    (ADR-0031, ADR-0034), and that id is the caller's word: one the
+    sequence never reached names no row anybody deleted. Inserting it
+    anyway would let one Account put a row at the top of the id range and
+    leave the sequence, which every Account shares, nowhere to go.
+
+    An id at or below the sequence needs no re-sync afterwards — the
+    sequence is already past it."""
+    table = model.__tablename__  # type: ignore[attr-defined]
+    last_issued = session.scalar(
+        text(
+            "SELECT pg_sequence_last_value("
+            "pg_get_serial_sequence(:table, 'id')::regclass)"
+        ),
+        {"table": table},
+    )
+    if row_id < 1 or last_issued is None or row_id > last_issued:
+        raise NotOwned()
 
 
 def named_row(

@@ -5,7 +5,7 @@ A personal finance app where each person has their own Account. Money lives in W
 ## Language
 
 **Account**:
-A person's login identity and personal data space. Created by email+password registration or by a first Google sign-in (auto-provisioned). All data is scoped to the Account that owns it — no Account can see or touch another's.
+A person's login identity and personal data space. Created by email+password registration or by a first Google sign-in (auto-provisioned). All data is scoped to the Account that owns it — no Account can see or touch another's. Its email is proven once its owner has signed in with Google or set a password from a reset email; registration alone proves nothing, and an unproven Account loses its password at its first Google sign-in.
 _Avoid_: user, profile
 
 **Wallet**:

@@ -10,6 +10,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.main import create_app
+from app.google_auth import GoogleIdentity
 from app.mailer import EmailMessage
 
 from conftest import SEED_EMAIL, SEED_PASSWORD
@@ -177,3 +178,104 @@ async def test_reset_rejects_a_short_new_password(
     )
 
     assert response.status_code == 422
+
+
+async def test_reset_rejects_a_new_password_longer_than_bcrypt_reads(
+    reset_client: tuple[AsyncClient, FakeMailer],
+) -> None:
+    client, _ = reset_client
+
+    response = await client.post(
+        "/auth/reset-password", json={"token": "whatever", "new_password": "a" * 73}
+    )
+
+    assert response.status_code == 422
+
+
+async def test_reset_signs_out_the_sessions_opened_before_it(
+    reset_client: tuple[AsyncClient, FakeMailer],
+) -> None:
+    """A reset is what someone does when the password got out: whoever is
+    signed in with the old one is signed out with it."""
+    client, mailer = reset_client
+    email = "reset-signs-out@example.com"
+    registered = await client.post(
+        "/auth/register", json={"email": email, "password": "hunter2-hunter2"}
+    )
+    before = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+    await client.post("/auth/forgot-password", json={"email": email})
+    match = TOKEN_IN_BODY.search(mailer.sent[-1].body)
+    assert match is not None
+
+    reset = await client.post(
+        "/auth/reset-password",
+        json={"token": match.group(1), "new_password": "a-brand-new-password"},
+    )
+
+    assert reset.status_code == 204
+    assert (await client.get("/auth/me", headers=before)).status_code == 401
+
+
+class _GoogleSays:
+    """The Google verifier seam's fake: every token is this verified email."""
+
+    def __init__(self, email: str) -> None:
+        self._email = email
+
+    def verify(self, id_token: str) -> GoogleIdentity | None:
+        return GoogleIdentity(email=self._email, email_verified=True)
+
+
+async def test_a_password_set_through_a_reset_email_survives_google_sign_in(
+    database_url: str,
+) -> None:
+    """ADR-0021: password and Google are two doors into one Account — once
+    the password is one its owner chose from their own mailbox. (A password
+    from registration alone goes at the first Google sign-in: test_auth.)"""
+    email = "reset-then-google@example.com"
+    mailer = FakeMailer()
+    app = create_app(
+        database_url,
+        seed_email=SEED_EMAIL,
+        seed_password=SEED_PASSWORD,
+        mailer=mailer,
+        google_verifier=_GoogleSays(email),
+        google_client_id="test-client-id.apps.googleusercontent.com",
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        token = await _register_and_request(client, mailer, email)
+        await client.post(
+            "/auth/reset-password",
+            json={"token": token, "new_password": "chosen-from-my-mailbox"},
+        )
+        signed_in = await client.post(
+            "/auth/login", json={"email": email, "password": "chosen-from-my-mailbox"}
+        )
+        session_auth = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
+
+        google = await client.post("/auth/google", json={"id_token": "a-google-token"})
+
+        assert google.status_code == 200
+        assert (await client.get("/auth/me", headers=session_auth)).status_code == 200
+        again = await client.post(
+            "/auth/login", json={"email": email, "password": "chosen-from-my-mailbox"}
+        )
+        assert again.status_code == 200
+    app.state.engine.dispose()
+
+
+async def test_a_newer_reset_link_replaces_the_older_one(
+    reset_client: tuple[AsyncClient, FakeMailer],
+) -> None:
+    """One live link per Account: asking again withdraws the link of the
+    email before, so an old email found later opens nothing."""
+    client, mailer = reset_client
+    email = "reset-replaced@example.com"
+    older = await _register_and_request(client, mailer, email)
+    await client.post("/auth/forgot-password", json={"email": email})
+
+    response = await client.post(
+        "/auth/reset-password", json={"token": older, "new_password": "a-brand-new-password"}
+    )
+
+    assert response.status_code == 400
