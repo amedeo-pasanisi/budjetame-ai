@@ -28,6 +28,17 @@ class Settings(BaseSettings):
     assistant_turn_seconds: float = 30.0
     assistant_retry_default_seconds: float = 5.0
 
+    # The limits on the auth doors (`app.auth_throttle`): wrong passwords
+    # per email and per address in fifteen minutes, then registrations per
+    # address, reset emails per email and reset requests per address in an
+    # hour. Past a limit the door answers 429 (a reset email past its own
+    # limit is silently not sent).
+    auth_login_failures_per_email: int = 10
+    auth_login_failures_per_address: int = 100
+    auth_registrations_per_address: int = 30
+    auth_reset_emails_per_email: int = 3
+    auth_reset_requests_per_address: int = 30
+
     # Google sign-in (issue #81): the OAuth client id is public (it ships to
     # the browser); empty disables the Google button.
     google_oauth_client_id: str = ""

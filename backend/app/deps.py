@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.assistant_catalogue import CatalogueFetcher
 from app.assistant_bounds import AssistantRuntime
 from app.assistant_seam import AssistantModelFactory
+from app.auth_throttle import AuthThrottle
 from app.change_notifier import ChangeNotifier
 from app.google_auth import GoogleVerifier
 from app.mailer import Mailer
@@ -71,3 +72,17 @@ def get_change_notifier(request: Request) -> ChangeNotifier:
     the stream and a handler that cannot use it take the notifier itself."""
     notifier: ChangeNotifier = request.app.state.change_notifier
     return notifier
+
+
+def get_auth_throttle(request: Request) -> AuthThrottle:
+    """The limits on the auth doors (`app.auth_throttle`): the settings on
+    the system clock in production, whatever tests injected via create_app."""
+    throttle: AuthThrottle = request.app.state.auth_throttle
+    return throttle
+
+
+def client_address(request: Request) -> str:
+    """Where a request comes from, as far as the server can tell: the peer
+    uvicorn reports (the visitor's address behind Caddy, see
+    `app.auth_throttle`)."""
+    return request.client.host if request.client is not None else "unknown"

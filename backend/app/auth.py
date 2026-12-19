@@ -2,12 +2,15 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.change_notifier import ChangeNotifier
+from app.auth_throttle import AuthThrottle
 from app.deps import (
     bearer_scheme,
+    client_address,
+    get_auth_throttle,
     get_change_notifier,
     get_google_verifier,
     get_mailer,
@@ -16,6 +19,7 @@ from app.deps import (
 from app.google_auth import GoogleVerifier
 from app.mailer import EmailMessage, Mailer
 from app.models import Account, PasswordResetToken
+from app.services import accounts as account_service
 from app.services import contact_links as contact_link_service
 from app.schemas import (
     AccountOut,
@@ -29,8 +33,8 @@ from app.schemas import (
     TokenResponse,
 )
 from app.security import (
+    account_for_token,
     create_access_token,
-    decode_access_token,
     hash_password,
     hash_reset_token,
     new_reset_token,
@@ -53,18 +57,26 @@ def get_current_account(
     """The Account behind a valid bearer token, or 401."""
     if credentials is None:
         raise _INVALID_CREDENTIALS
-    account_id = decode_access_token(credentials.credentials)
-    if account_id is None:
-        raise _INVALID_CREDENTIALS
-    account = session.get(Account, account_id)
+    account = account_for_token(session, credentials.credentials)
     if account is None:
         raise _INVALID_CREDENTIALS
     return account
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, session: Session = Depends(get_session)) -> TokenResponse:
-    account = session.scalar(select(Account).where(Account.email == payload.email.lower()))
+def login(
+    payload: LoginRequest,
+    session: Session = Depends(get_session),
+    throttle: AuthThrottle = Depends(get_auth_throttle),
+    address: str = Depends(client_address),
+) -> TokenResponse:
+    """Sign in with email and password. Wrong passwords are counted per
+    email and per address (`app.auth_throttle`): past the limit the door
+    answers 429 (`app.auth_throttle.too_many_attempts_handler`) without
+    looking at the password."""
+    email = payload.email.lower()
+    throttle.check_login(email, address)
+    account = session.scalar(select(Account).where(Account.email == email))
     # A Google-provisioned Account (issue #81) has no password hash: any
     # password fails for it, exactly like an unknown email.
     if (
@@ -72,21 +84,31 @@ def login(payload: LoginRequest, session: Session = Depends(get_session)) -> Tok
         or account.password_hash is None
         or not verify_password(payload.password, account.password_hash)
     ):
+        throttle.login_failed(email, address)
         raise _INVALID_CREDENTIALS
-    return TokenResponse(access_token=create_access_token(account.id))
+    throttle.login_succeeded(email)
+    return TokenResponse(access_token=create_access_token(account))
 
 
 @router.post("/register", response_model=TokenResponse)
-def register(payload: RegisterRequest, session: Session = Depends(get_session)) -> TokenResponse:
+def register(
+    payload: RegisterRequest,
+    session: Session = Depends(get_session),
+    throttle: AuthThrottle = Depends(get_auth_throttle),
+    address: str = Depends(client_address),
+) -> TokenResponse:
     """Create an Account and sign it in (ADR-0020): email is the identity key,
-    stored lowercased; a duplicate email is a 409, not a second Account."""
+    stored lowercased; a duplicate email is a 409, not a second Account.
+    Registrations are counted per address (`app.auth_throttle`): 429 past
+    the limit."""
+    throttle.admit_registration(address)
     email = payload.email.lower()
     if session.scalar(select(Account).where(Account.email == email)) is not None:
         raise HTTPException(status_code=409, detail="An Account with this email already exists")
     account = Account(email=email, password_hash=hash_password(payload.password))
     session.add(account)
     session.commit()
-    return TokenResponse(access_token=create_access_token(account.id))
+    return TokenResponse(access_token=create_access_token(account))
 
 
 @router.get("/config", response_model=AuthConfigOut)
@@ -102,21 +124,33 @@ def google_sign_in(
     payload: GoogleSignInRequest,
     session: Session = Depends(get_session),
     verifier: GoogleVerifier = Depends(get_google_verifier),
+    notifier: ChangeNotifier = Depends(get_change_notifier),
 ) -> TokenResponse:
     """Sign in with Google (issue #81): the verifier checks the ID token's
     signature, issuer, and audience; the verified email is the identity key
     (ADR-0021) — an unknown email auto-provisions an Account (ADR-0020), a
-    known one enters it, and an email Google has not verified is rejected."""
+    known one enters it, and an email Google has not verified is rejected.
+    Entering an Account whose email nobody had proven yet makes it the
+    owner's alone (`services.accounts.hand_over_to_owner`): the Accounts
+    it was linked to are told, with the notifier — this module cannot use
+    `ChangeSignal`, which imports it."""
     identity = verifier.verify(payload.id_token)
     if identity is None or not identity.email_verified:
         raise HTTPException(status_code=401, detail="Invalid Google sign-in")
     email = identity.email.lower()
+    told: set[int] = set()
     account = session.scalar(select(Account).where(Account.email == email))
     if account is None:
-        account = Account(email=email, password_hash=None)
+        account = Account(email=email, password_hash=None, email_proven=True)
         session.add(account)
-        session.commit()
-    return TokenResponse(access_token=create_access_token(account.id))
+    elif not account.email_proven:
+        # Registration took this email on trust: the Account becomes the
+        # owner's alone (ADR-0021, amended).
+        told = account_service.hand_over_to_owner(session, account)
+    session.commit()
+    if told:
+        notifier.notify(told)
+    return TokenResponse(access_token=create_access_token(account))
 
 
 @router.post("/forgot-password", status_code=204)
@@ -125,14 +159,29 @@ def forgot_password(
     request: Request,
     session: Session = Depends(get_session),
     mailer: Mailer = Depends(get_mailer),
+    throttle: AuthThrottle = Depends(get_auth_throttle),
+    address: str = Depends(client_address),
 ) -> Response:
     """Request a password-reset link (issue #83). Always succeeds — an
     unknown email must be indistinguishable from a known one, so the endpoint
-    cannot be used to probe which emails have Accounts."""
+    cannot be used to probe which emails have Accounts.
+
+    Two limits keep it from filling a mailbox (`app.auth_throttle`): an
+    address that asks too often is answered 429 whatever email it names,
+    and a mailbox that already got its emails for the hour gets no more —
+    with the same 204, so that says nothing either."""
+    throttle.admit_reset_request(address)
     account = session.scalar(
         select(Account).where(Account.email == payload.email.lower())
     )
-    if account is not None:
+    if account is not None and throttle.admit_reset_email(account.email):
+        # One live link per Account: the one of an earlier email is
+        # withdrawn, and no row outlives its use for long.
+        session.execute(
+            delete(PasswordResetToken).where(
+                PasswordResetToken.account_id == account.id
+            )
+        )
         token = new_reset_token()
         expires_at = datetime.now(timezone.utc) + timedelta(
             minutes=request.app.state.password_reset_expire_minutes
@@ -164,11 +213,14 @@ def forgot_password(
 
 @router.post("/reset-password", status_code=204)
 def reset_password(
-    payload: ResetPasswordRequest, session: Session = Depends(get_session)
+    payload: ResetPasswordRequest,
+    session: Session = Depends(get_session),
+    throttle: AuthThrottle = Depends(get_auth_throttle),
 ) -> Response:
     """Set a new password with a reset token (issue #83). The token is
     consumed before the password is applied — a used, expired, or forged
-    token is a 400 with a friendly detail."""
+    token is a 400 with a friendly detail. The reset ends every session
+    opened before it."""
     row = session.scalar(
         select(PasswordResetToken).where(
             PasswordResetToken.token_hash == hash_reset_token(payload.token)
@@ -185,6 +237,10 @@ def reset_password(
         )
     session.delete(row)  # single-use: consumed before applying
     account.password_hash = hash_password(payload.new_password)
+    account_service.prove_by_reset(account)
+    # The owner is in by their mailbox: wrong passwords typed before —
+    # theirs or anyone's — no longer keep them out (`app.auth_throttle`).
+    throttle.login_succeeded(account.email)
     session.commit()
     return Response(status_code=204)
 

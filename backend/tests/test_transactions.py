@@ -2911,3 +2911,35 @@ async def test_undo_foreign_transaction_is_forbidden(
         assert undo.status_code == 403
     finally:
         delete_account(database_url, account_id)
+
+
+async def test_undo_refuses_an_id_no_transaction_ever_had(client: AsyncClient) -> None:
+    """An undo brings back a Transaction that existed (ADR-0031): an id the
+    server never gave out names nothing of the Account's — 403, like any
+    other missing row (ADR-0003) — and leaves the ids of every Account's
+    next Transactions where they were. (Accepting it let one Account push
+    the shared id sequence to its end, after which nobody could record a
+    Transaction.)"""
+    token = await _login(client)
+    wallet_id = await _create_wallet(
+        client, token, "Undo Never Issued Wallet", "checking", "100.00"
+    )
+    expense = {
+        "type": "expense",
+        "amount": "10.00",
+        "date": "2026-08-01",
+        "wallet_id": wallet_id,
+    }
+    latest = await client.post("/transactions", json=expense, headers=_auth(token))
+    never_issued = latest.json()["id"] + 1000
+
+    undo = await client.post(
+        "/transactions/undo",
+        json={**expense, "id": never_issued, "links": []},
+        headers=_auth(token),
+    )
+
+    assert undo.status_code == 403
+    following = await client.post("/transactions", json=expense, headers=_auth(token))
+    assert following.status_code == 201
+    assert following.json()["id"] < never_issued

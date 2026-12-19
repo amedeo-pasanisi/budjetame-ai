@@ -7,6 +7,89 @@ here and on GitHub Releases.
 
 ## [Unreleased]
 
+### Security
+
+- **An undo can only bring back an id the server gave out** (ADR-0031,
+  ADR-0034): undoing a Transaction, Wallet or Recurring definition with
+  an id no row ever had answers 403. Accepting it let any Account put a
+  row at the top of the id range, after which no Account could record
+  anything; the id sequence is also no longer moved back after an undo.
+- **An email nobody proved cannot keep its password once its owner
+  arrives** (ADR-0021, amended): registration takes the email on trust,
+  so the first Google sign-in of such an Account drops its password,
+  signs out every session opened with it, cuts its Contact links and
+  open invitations and removes its Assistant Settings. The owner sets a password
+  again with a reset email, which proves the email — from then on both
+  doors work, as before. Existing password Accounts count as unproven.
+- **A password reset signs out every earlier session** of the Account,
+  and asking for a new reset link withdraws the one sent before.
+- **The auth doors are metered**: wrong passwords per email and per
+  address, registrations per address, reset emails per mailbox and reset
+  requests per address. Past a limit the answer is 429 with
+  `Retry-After` (a reset email past its limit is silently not sent). The
+  limits are `BUDJETAME_AUTH_*` settings; the backend image now reads the
+  visitor's address from Caddy.
+- **A password longer than 72 bytes is refused** at registration and
+  reset (422) and is a wrong password at sign-in, instead of a 500 that
+  also told a known email from an unknown one.
+
+### Changed
+
+- **Google loads only after you choose it** (GDPR/ePrivacy): the auth
+  screen shows our own "Continue with Google" button, and Google's script
+  is fetched only on its click — a visitor who signs in with a password
+  no longer tells Google of the visit. Google's own button then takes its
+  place for the second click.
+- **The privacy notice is linked where the data starts** (GDPR art.
+  12–13): the auth screen links it — in sign-up mode as "By creating an
+  account you confirm you have read the Privacy Policy" — and Settings
+  keeps a permanent link. It opens the notice of your language in a new
+  tab.
+
+### Fixed
+
+- **Modals hold the keyboard focus** (WCAG 2.4.3, 4.1.2): opening a modal
+  moves the focus into it, Tab and Shift+Tab stay inside the topmost
+  modal, and closing returns the focus to the control that opened it.
+  With modals stacked, Escape and Tab now always answer for the topmost
+  one, also after the form below re-rendered.
+- **A bottom-nav button keeps the focus when activated** (WCAG 2.4.3):
+  switching tabs dropped the focus wherever it was; now only a control
+  inside the tab being left loses it. The nav has a name, and the active
+  tab is marked as the current page for screen readers.
+- **The page says which language it is in** (WCAG 3.1.1): `<html lang>`
+  follows the Language instead of always saying English, and the sign-in
+  screen opens in Italian on an Italian browser.
+- **The undo countdown can be paused** (WCAG 2.2.1, 4.1.3): a toast does
+  not expire while the pointer or the keyboard focus is on it, and
+  resumes with the time it had left. The seconds are no longer read out
+  every second by a screen reader, and the toast stack is a named region.
+- **A map point can be picked without a pointer** (WCAG 2.1.1): the
+  OpenStreetMap picker has a "Use the map centre" button under the map;
+  the arrow keys move the map.
+- **The trend chart's bars are announced** (WCAG 4.1.2): the chart was
+  an image to screen readers, which hid its month buttons; it is now a
+  named group.
+- **A refused Google sign-in is said** on the auth screen instead of
+  leaving it unchanged; so is a Google script that could not load.
+- **The Italian app no longer falls back to English** (WCAG 3.1.2): the
+  whole Import screen, the "None" option and the "＋ Add …" entry of every
+  Wallet, Category and Recurring select, the Wallet and Transaction
+  dialogs' names, the Google map picker's texts, "Every month" on the
+  Recurring lists and "Opening balance" on the ledger are now said in
+  the Language. The import template's column names stay English, marked
+  as such.
+- **Errors and state changes are announced** (WCAG 4.1.3): a form's or
+  screen's error banner (a refused save, a failed load, a restore
+  warning) is now an alert, and "reset link sent", "restoring", "restore
+  complete", "imported" and the Assistant's "listening" / "dictation did
+  not work" are statuses, so a screen reader says them when they appear.
+- **The import file input has a name** (WCAG 1.3.1, 4.1.2), and the Google
+  map picker's search box too.
+- **A Preview row's button is named by what it shows** (WCAG 2.5.3): its
+  label "Edit row N" hid the row's date, type, amount, status and problem
+  from screen readers; the button now reads all of it, then "edit row N".
+
 ## [v1.16.0] — 2026-12-07
 
 ### Added

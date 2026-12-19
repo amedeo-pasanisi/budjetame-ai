@@ -235,12 +235,11 @@ async def test_google_sign_in_auto_provisions_a_new_account(
     assert me.json()["email"] == "gmail.user@gmail.com"
 
 
-async def test_google_sign_in_links_to_an_existing_account(
+async def test_google_sign_in_enters_the_existing_account(
     google_client: tuple[AsyncClient, FakeGoogleVerifier],
 ) -> None:
     """ADR-0021: the verified email is the identity key — Google sign-in with
-    an email that already has a password Account enters that Account; both
-    doors keep working."""
+    an email that already has a password Account enters that Account."""
     client, verifier = google_client
     registered = await client.post(
         "/auth/register", json={"email": "same@example.com", "password": "hunter2-hunter2"}
@@ -262,10 +261,34 @@ async def test_google_sign_in_links_to_an_existing_account(
     ).json()["id"]
     assert linked_id == registered_id
 
-    password_login = await client.post(
-        "/auth/login", json={"email": "same@example.com", "password": "hunter2-hunter2"}
+
+async def test_google_sign_in_shuts_out_whoever_registered_an_unproven_email(
+    google_client: tuple[AsyncClient, FakeGoogleVerifier],
+) -> None:
+    """ADR-0021, amended: registration proves nothing about the email, so
+    anyone can register someone else's. When its owner then arrives through
+    Google, the password nobody proved a right to stops working and so does
+    every session opened with it — the Account is the owner's alone."""
+    client, verifier = google_client
+    squatter = await client.post(
+        "/auth/register",
+        json={"email": "squatted@example.com", "password": "squatter-password"},
     )
-    assert password_login.status_code == 200
+    squatter_auth = {"Authorization": f"Bearer {squatter.json()['access_token']}"}
+    assert (await client.get("/auth/me", headers=squatter_auth)).status_code == 200
+
+    verifier.identity = GoogleIdentity(email="squatted@example.com", email_verified=True)
+    owner = await client.post("/auth/google", json={"id_token": "a-google-token"})
+
+    assert owner.status_code == 200
+    owner_auth = {"Authorization": f"Bearer {owner.json()['access_token']}"}
+    assert (await client.get("/auth/me", headers=owner_auth)).status_code == 200
+    assert (await client.get("/auth/me", headers=squatter_auth)).status_code == 401
+    password_login = await client.post(
+        "/auth/login",
+        json={"email": "squatted@example.com", "password": "squatter-password"},
+    )
+    assert password_login.status_code == 401
 
 
 async def test_google_sign_in_rejects_an_unverified_email(
@@ -504,3 +527,94 @@ async def test_delete_account_leaves_other_accounts_untouched(client: AsyncClien
     wallets = await client.get("/wallets", headers={"Authorization": f"Bearer {seed_token}"})
     assert wallets.status_code == 200
     assert [wallet["name"] for wallet in wallets.json()] == ["Seed wallet"]
+
+
+# bcrypt reads 72 bytes of a password and, since 5.0, refuses a longer one
+# with an exception: the three doors a password comes through answer it as
+# what it is, never as a 500 (which also told a known email from an unknown
+# one at login).
+
+
+async def test_register_rejects_a_password_longer_than_bcrypt_reads(
+    client: AsyncClient,
+) -> None:
+    response = await client.post(
+        "/auth/register",
+        json={"email": "long-password@example.com", "password": "a" * 73},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_register_measures_the_password_in_bytes(client: AsyncClient) -> None:
+    """Forty `è` are forty characters and eighty bytes."""
+    response = await client.post(
+        "/auth/register",
+        json={"email": "long-password-bytes@example.com", "password": "è" * 40},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_login_answers_an_overlong_password_as_a_wrong_one(
+    client: AsyncClient,
+) -> None:
+    response = await client.post(
+        "/auth/login", json={"email": SEED_EMAIL, "password": "a" * 73}
+    )
+
+    assert response.status_code == 401
+
+
+async def test_google_sign_in_cuts_what_the_squatter_left_listening(
+    database_url: str,
+) -> None:
+    """Dropping the password is not enough (ADR-0021, amended): a Contact
+    link made by whoever registered the email would go on mirroring the
+    owner's Transactions to them, and an Assistant Key of theirs would
+    receive what the owner says. Both go with the password, and the other
+    side of each link is told."""
+    import account_helpers
+    from conftest import RecordingNotifier
+
+    email = "squatted-listening@example.com"
+    verifier = FakeGoogleVerifier()
+    notifier = RecordingNotifier()
+    app = create_app(
+        database_url,
+        seed_email=SEED_EMAIL,
+        seed_password=SEED_PASSWORD,
+        google_verifier=verifier,
+        google_client_id="test-client-id.apps.googleusercontent.com",
+        change_notifier=notifier,
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        registered = await client.post(
+            "/auth/register", json={"email": email, "password": "squatter-password"}
+        )
+        squatted = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+        accomplice = await account_helpers.register_person(
+            client, "accomplice", prefix="squatted-listening"
+        )
+        mine, _ = await account_helpers.link(client, squatted, accomplice)
+        pending = await account_helpers.create_wallet(client, squatted, "Not Yet Linked")
+        await account_helpers.invite(client, squatted, pending["id"])
+        configured = await client.put(
+            "/assistant/settings",
+            json={"provider": "anthropic", "key": "sk-ant-squatter-key-0123456789abcdef"},
+            headers=squatted,
+        )
+        assert configured.status_code == 200, configured.text
+        notifier.take()
+
+        verifier.identity = GoogleIdentity(email=email, email_verified=True)
+        google = await client.post("/auth/google", json={"id_token": "a-google-token"})
+
+        owner = {"Authorization": f"Bearer {google.json()['access_token']}"}
+        assert notifier.take() == [{accomplice.id}]
+        wallets = {w["id"]: w for w in await account_helpers.wallets(client, owner)}
+        assert wallets[mine["id"]]["linked"] is False
+        assert wallets[pending["id"]]["invitation"] is None
+        settings = await client.get("/assistant/settings", headers=owner)
+        assert settings.json()["configured"] is False
+    app.state.engine.dispose()

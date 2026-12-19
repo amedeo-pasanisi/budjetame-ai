@@ -30,7 +30,7 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.models import (
@@ -346,9 +346,10 @@ def undo_delete(
     ADR-0031). The replay is safe because the delete's preconditions
     guarantee nothing referenced the row. The one domain failure is a name
     taken in the meantime; an id now held by another Account is foreign
-    (`scoping.NotOwned`), one held by the caller means there is nothing to
-    undo. The Postgres sequence is re-synced afterwards so later
-    auto-generated ids never collide."""
+    (`scoping.NotOwned`), and so is an id no definition ever had
+    (`scoping.ensure_id_was_issued`, which is also why the sequence needs
+    no re-sync); one held by the caller means there is nothing to undo."""
+    scoping.ensure_id_was_issued(session, kind.model, definition_id)
     existing = cast(Definition | None, session.get(kind.model, definition_id))
     if existing is not None:
         if existing.account_id != account_id:
@@ -369,14 +370,6 @@ def undo_delete(
         created_at=created_at,
     )
     session.add(definition)
-    session.flush()
-    table = kind.model.__tablename__
-    session.execute(
-        text(
-            f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
-            f"COALESCE((SELECT MAX(id) FROM {table}), 1))"
-        )
-    )
     session.commit()
     session.refresh(definition)
     return cast(Definition, definition)

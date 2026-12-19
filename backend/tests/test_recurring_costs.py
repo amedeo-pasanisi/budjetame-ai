@@ -764,3 +764,30 @@ async def test_undo_after_the_name_was_reused_is_refused_as_a_name_conflict(
     ids = await _ids_with_frozen(client, token)
     assert frozen["id"] not in ids
     assert replacement.json()["id"] in ids
+
+
+async def test_undo_refuses_an_id_no_definition_ever_had(client: AsyncClient) -> None:
+    """An undo brings back a definition that existed (ADR-0034): an id the
+    server never gave out names nothing of the Account's — 403 (ADR-0003)
+    — and the next definition's id is the one it would have had."""
+    token = await _login(client)
+    frozen = await _frozen_definition(client, token, "Undo Never Issued")
+    deleted = (
+        await client.delete(f"/recurring-costs/{frozen['id']}", headers=_auth(token))
+    ).json()
+    never_issued = frozen["id"] + 1000
+
+    undo = await client.post(
+        "/recurring-costs/undo",
+        json={**deleted, "id": never_issued},
+        headers=_auth(token),
+    )
+
+    assert undo.status_code == 403
+    following = await client.post(
+        "/recurring-costs",
+        json=_cost(name="After Undo Never Issued"),
+        headers=_auth(token),
+    )
+    assert following.status_code == 201
+    assert following.json()["id"] < never_issued

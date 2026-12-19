@@ -329,6 +329,9 @@ SIGNALLING: set[tuple[str, str]] = {
     ("POST", "/draft-transactions/{draft_id}/approve-change"),
     # The other ends of a link (issue #160): cases in test_link_ends.py.
     ("DELETE", "/wallets/{wallet_id}"),
+    # An unproven Account handed over to its owner (ADR-0021, amended):
+    # its links are cut; the case is in test_auth.py.
+    ("POST", "/auth/google"),
     ("DELETE", "/auth/me"),
     ("POST", "/backup/restore"),
     # A Share mirrored (issue #157): its case is in test_share_mirrors.py.
@@ -342,7 +345,6 @@ OWN_DATA_ONLY: set[tuple[str, str]] = {
     ("PUT", "/assistant/settings"),
     ("POST", "/assistant/turns"),
     ("POST", "/auth/forgot-password"),
-    ("POST", "/auth/google"),
     ("POST", "/auth/login"),
     ("PUT", "/auth/me/language"),
     ("POST", "/auth/register"),

@@ -18,4 +18,9 @@ EXPOSE 8000
 
 # Migrations run before boot: the single Account is seeded at startup, so the
 # schema must exist first (seed only runs when the Account table is empty).
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000"]
+#
+# Caddy is the only thing that can reach this port (compose publishes none
+# of the backend's), so its X-Forwarded-For is trusted from any peer: the
+# limits on the auth doors count the visitor's address, not the proxy's
+# (app/auth_throttle.py).
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]

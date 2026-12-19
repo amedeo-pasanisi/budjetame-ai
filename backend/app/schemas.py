@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     EmailStr,
@@ -12,6 +13,7 @@ from pydantic import (
 )
 
 from app.assistant_seam import Message as AssistantMessage
+from app.security import MAX_PASSWORD_BYTES
 from app.services.bundle_keys import BundleKind
 from app.models import (
     AssistantProvider,
@@ -27,6 +29,18 @@ from app.models import (
 )
 
 
+def _fits_bcrypt(password: str) -> str:
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise ValueError(f"The password must be at most {MAX_PASSWORD_BYTES} bytes")
+    return password
+
+
+# A password an Account can have: eight characters or more, and no longer
+# than bcrypt reads — a longer one is refused by name here, not hashed in
+# part and not left to bcrypt's own exception.
+NewPassword = Annotated[str, Field(min_length=8), AfterValidator(_fits_bcrypt)]
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
@@ -34,7 +48,7 @@ class LoginRequest(BaseModel):
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8)
+    password: NewPassword
 
 
 class GoogleSignInRequest(BaseModel):
@@ -62,7 +76,7 @@ class ResetPasswordRequest(BaseModel):
     new password."""
 
     token: str = Field(min_length=1)
-    new_password: str = Field(min_length=8)
+    new_password: NewPassword
 
 
 class TokenResponse(BaseModel):
