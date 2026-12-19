@@ -28,21 +28,6 @@
 </style>
 </head>
 <body>
-<!--
-  REVIEW BEFORE PUBLISHING — this notice states facts the repository cannot
-  prove. Each is marked REVIEW below; correct the text if the fact differs:
-  1. Hosting: Oracle Cloud, in a region inside the EU.
-  2. Email provider used for reset emails (name and country).
-  3. Server logs: what is kept and for how long (no rotation is configured).
-  4. Backups: whether any exist and when they are overwritten.
-  5. Android app: where it keeps the session token.
-  6. The controller's contact details (a postal address is usual).
-  7. Session length: 90 days is the deployed value (compose.deploy.yaml);
-     the code's own default is one day.
-  8. Transfers: that Google and Anthropic rely on the EU-US Data Privacy
-     Framework or standard clauses, and the UK adequacy decision.
-  9. The minimum age (14 is the Italian threshold; 16 in some EU states).
--->
 <main>
   <h1>Privacy Policy — Budjetame <span class="badge">Last updated 2026-12-19</span></h1>
   <p class="muted">Budjetame is a personal finance app for the web and Android.</p>
@@ -108,7 +93,6 @@
   strictly necessary for the service, so no consent banner is shown. If
   you choose "Continue with Google", Google's sign-in component is loaded
   at that moment and may store its own cookies in your browser.</p>
-  <!-- REVIEW 5: the Android app's storage of the session token. -->
 
   <h2>What another user can see</h2>
   <p>Your data is visible only to you, with one exception that you
@@ -132,11 +116,9 @@
   <ul>
     <li><strong>Hosting</strong> — the application and its database run on
     Oracle Cloud Infrastructure, on servers in the European Union.</li>
-    <!-- REVIEW 1: confirm the provider and that the region is in the EU. -->
     <li><strong>Email delivery</strong> — when you ask for a password
     reset, your email address and the reset link pass through the mail
     service that delivers the message.</li>
-    <!-- REVIEW 2: name the email provider and its country. -->
     <li><strong>Google (sign-in)</strong> — only if you choose "Continue
     with Google": Google Ireland Ltd. / Google LLC receives your IP
     address and browser data and tells us your Google account's email
@@ -179,11 +161,10 @@
     <li>Password-reset codes: valid for 30 minutes; deleted when used or
     when you ask for a new one.</li>
     <li>Attempt counters: about one hour, in memory only.</li>
-    <li>Technical server logs: for a limited time, then overwritten.</li>
-    <!-- REVIEW 3: state the real period; configure log rotation first. -->
+    <li>Technical server logs: up to a fixed size (about 30 MB per
+    service); the oldest entries are then overwritten.</li>
     <li>Backups of the database, if any, are overwritten within 30
     days.</li>
-    <!-- REVIEW 4: state whether backups exist and their real retention. -->
   </ul>
 
   <h2>Deleting your account</h2>

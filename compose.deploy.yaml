@@ -8,10 +8,20 @@
 # database directory is DB_DATA_PATH: unset, the named volume db_data (dev);
 # on prod the workflow sets it to the attached block volume's directory,
 # /mnt/data/postgres, so the data survives the instance (ADR-0024).
+# Container logs are capped (privacy notice, "How long we keep data"): three
+# 10 MB files per service, the oldest overwritten. Without this Docker's
+# json-file driver keeps every line for the life of the container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: budjetame
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
@@ -27,6 +37,7 @@ services:
   backend:
     image: ghcr.io/amedeo-pasanisi/budjetame-ai/backend:${ENV:?set in .env}
     restart: unless-stopped
+    logging: *logging
     environment:
       BUDJETAME_DATABASE_URL: postgresql+psycopg://budjetame:${POSTGRES_PASSWORD:?}@db:5432/budjetame
       BUDJETAME_JWT_SECRET: ${BUDJETAME_JWT_SECRET:?set in .env}
@@ -57,6 +68,7 @@ services:
   frontend:
     image: ghcr.io/amedeo-pasanisi/budjetame-ai/frontend:${ENV:?set in .env}
     restart: unless-stopped
+    logging: *logging
     ports:
       - "80:80"   # HTTP → HTTPS redirect + ACME challenges
       - "443:443" # HTTPS (Caddy terminates TLS, Let's Encrypt)

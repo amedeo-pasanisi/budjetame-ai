@@ -7,6 +7,8 @@ here and on GitHub Releases.
 
 ## [Unreleased]
 
+## [v1.17.0] — 2026-12-19
+
 ### Security
 
 - **An undo can only bring back an id the server gave out** (ADR-0031,
@@ -40,6 +42,14 @@ here and on GitHub Releases.
   is fetched only on its click — a visitor who signs in with a password
   no longer tells Google of the visit. Google's own button then takes its
   place for the second click.
+- **The privacy notice is rewritten, in English and Italian** (GDPR art.
+  13): who the controller is, each purpose with its legal basis, who
+  receives data (hosting, email delivery, Google, the Assistant's
+  provider, map tiles), transfers outside the EU, how long each thing is
+  kept, and your rights. `/privacy.html` and `/privacy.it.html`.
+- **Server logs are capped** on the deployed stack: three 10 MB files per
+  service, the oldest overwritten — the notice's retention statement for
+  logs. Before, Docker kept every line for the life of the container.
 - **The privacy notice is linked where the data starts** (GDPR art.
   12–13): the auth screen links it — in sign-up mode as "By creating an
   account you confirm you have read the Privacy Policy" — and Settings
