@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   ApiError,
   TOKEN_KEY,
@@ -1120,12 +1121,12 @@ export function TransactionForm({
                 )}
               </button>
             </div>
-            {gpsError !== null && <p className="mt-2 text-xs text-red-600">{gpsError}</p>}
+            {gpsError !== null && <FormError className="mt-2 text-xs text-red-600">{gpsError}</FormError>}
           </>
         )}
       </div>
 
-      {error !== null && <p className="text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError>{error}</FormError>}
 
       <div className="flex gap-3">
         {/* Submit-and-validate (ADR-0029): disabled only while work is

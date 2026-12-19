@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { useIntl } from 'react-intl'
 
 import {
   formatEuros,
@@ -8,6 +9,7 @@ import {
   type Wallet,
 } from './api'
 import { useDataVersion } from './api/dataVersion'
+import { FormError } from './FormError'
 import type { ImportDraftController } from './importDraft'
 import { ImportRowModal } from './ImportRowModal'
 import { CategoryModal } from './CategoryModal'
@@ -15,10 +17,17 @@ import { WalletModal } from './WalletModal'
 import { descriptionText } from './transactions'
 import type { WalletTarget } from './transactionFields'
 
+// The row's type word, said with the Transaction form's catalog keys.
 const TYPE_LABEL: Record<string, string> = {
-  expense: 'Expense',
-  income: 'Income',
-  transfer: 'Transfer',
+  expense: 'txForm.type.expense',
+  income: 'txForm.type.income',
+  transfer: 'txForm.type.transfer',
+}
+
+const STATUS_LABEL: Record<ImportRow['status'], string> = {
+  ok: 'importScreen.row.status.ok',
+  duplicate: 'importScreen.row.status.duplicate',
+  error: 'importScreen.row.status.error',
 }
 
 /** Bulk import (T13): pick a .csv/.xlsx against the fixed template, see the
@@ -49,6 +58,7 @@ export function ImportScreen({
   onCategoryCreated: (category: Category) => void
   onDone: () => void
 }) {
+  const { formatMessage } = useIntl()
   // Which Preview row the editor modal is open for (null: none). The modal
   // itself lives in this screen's state; the draft — and with it every edit
   // saved — lives in the app shell (issue #43).
@@ -145,13 +155,15 @@ export function ImportScreen({
   return (
     <>
       <div className="flex items-center justify-between">
-        <h2 className="font-semibold text-slate-900">Import</h2>
+        <h2 className="font-semibold text-slate-900">
+          {formatMessage({ id: 'importScreen.title' })}
+        </h2>
         <button
           type="button"
           onClick={phase === 'done' ? onDone : controller.cancel}
           className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-600"
         >
-          {phase === 'done' ? 'Back' : 'Cancel'}
+          {formatMessage({ id: phase === 'done' ? 'importScreen.back' : 'importScreen.cancel' })}
         </button>
       </div>
 
@@ -222,16 +234,19 @@ export function ImportScreen({
       {phase === 'done' && (
         <div className="mt-6 space-y-3">
           {createdWithWarning && (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Imported — but the import made a Cash wallet negative.
-            </p>
+            <FormError className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              {formatMessage({ id: 'importScreen.done.warning' })}
+            </FormError>
           )}
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+          <div
+            role="status"
+            className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3"
+          >
             <p className="text-sm font-medium text-emerald-800">
-              Imported {imported} transaction{imported === 1 ? '' : 's'}.
+              {formatMessage({ id: 'importScreen.done.imported' }, { count: imported })}
             </p>
             <p className="mt-1 text-xs text-emerald-700">
-              They are now in your history; balances and the dashboard reflect them.
+              {formatMessage({ id: 'importScreen.done.hint' })}
             </p>
           </div>
         </div>
@@ -253,19 +268,31 @@ function PickPhase({
   onFile: (file: File | null) => void
   onRead: () => void
 }) {
+  const { formatMessage } = useIntl()
+  const fileInputId = useId()
   return (
     <div className="mt-4 space-y-3">
       <p className="text-sm text-slate-600">
-        Upload a <span className="font-medium">.csv</span> or{' '}
-        <span className="font-medium">.xlsx</span> file with the fixed template:
-        one flat sheet, columns{' '}
-        <span className="font-medium">
-          date, type, amount, wallet, source wallet, destination wallet, category,
-          description, location
-        </span>
-        . Nothing is written until you confirm the preview.
+        {formatMessage(
+          { id: 'importScreen.pick.intro' },
+          {
+            b: (chunks) => <span className="font-medium">{chunks}</span>,
+            // The template's column headers are English in every Locale:
+            // they are what the file must carry, so they are marked as
+            // English for a screen reader (WCAG 3.1.2).
+            columns: (chunks) => (
+              <span lang="en" className="font-medium">
+                {chunks}
+              </span>
+            ),
+          },
+        )}
       </p>
+      <label htmlFor={fileInputId} className="sr-only">
+        {formatMessage({ id: 'importScreen.pick.file' })}
+      </label>
       <input
+        id={fileInputId}
         type="file"
         accept=".csv,.xlsx"
         onChange={(event) => onFile(event.target.files?.[0] ?? null)}
@@ -277,9 +304,9 @@ function PickPhase({
         </p>
       )}
       {error !== null && (
-        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <FormError className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
-        </p>
+        </FormError>
       )}
       <button
         type="button"
@@ -287,7 +314,7 @@ function PickPhase({
         onClick={onRead}
         className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-40"
       >
-        {busy ? 'Reading file…' : 'Read and validate'}
+        {formatMessage({ id: busy ? 'importScreen.pick.reading' : 'importScreen.pick.read' })}
       </button>
     </div>
   )
@@ -312,6 +339,7 @@ function PreviewPhase({
   onConfirm: () => void
   onPickAgain: () => void
 }) {
+  const { formatMessage } = useIntl()
   const ready = preview.rows.filter((row) => row.status === 'ok').length
   const duplicates = preview.rows.filter((row) => row.status === 'duplicate').length
   const problems = preview.rows.filter((row) => row.status === 'error').length
@@ -319,9 +347,9 @@ function PreviewPhase({
   return (
     <div className="mt-4 space-y-3">
       {error !== null && (
-        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <FormError className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
-        </p>
+        </FormError>
       )}
 
       <div className="flex justify-end">
@@ -330,13 +358,13 @@ function PreviewPhase({
           onClick={onPickAgain}
           className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-600"
         >
-          Pick another file
+          {formatMessage({ id: 'importScreen.preview.pickAgain' })}
         </button>
       </div>
 
       {preview.rows.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500">
-          No data rows found in this file.
+          {formatMessage({ id: 'importScreen.preview.empty' })}
         </p>
       ) : (
         <ul className="space-y-2">
@@ -358,14 +386,16 @@ function PreviewPhase({
        * the counts and the Import button stay visible. */}
       <div className="sticky bottom-12 z-10 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-lg">
         <p className="min-w-0 text-xs font-medium text-slate-600">
-          <span className="text-emerald-700">{ready} ready</span>
+          <span className="text-emerald-700">
+            {formatMessage({ id: 'importScreen.preview.ready' }, { count: ready })}
+          </span>
           {' · '}
           <span className="text-amber-700">
-            {duplicates} duplicate{duplicates === 1 ? '' : 's'}
+            {formatMessage({ id: 'importScreen.preview.duplicates' }, { count: duplicates })}
           </span>
           {' · '}
           <span className="text-red-700">
-            {problems} problem{problems === 1 ? '' : 's'}
+            {formatMessage({ id: 'importScreen.preview.problems' }, { count: problems })}
           </span>
         </p>
         <button
@@ -375,10 +405,10 @@ function PreviewPhase({
           className="shrink-0 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-40"
         >
           {busy
-            ? 'Importing…'
+            ? formatMessage({ id: 'importScreen.preview.importing' })
             : confirmable === 0
-              ? 'Nothing to import'
-              : `Import ${confirmable} row${confirmable === 1 ? '' : 's'}`}
+              ? formatMessage({ id: 'importScreen.preview.nothing' })
+              : formatMessage({ id: 'importScreen.preview.confirm' }, { count: confirmable })}
         </button>
       </div>
     </div>
@@ -387,7 +417,11 @@ function PreviewPhase({
 
 /** One Preview row: a checkbox toggles the selection of ready rows, and
  * tapping the card opens the Verification editor (issue #46) for any row —
- * ready, duplicate, or problem. */
+ * ready, duplicate, or problem. The button is named by its content — date,
+ * type, status, amount, the problem — so a screen reader hears what the
+ * row shows (an aria-label would replace all of it, and break WCAG 2.5.3
+ * Label in Name); a visually hidden suffix adds the action and the row
+ * number. */
 function ImportRowCard({
   row,
   selected,
@@ -399,6 +433,7 @@ function ImportRowCard({
   onToggle: (row: ImportRow) => void
   onEdit: (row: ImportRow) => void
 }) {
+  const { formatMessage } = useIntl()
   const checkable = row.status === 'ok'
   const palette =
     row.status === 'ok'
@@ -412,7 +447,8 @@ function ImportRowCard({
       : row.status === 'duplicate'
         ? 'text-amber-800'
         : 'text-red-700'
-  const type = TYPE_LABEL[row.type ?? ''] ?? ''
+  const typeId = TYPE_LABEL[row.type ?? '']
+  const type = typeId !== undefined ? formatMessage({ id: typeId }) : ''
   const walletLabel =
     row.type === 'transfer' && row.source_wallet !== null && row.destination_wallet !== null
       ? `${row.source_wallet} → ${row.destination_wallet}`
@@ -428,7 +464,7 @@ function ImportRowCard({
     >
       <input
         type="checkbox"
-        aria-label={`Select row ${row.row}`}
+        aria-label={formatMessage({ id: 'importScreen.row.select' }, { row: row.row })}
         checked={checkable && selected}
         disabled={!checkable}
         onChange={() => onToggle(row)}
@@ -438,7 +474,6 @@ function ImportRowCard({
       />
       <button
         type="button"
-        aria-label={`Edit row ${row.row}`}
         onClick={() => onEdit(row)}
         className="min-w-0 flex-1 text-left"
       >
@@ -447,11 +482,7 @@ function ImportRowCard({
             {row.date ?? '—'} · {type || '—'}
           </span>
           <span className={`shrink-0 text-xs font-medium ${badge}`}>
-            {row.status === 'ok'
-              ? 'Ready'
-              : row.status === 'duplicate'
-                ? 'Duplicate'
-                : 'Problem'}
+            {formatMessage({ id: STATUS_LABEL[row.status] })}
           </span>
         </span>
         {description !== null && (
@@ -472,9 +503,12 @@ function ImportRowCard({
         )}
         {row.status === 'duplicate' && (
           <span className="mt-1 block text-xs text-amber-800">
-            Already in the database or repeated in this file — this row will be skipped.
+            {formatMessage({ id: 'importScreen.row.duplicateNote' })}
           </span>
         )}
+        <span className="sr-only">
+          {formatMessage({ id: 'importScreen.row.editSuffix' }, { row: row.row })}
+        </span>
       </button>
     </div>
   )

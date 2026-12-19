@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useIntl } from 'react-intl'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
@@ -15,7 +16,13 @@ const PIN_ICON = L.divIcon({
 
 /** The Leaflet fallback adapter (issue #27): a tap-to-pick map (OpenStreetMap
  * tiles, no API key). The chosen coordinates are reported via `onPick`; the
- * marker follows `position`. */
+ * marker follows `position`.
+ *
+ * A tap is a pointer gesture, and it was the only way to pick (WCAG 2.1.1
+ * Keyboard): the button under the map picks the point the map is centred
+ * on. Leaflet already pans with the arrow keys and zooms with + and − while
+ * the map has the focus, so centre-then-pick reaches any point without a
+ * pointer. */
 export function LeafletMapPicker({
   position,
   onPick,
@@ -23,6 +30,7 @@ export function LeafletMapPicker({
   position: LatLng | null
   onPick: (position: LatLng) => void
 }) {
+  const { formatMessage } = useIntl()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const markerRef = useRef<L.Marker | null>(null)
@@ -68,5 +76,25 @@ export function LeafletMapPicker({
     map.panTo([position.lat, position.lng])
   }, [position])
 
-  return <div ref={containerRef} className="h-56 w-full rounded-xl" />
+  const pickCentre = () => {
+    const map = mapRef.current
+    if (map === null) {
+      return
+    }
+    const centre = map.getCenter()
+    onPick({ lat: centre.lat, lng: centre.lng })
+  }
+
+  return (
+    <div>
+      <div ref={containerRef} className="h-56 w-full rounded-xl" />
+      <button
+        type="button"
+        onClick={pickCentre}
+        className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700"
+      >
+        {formatMessage({ id: 'map.useCentre' })}
+      </button>
+    </div>
+  )
 }

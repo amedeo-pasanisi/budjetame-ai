@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import { ApiError } from './api'
 import { Card, Screen } from './Screen'
 
@@ -60,7 +61,7 @@ export function ResetPassword({ token, onReset, onDone }: ResetPasswordProps) {
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none"
             />
           </div>
-          {error !== null && <p className="text-sm text-red-600">{error}</p>}
+          {error !== null && <FormError>{error}</FormError>}
           <button
             type="submit"
             disabled={submitting}

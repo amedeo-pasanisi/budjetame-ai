@@ -1,3 +1,6 @@
+import { useIntl } from 'react-intl'
+
+import { FormError } from './FormError'
 import { resolveMapConfig, type MapConfig } from './mapProvider'
 import { GoogleMapPicker } from './googleMapPicker'
 import { LeafletMapPicker } from './leafletMapPicker'
@@ -18,14 +21,24 @@ export function MapPicker({
   onPick: (position: LatLng, place?: Place) => void
   onLookingUpChange?: (lookingUp: boolean) => void
 }) {
+  const { formatMessage } = useIntl()
   let config: MapConfig
   try {
     config = resolveMapConfig(import.meta.env)
   } catch (error) {
     return (
-      <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
-        {error instanceof Error ? error.message : 'Map provider misconfigured.'}
-      </p>
+      // A deployment mistake, said in the Locale; the fix names env
+      // variables and files, so that detail stays English and is marked so
+      // (WCAG 3.1.2).
+      <FormError className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+        {formatMessage({ id: 'map.misconfigured' })}
+        {error instanceof Error && (
+          <>
+            {' '}
+            <span lang="en">{error.message}</span>
+          </>
+        )}
+      </FormError>
     )
   }
   if (config.provider === 'google') {

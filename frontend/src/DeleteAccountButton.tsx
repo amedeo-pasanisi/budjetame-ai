@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
+
 type DeleteAccountButtonProps = {
   /** Deletes the Account; must throw on failure. */
   onDelete: () => Promise<void>
@@ -41,7 +43,7 @@ export function DeleteAccountButton({ onDelete, onDeleted }: DeleteAccountButton
       >
         {deleting ? formatMessage({ id: 'settings.deleteAccount.deleting' }) : formatMessage({ id: 'settings.deleteAccount' })}
       </button>
-      {error !== null && <p className="mt-1 text-xs text-red-600">{error}</p>}
+      {error !== null && <FormError className="mt-1 text-xs text-red-600">{error}</FormError>}
     </div>
   )
 }

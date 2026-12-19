@@ -7,11 +7,18 @@
  * The component takes the current stack of entries, a callback for Undo,
  * and a callback for dismiss, plus the last undo failure to show above the
  * toasts. It manages countdown timers internally: each entry gets a
- * decreasing counter that reaches 0 at UNDO_WINDOW_MS after its createdAt. */
+ * decreasing counter that reaches 0 at UNDO_WINDOW_MS after its createdAt.
+ *
+ * A toast that holds the pointer or the keyboard focus asks its owner to
+ * pause the entry, and to resume it when it lets go (WCAG 2.2.1 Timing
+ * Adjustable): the stack lives in the provider, which also expires it, so
+ * the pause is a fact of the entry, not of this component. The seconds are
+ * for the eye only — inside the `status` live region they would be
+ * announced again every second (WCAG 4.1.3), so they are aria-hidden. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useIntl } from 'react-intl'
-import { UNDO_WINDOW_MS, entryKey, type UndoEntry, type UndoKind } from './undoStack'
+import { entryKey, remainingMs, type UndoEntry, type UndoKind } from './undoStack'
 
 export type { UndoEntry } from './undoStack'
 
@@ -22,6 +29,11 @@ type UndoToastStackProps = {
   onUndo: (entry: UndoEntry) => void
   /** Called on dismiss or expiry with the entry's key (see `entryKey`). */
   onDismiss: (key: string) => void
+  /** Called when a toast starts holding the pointer or the focus, and when
+   * it holds neither any more, with the entry's key. Without them the
+   * countdown cannot be paused. */
+  onPause?: (key: string) => void
+  onResume?: (key: string) => void
   /** The last undo failure, shown above the toasts until dismissed. */
   error?: string | null
   onDismissError?: () => void
@@ -43,6 +55,8 @@ export function UndoToastStack({
   stack,
   onUndo,
   onDismiss,
+  onPause,
+  onResume,
   error = null,
   onDismissError,
 }: UndoToastStackProps) {
@@ -61,8 +75,7 @@ export function UndoToastStack({
     const next: Record<string, number> = {}
     for (const entry of stack) {
       const key = entryKey(entry)
-      const elapsed = now - entry.createdAt
-      const remaining = Math.max(0, Math.ceil((UNDO_WINDOW_MS - elapsed) / 1000))
+      const remaining = Math.ceil(remainingMs(entry, now) / 1000)
       next[key] = remaining
       if (remaining <= 0 && !dismissedRef.current.has(key)) {
         dismissedRef.current.add(key)
@@ -84,10 +97,36 @@ export function UndoToastStack({
     dismissedRef.current = new Set()
   }, [stackEmpty])
 
+  // What each toast holds right now: the pointer, the focus, both or
+  // neither. It resumes only when it holds neither — the focus leaving a
+  // toast the pointer still rests on must not restart the clock.
+  const heldRef = useRef<Map<string, { pointer: boolean; focus: boolean }>>(new Map())
+  useEffect(() => {
+    // An entry that left the stack holds nothing: the same entity deleted
+    // again later starts clean.
+    const keys = new Set(stack.map(entryKey))
+    for (const key of heldRef.current.keys()) {
+      if (!keys.has(key)) heldRef.current.delete(key)
+    }
+  }, [stack])
+  const hold = (key: string, what: 'pointer' | 'focus', held: boolean) => {
+    const state = heldRef.current.get(key) ?? { pointer: false, focus: false }
+    state[what] = held
+    heldRef.current.set(key, state)
+    if (state.pointer || state.focus) {
+      onPause?.(key)
+    } else {
+      onResume?.(key)
+    }
+  }
+
   if (stack.length === 0 && error === null) return null
 
   return (
     <div
+      // A bare div drops its aria-label; as a region the stack is a
+      // landmark a screen reader can jump to within the window.
+      role="region"
       aria-label={formatMessage({ id: 'undoToast.label' })}
       className="fixed bottom-0 left-1/2 z-50 flex w-full max-w-md -translate-x-1/2 flex-col-reverse gap-2 p-4"
     >
@@ -99,6 +138,15 @@ export function UndoToastStack({
             key={key}
             className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-lg"
             role="status"
+            onMouseEnter={() => hold(key, 'pointer', true)}
+            onMouseLeave={() => hold(key, 'pointer', false)}
+            onFocus={() => hold(key, 'focus', true)}
+            onBlur={(event) => {
+              // Undo → Dismiss stays inside the toast: not a leave.
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                hold(key, 'focus', false)
+              }
+            }}
           >
             <span className="min-w-0 text-sm text-slate-700">
               <span className="font-medium">{formatMessage({ id: HEADLINE_IDS[entry.kind] })}</span>
@@ -107,7 +155,7 @@ export function UndoToastStack({
               )}
             </span>
             <div className="flex shrink-0 items-center gap-3">
-              <span className="text-xs tabular-nums text-slate-400">
+              <span aria-hidden="true" className="text-xs tabular-nums text-slate-400">
                 {formatMessage({ id: 'undoToast.seconds' }, { remaining })}
               </span>
               <button

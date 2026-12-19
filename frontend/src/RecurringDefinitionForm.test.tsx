@@ -301,10 +301,12 @@ describe.each(SIDES)(
 
         expect(
           await screen.findByText(`A ${noun} with this name already exists.`),
-        ).toBeInTheDocument()
+        ).toHaveAttribute('role', 'alert')
         // Server rejections keep the form-level banner and never become Field
-        // Errors (ADR-0029) — the two error kinds never mix.
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+        // Errors (ADR-0029) — the banner is the only alert and no field is
+        // marked invalid.
+        expect(screen.getAllByRole('alert')).toHaveLength(1)
+        expect(document.querySelector('[aria-invalid]')).toBeNull()
       })
     })
 
@@ -569,7 +571,7 @@ describe.each(SIDES)(
 
         expect(
           await screen.findByText('Could not update the occurrence.'),
-        ).toBeInTheDocument()
+        ).toHaveAttribute('role', 'alert')
         expect(screen.getByText('2030-04-15')).toBeInTheDocument()
       })
 
@@ -580,7 +582,7 @@ describe.each(SIDES)(
 
         expect(
           await screen.findByText('Could not load the occurrences.'),
-        ).toBeInTheDocument()
+        ).toHaveAttribute('role', 'alert')
 
         // The definition fields still work: the section's own failure never
         // takes the form down.

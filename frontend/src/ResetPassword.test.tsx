@@ -37,7 +37,7 @@ describe('ResetPassword (issue #83)', () => {
     await waitFor(() =>
       expect(
         screen.getByText('This reset link is invalid or has expired.'),
-      ).toBeInTheDocument(),
+      ).toHaveAttribute('role', 'alert'),
     )
     expect(screen.queryByRole('button', { name: 'Set new password' })).toBeInTheDocument()
   })

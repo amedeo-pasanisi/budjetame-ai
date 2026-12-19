@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   ApiError,
   TOKEN_KEY,
@@ -363,7 +364,7 @@ export function WalletForm({
         </>
       )}
 
-      {error !== null && <p className="text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError>{error}</FormError>}
 
       {!readOnly && (
         <div className="flex gap-3">
@@ -395,7 +396,7 @@ export function WalletForm({
 
       {editing && readOnly && (
         <>
-          {actionError !== null && <p className="text-sm text-red-600">{actionError}</p>}
+          {actionError !== null && <FormError>{actionError}</FormError>}
           <div className="flex gap-3">
             <button
               type="button"
@@ -447,7 +448,7 @@ export function WalletForm({
           <p className="mt-1 text-xs text-slate-500">
             {formatMessage({ id: 'walletForm.freeze.hint' })}
           </p>
-          {actionError !== null && <p className="mt-2 text-sm text-red-600">{actionError}</p>}
+          {actionError !== null && <FormError className="mt-2 text-sm text-red-600">{actionError}</FormError>}
           <button
             type="button"
             onClick={handleFreeze}

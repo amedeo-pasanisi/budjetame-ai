@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   ApiError,
   TOKEN_KEY,
@@ -149,13 +150,13 @@ export function JoinScreen({
     if (state.kind !== 'ready') {
       return (
         <div className="mt-4 space-y-4">
-          <p className="text-sm text-red-600">
+          <FormError>
             {state.kind === 'refused'
               ? state.message
               : formatMessage({
                   id: state.kind === 'invalid' ? 'join.invalid' : 'join.loadError',
                 })}
-          </p>
+          </FormError>
           <button type="button" onClick={onCancel} className={primaryClass}>
             {formatMessage({ id: 'join.continue' })}
           </button>
@@ -220,7 +221,7 @@ export function JoinScreen({
           </div>
         )}
 
-        {error !== null && <p className="text-sm text-red-600">{error}</p>}
+        {error !== null && <FormError>{error}</FormError>}
 
         <button type="submit" disabled={submitting} className={primaryClass}>
           {formatMessage({ id: submitting ? 'join.joining' : 'join.submit' })}

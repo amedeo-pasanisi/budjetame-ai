@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   TOKEN_KEY,
   createContactInvitation,
@@ -245,7 +246,7 @@ export function ContactLinkSection({
         {formatMessage({ id: 'contactLink.title' })}
       </h3>
       {body}
-      {error !== null && <p className="mt-2 text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError className="mt-2 text-sm text-red-600">{error}</FormError>}
     </section>
   )
 }

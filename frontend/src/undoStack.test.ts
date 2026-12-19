@@ -10,8 +10,11 @@ import {
   entryKey,
   expireEntries,
   MAX_UNDO,
+  pauseEntry,
   pushEntry,
+  remainingMs,
   removeEntry,
+  resumeEntry,
   type UndoEntry,
 } from './undoStack'
 
@@ -209,6 +212,50 @@ describe('expireEntries', () => {
     const result = expireEntries(entries, 20000)
     expect(result.stack).toHaveLength(0)
     expect(result.expired).toHaveLength(1)
+  })
+})
+
+describe('pausing an entry (WCAG 2.2.1 Timing Adjustable)', () => {
+  const entries: UndoEntry[] = [
+    { kind: 'transaction', entity: t2, label: 'Second', createdAt: 2000 },
+    { kind: 'transaction', entity: t1, label: 'First', createdAt: 1000 },
+  ]
+
+  it('a paused entry does not expire, however long the pause; the others still do', () => {
+    const paused = pauseEntry(entries, 'transaction:1', 4000)
+
+    const result = expireEntries(paused, 60000)
+
+    expect(result.stack.map(entryKey)).toEqual(['transaction:1'])
+    expect(result.expired.map(entryKey)).toEqual(['transaction:2'])
+  })
+
+  it('the time left stands still while paused', () => {
+    const paused = pauseEntry(entries, 'transaction:1', 4000)
+
+    expect(remainingMs(entries[1], 4000)).toBe(7000)
+    expect(remainingMs(paused[1], 4000)).toBe(7000)
+    expect(remainingMs(paused[1], 60000)).toBe(7000)
+  })
+
+  it('a resumed entry has the time it had left when it was paused', () => {
+    const paused = pauseEntry(entries, 'transaction:1', 4000)
+    const resumed = resumeEntry(paused, 'transaction:1', 60000)
+
+    expect(remainingMs(resumed[1], 60000)).toBe(7000)
+    expect(expireEntries(resumed, 66000).stack.map(entryKey)).toEqual(['transaction:1'])
+    expect(expireEntries(resumed, 67001).stack).toHaveLength(0)
+  })
+
+  it('pausing twice keeps the first pause; resuming what is not paused changes nothing', () => {
+    const paused = pauseEntry(pauseEntry(entries, 'transaction:1', 4000), 'transaction:1', 9000)
+
+    expect(remainingMs(paused[1], 60000)).toBe(7000)
+    expect(resumeEntry(entries, 'transaction:1', 60000)).toEqual(entries)
+  })
+
+  it('never reports less than no time left', () => {
+    expect(remainingMs(entries[1], 60000)).toBe(0)
   })
 })
 

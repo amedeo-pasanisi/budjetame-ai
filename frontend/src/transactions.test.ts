@@ -3,9 +3,14 @@
  * when neither exists. Opening Balance keeps its fixed label, and a
  * whitespace-only Description counts as blank (CONTEXT.md). */
 import { describe, expect, it } from 'vitest'
+import { createIntl } from 'react-intl'
 
 import type { Transaction } from './api'
+import { enMessages, itMessages } from './i18n/catalogs'
 import { locationSuffix, transactionTitle } from './transactions'
+
+const en = createIntl({ locale: 'en', messages: enMessages })
+const italian = createIntl({ locale: 'it', messages: itMessages })
 
 const base: Transaction = {
   id: 1,
@@ -27,38 +32,46 @@ const base: Transaction = {
 }
 
 describe('transactionTitle', () => {
+  it('says the fixed labels in Italian under locale it', () => {
+    const opening: Transaction = { ...base, type: 'opening_balance' }
+    expect(transactionTitle(opening, null, italian)).toBe('Saldo iniziale')
+    expect(transactionTitle(base, null, italian)).toBe('Spesa')
+    expect(transactionTitle({ ...base, type: 'income' }, null, italian)).toBe('Entrata')
+    expect(transactionTitle({ ...base, type: 'transfer' }, null, italian)).toBe('Trasferimento')
+  })
+
   it('keeps the fixed label for an Opening Balance', () => {
     const opening = { ...base, type: 'opening_balance' as const, description: 'Setup' }
-    expect(transactionTitle(opening, 'Food')).toBe('Opening balance')
+    expect(transactionTitle(opening, 'Food', en)).toBe('Opening balance')
   })
 
   it('leads with the Category, then the Description', () => {
     const coffee = { ...base, description: 'Coffee at the bar' }
-    expect(transactionTitle(coffee, 'Food')).toBe('Food · Coffee at the bar')
+    expect(transactionTitle(coffee, 'Food', en)).toBe('Food · Coffee at the bar')
   })
 
   it('shows the Category alone when the Description is missing or blank', () => {
-    expect(transactionTitle(base, 'Food')).toBe('Food')
-    expect(transactionTitle({ ...base, description: '' }, 'Food')).toBe('Food')
-    expect(transactionTitle({ ...base, description: '   ' }, 'Food')).toBe('Food')
+    expect(transactionTitle(base, 'Food', en)).toBe('Food')
+    expect(transactionTitle({ ...base, description: '' }, 'Food', en)).toBe('Food')
+    expect(transactionTitle({ ...base, description: '   ' }, 'Food', en)).toBe('Food')
   })
 
   it('shows the Description alone when there is no Category', () => {
-    expect(transactionTitle({ ...base, description: 'Coffee at the bar' }, null)).toBe(
+    expect(transactionTitle({ ...base, description: 'Coffee at the bar' }, null, en)).toBe(
       'Coffee at the bar',
     )
   })
 
   it('falls back to the type word when neither exists', () => {
-    expect(transactionTitle(base, null)).toBe('Expense')
-    expect(transactionTitle({ ...base, type: 'income' }, null)).toBe('Income')
-    expect(transactionTitle({ ...base, type: 'transfer' }, null)).toBe('Transfer')
+    expect(transactionTitle(base, null, en)).toBe('Expense')
+    expect(transactionTitle({ ...base, type: 'income' }, null, en)).toBe('Income')
+    expect(transactionTitle({ ...base, type: 'transfer' }, null, en)).toBe('Transfer')
   })
 
   it('never prepends a Category to a Transfer', () => {
     const transfer = { ...base, type: 'transfer' as const, description: 'To Marco' }
-    expect(transactionTitle(transfer, null)).toBe('To Marco')
-    expect(transactionTitle({ ...transfer, description: null }, null)).toBe('Transfer')
+    expect(transactionTitle(transfer, null, en)).toBe('To Marco')
+    expect(transactionTitle({ ...transfer, description: null }, null, en)).toBe('Transfer')
   })
 })
 

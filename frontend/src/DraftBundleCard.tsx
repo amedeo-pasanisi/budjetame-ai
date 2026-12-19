@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import { formatLedgerDate, type Category, type DraftTransaction, type Wallet } from './api'
 import { FieldError } from './FieldError'
 import { draftSignedAmount } from './draftTransactions'
@@ -201,7 +202,7 @@ export function DraftBundleCard({
           </div>
         )}
 
-        {error !== null && <p className="mt-2 text-sm text-red-600">{error}</p>}
+        {error !== null && <FormError className="mt-2 text-sm text-red-600">{error}</FormError>}
 
         <div className="mt-3 flex items-start justify-between gap-3 border-t border-slate-100 pt-2">
           <p className="min-w-0 text-xs text-slate-500">

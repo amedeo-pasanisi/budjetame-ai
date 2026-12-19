@@ -220,7 +220,7 @@ describe('AssistantModal Dictation (issue #133)', () => {
     expect(FakeRecognizer.instances[0].lang).toBe('en-US')
     expect(FakeRecognizer.instances[0].start).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Stop dictating' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('Listening…')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Listening…')
   })
 
   it('a heard sentence is sent when the user falls silent, without pressing Send', async () => {
@@ -336,7 +336,9 @@ describe('AssistantModal Dictation (issue #133)', () => {
     act(() => recognizer.onerror?.({ error: 'audio-capture' }))
     act(() => recognizer.onend?.())
 
-    expect(screen.getByText('Dictation did not work. Type the sentence instead.')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Dictation did not work. Type the sentence instead.',
+    )
     expect(playStopTone).toHaveBeenCalledTimes(1)
   })
 

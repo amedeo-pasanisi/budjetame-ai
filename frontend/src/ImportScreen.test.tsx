@@ -892,7 +892,7 @@ describe('ImportScreen row editor (issue #46)', () => {
   const openEditor = async (rowNumber: number) => {
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
-    fireEvent.click(screen.getByRole('button', { name: `Edit row ${rowNumber}` }))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`, edit row ${rowNumber}$`) }))
     const dialog = await screen.findByRole('dialog', { name: `Edit row ${rowNumber}` })
     return { dialog }
   }
@@ -911,7 +911,7 @@ describe('ImportScreen row editor (issue #46)', () => {
     expect(screen.getByText("Unknown wallet 'Unknown'")).toBeInTheDocument()
 
     // Ready row, closed via the backdrop.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 1$/ }))
     const ready = await screen.findByRole('dialog', { name: 'Edit row 1' })
     expect(within(ready).getByLabelText('Wallet')).toHaveValue('Cash')
     expect(within(ready).getByLabelText('Category')).toHaveValue('Food')
@@ -921,7 +921,7 @@ describe('ImportScreen row editor (issue #46)', () => {
     expect(validateImportRowMock).not.toHaveBeenCalled()
 
     // Duplicate row, closed via Cancel.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 3' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 3$/ }))
     const duplicate = await screen.findByRole('dialog', { name: 'Edit row 3' })
     expect(within(duplicate).getByLabelText('Wallet')).toHaveValue('Cash')
     expect(within(duplicate).getByLabelText('Amount (€)')).toHaveValue('4.50')
@@ -931,7 +931,7 @@ describe('ImportScreen row editor (issue #46)', () => {
 
     // Every row is still there with its original status.
     expect(screen.getAllByRole('checkbox')).toHaveLength(4)
-    expect(screen.getByRole('button', { name: 'Edit row 3' })).toHaveTextContent('Duplicate')
+    expect(screen.getByRole('button', { name: /, edit row 3$/ })).toHaveTextContent('Duplicate')
   })
 
   it('lets the Type switch and adapts the fields: wallet+category for expense/income, source/destination and no category for transfers', async () => {
@@ -959,7 +959,7 @@ describe('ImportScreen row editor (issue #46)', () => {
     // A row with no Wallet value at all, then the user clears Amount and
     // Date: the draft is wrong in three ways at once.
     await openPreview(missingWalletPreview)
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(await screen.findByRole('button', { name: /, edit row 1$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 1' })
     fireEvent.change(within(dialog).getByLabelText('Amount (€)'), {
       target: { value: '' },
@@ -1044,7 +1044,7 @@ describe('ImportScreen row editor (issue #46)', () => {
 
   it('a row with no Wallet reveals "Choose a wallet." under the Wallet field via the aria wiring', async () => {
     await openPreview(missingWalletPreview)
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(await screen.findByRole('button', { name: /, edit row 1$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 1' })
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -1117,8 +1117,12 @@ describe('ImportScreen row editor (issue #46)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     // The existing banner stays the only home for server-side facts.
-    expect(await within(dialog).findByText("Unknown wallet 'Cash'")).toBeInTheDocument()
-    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    expect(await within(dialog).findByText("Unknown wallet 'Cash'")).toHaveAttribute(
+      'role',
+      'alert',
+    )
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1)
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
     expect(within(dialog).queryByText('Enter an amount')).not.toBeInTheDocument()
     // The editor stays open for a retry.
     expect(screen.getByRole('dialog', { name: 'Edit row 1' })).toBeInTheDocument()
@@ -1174,7 +1178,7 @@ describe('ImportScreen row editor (issue #46)', () => {
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.getByRole('checkbox', { name: 'Select row 1' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Edit row 1' })).toHaveTextContent('Duplicate')
+    expect(screen.getByRole('button', { name: /, edit row 1$/ })).toHaveTextContent('Duplicate')
     expect(screen.getByRole('button', { name: 'Import 1 row' })).toBeInTheDocument()
   })
 
@@ -1195,7 +1199,7 @@ describe('ImportScreen row editor (issue #46)', () => {
 
     // Reopening keeps the last saved edit; a real fix flips it to Ready.
     validateImportRowMock.mockResolvedValue({ status: 'ok', error: null })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const reopened = await screen.findByRole('dialog', { name: 'Edit row 4' })
     expect(within(reopened).getByLabelText('Wallet')).toHaveValue('Cash')
     fireEvent.change(within(reopened).getByLabelText('Wallet'), { target: { value: 'Bank' } })
@@ -1255,7 +1259,7 @@ describe('ImportScreen row editor (issue #46)', () => {
     fireEvent.click(within(first.dialog).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const second = await screen.findByRole('dialog', { name: 'Edit row 4' })
     fireEvent.click(within(second).getByRole('button', { name: 'Save' }))
 
@@ -1287,7 +1291,7 @@ describe('ImportScreen preview description title', () => {
   it('shows the Description as its own line under date · type, and hides the line when blank', async () => {
     await openPreview()
 
-    const withDescription = await screen.findByRole('button', { name: 'Edit row 1' })
+    const withDescription = await screen.findByRole('button', { name: /, edit row 1$/ })
     const titleLines = (node: HTMLElement) =>
       Array.from(node.querySelectorAll('span')).filter(
         (span) =>
@@ -1302,7 +1306,7 @@ describe('ImportScreen preview description title', () => {
 
     // A blank Description renders no empty bold line: only the date · type
     // line keeps the medium weight.
-    const withoutDescription = await screen.findByRole('button', { name: 'Edit row 2' })
+    const withoutDescription = await screen.findByRole('button', { name: /, edit row 2$/ })
     expect(titleLines(withoutDescription).map((span) => span.textContent)).toEqual([
       '2026-08-02 · Income',
     ])
@@ -1334,7 +1338,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
 
     // Expense row: only the three non-Contact active Wallets; the Category
     // select offers None and the expense Categories; the sentinel is last.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 1$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 1' })
     expect(walletOptions(dialog)).toEqual(['Cash', 'Bank', '＋ Add wallet…'])
     expect(categoryOptions(dialog)).toEqual(['None', '🍔 Food', '＋ Add category…'])
@@ -1342,7 +1346,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     // Income row: the same Wallets, the income Categories.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 2' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 2$/ }))
     const incomeDialog = await screen.findByRole('dialog', { name: 'Edit row 2' })
     expect(walletOptions(incomeDialog)).toEqual(['Cash', 'Bank', '＋ Add wallet…'])
     expect(categoryOptions(incomeDialog)).toEqual(['None', 'Salary', '＋ Add category…'])
@@ -1374,7 +1378,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
 
     // Row 4's file name 'Unknown' matches no Wallet: it stays the current
     // value, shown as a "doesn't exist yet" option.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     const walletSelect = within(dialog).getByLabelText('Wallet')
     expect(walletSelect).toHaveValue('Unknown')
@@ -1387,7 +1391,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     // Category) unresolved.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 1$/ }))
     const row1 = await screen.findByRole('dialog', { name: 'Edit row 1' })
     fireEvent.click(within(row1).getByRole('button', { name: 'Income' }))
     const categorySelect = within(row1).getByLabelText('Category')
@@ -1424,7 +1428,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
 
     // The lowercase file names resolve case-insensitively, exactly like the
     // import's validation: the selects show the canonical names selected.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 1$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 1' })
     expect(within(dialog).getByLabelText('Wallet')).toHaveValue('Cash')
     expect(within(dialog).getByLabelText('Category')).toHaveValue('Food')
@@ -1435,7 +1439,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     const walletSelect = within(dialog).getByLabelText('Wallet')
     expect(walletSelect).toHaveValue('Unknown')
@@ -1464,7 +1468,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 1$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 1' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
 
@@ -1485,7 +1489,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 1$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 1' })
     // Switch to Income: the file's 'Food' is an expense Category, so it is
     // missing here — and the modal must open locked to Income.
@@ -1521,7 +1525,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     const walletSelect = within(dialog).getByLabelText('Wallet')
     fireEvent.change(walletSelect, { target: { value: SENTINEL_VALUE } })
@@ -1571,7 +1575,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 1' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 1$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 1' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Income' }))
     const categorySelect = within(dialog).getByLabelText('Category')
@@ -1617,7 +1621,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     const walletSelect = within(dialog).getByLabelText('Wallet')
     const openWalletModal = async () => {
@@ -1665,7 +1669,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview()
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     const walletSelect = within(dialog).getByLabelText('Wallet')
     fireEvent.change(walletSelect, { target: { value: SENTINEL_VALUE } })
@@ -1678,7 +1682,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
 
     expect(
       await within(walletDialog).findByText('A wallet with this name already exists.'),
-    ).toBeInTheDocument()
+    ).toHaveAttribute('role', 'alert')
     // The modal stays open and nothing is selected; the editor is intact.
     expect(screen.getByRole('dialog', { name: 'New wallet' })).toBeInTheDocument()
     expect(walletSelect).toHaveValue('Unknown')
@@ -1696,7 +1700,7 @@ describe('ImportScreen row editor entity selects and inline creation (issue #77)
     await openPreview(preview, { initialWallets: [], initialCategories: [] })
     await screen.findByRole('button', { name: 'Import 2 rows' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     expect(walletOptions(dialog)).toEqual(["Unknown (doesn't exist yet)", '＋ Add wallet…'])
     expect(categoryOptions(dialog)).toEqual(['None', '＋ Add category…'])
@@ -1707,7 +1711,7 @@ describe('ImportScreen inline-creation Revalidation (issue #78)', () => {
   /** Opens the editor on a row and picks its Wallet sentinel: the New
    * wallet modal opens on top, prefilled with the field's missing name. */
   const openWalletCreate = async (rowNumber: number) => {
-    fireEvent.click(screen.getByRole('button', { name: `Edit row ${rowNumber}` }))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`, edit row ${rowNumber}$`) }))
     const editor = await screen.findByRole('dialog', { name: `Edit row ${rowNumber}` })
     fireEvent.change(within(editor).getByLabelText('Wallet'), {
       target: { value: SENTINEL_VALUE },
@@ -1756,15 +1760,15 @@ describe('ImportScreen inline-creation Revalidation (issue #78)', () => {
     expect(screen.getByRole('checkbox', { name: 'Select row 4' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select row 5' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select row 3' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Edit row 3' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: /, edit row 3$/ })).toHaveTextContent(
       'Duplicate',
     )
     expect(
-      within(screen.getByRole('button', { name: 'Edit row 3' })).getByText(
+      within(screen.getByRole('button', { name: /, edit row 3$/ })).getByText(
         /Already in the database or repeated in this file/,
       ),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit row 6' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: /, edit row 6$/ })).toHaveTextContent(
       'Problem',
     )
     expect(screen.getByText("Unknown expense category 'Nope'")).toBeInTheDocument()
@@ -1806,7 +1810,7 @@ describe('ImportScreen inline-creation Revalidation (issue #78)', () => {
     await waitFor(() =>
       expect(screen.getByRole('checkbox', { name: 'Select row 2' })).toBeChecked(),
     )
-    expect(screen.getByRole('button', { name: 'Edit row 2' })).toHaveTextContent('Ready')
+    expect(screen.getByRole('button', { name: /, edit row 2$/ })).toHaveTextContent('Ready')
     expect(screen.getByText('2 ready')).toBeInTheDocument()
     expect(validateImportRowMock).not.toHaveBeenCalled()
   })
@@ -1820,7 +1824,7 @@ describe('ImportScreen inline-creation Revalidation (issue #78)', () => {
     await openPreview(categoryRevalidationPreview)
     await screen.findByRole('button', { name: 'Import 1 row' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 2' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 2$/ }))
     const editor = await screen.findByRole('dialog', { name: 'Edit row 2' })
     fireEvent.change(within(editor).getByLabelText('Category'), {
       target: { value: SENTINEL_VALUE },
@@ -1846,7 +1850,7 @@ describe('ImportScreen inline-creation Revalidation (issue #78)', () => {
     await screen.findByText('2 ready')
     expect(screen.getByRole('checkbox', { name: 'Select row 2' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select row 3' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Edit row 3' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: /, edit row 3$/ })).toHaveTextContent(
       'Duplicate',
     )
     expect(screen.getByText("Unknown wallet 'Unknown'")).toBeInTheDocument()
@@ -1870,7 +1874,7 @@ describe('ImportScreen inline-creation Revalidation (issue #78)', () => {
     await screen.findByRole('button', { name: 'Import 1 row' })
 
     // Hand-verify row 6: fix both problems and save.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 6' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 6$/ }))
     const editor = await screen.findByRole('dialog', { name: 'Edit row 6' })
     fireEvent.change(within(editor).getByLabelText('Wallet'), {
       target: { value: 'Cash' },
@@ -1899,7 +1903,7 @@ describe('ImportScreen inline-creation Revalidation (issue #78)', () => {
     )
     await screen.findByText('5 ready')
     expect(screen.getByRole('checkbox', { name: 'Select row 6' })).toBeChecked()
-    expect(screen.getByRole('button', { name: 'Edit row 6' })).toHaveTextContent('Ready')
+    expect(screen.getByRole('button', { name: /, edit row 6$/ })).toHaveTextContent('Ready')
   })
 
   it('makes no batch call when no problem row references the created name', async () => {
@@ -1947,7 +1951,7 @@ describe('ImportScreen stacked modals release the page scroll lock', () => {
     await screen.findByRole('button', { name: 'Import 2 rows' })
     expect(document.body.style.overflow).toBe('')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     expect(document.body.style.overflow).toBe('hidden')
     fireEvent.change(within(dialog).getByLabelText('Wallet'), {

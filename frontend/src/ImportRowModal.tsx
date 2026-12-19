@@ -88,6 +88,7 @@ function translateErrors(errors: FieldErrors, formatMessage: (descriptor: { id: 
 import { useEffect, useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import type { Category, ImportRow, ImportRowInput, Wallet } from './api'
 import { FieldError } from './FieldError'
 import { ImportEntitySelect } from './ImportEntitySelect'
@@ -364,7 +365,7 @@ export function ImportRowModal({
           </div>
         </div>
 
-        {error !== null && <p className="text-sm text-red-600">{error}</p>}
+        {error !== null && <FormError>{error}</FormError>}
 
         <div className="flex gap-3">
           <button

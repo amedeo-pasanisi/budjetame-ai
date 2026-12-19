@@ -1,3 +1,5 @@
+import { useIntl } from 'react-intl'
+
 import { type Wallet, type WalletType } from './api'
 import { ModalShell } from './ModalShell'
 import { WalletForm } from './WalletForm'
@@ -43,9 +45,13 @@ export function WalletModal({
   onLinkChanged,
   onClose,
 }: WalletModalProps) {
+  const { formatMessage } = useIntl()
   const editing = wallet !== undefined
   return (
-    <ModalShell label={editing ? 'Edit wallet' : 'New wallet'} onClose={onClose}>
+    <ModalShell
+      label={formatMessage({ id: editing ? 'walletForm.title.edit' : 'walletForm.title.new' })}
+      onClose={onClose}
+    >
       <WalletForm
         key={editing ? wallet.id : 'create'}
         wallet={wallet}

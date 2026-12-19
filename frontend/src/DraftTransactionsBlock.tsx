@@ -1,5 +1,6 @@
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   formatLedgerDate,
   type Category,
@@ -109,7 +110,7 @@ export function DraftTransactionsBlock({
         </h3>
         <p className="truncate text-xs text-indigo-700">{formatMessage({ id: 'drafts.hint' })}</p>
       </div>
-      {error !== null && <p className="mt-2 text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError className="mt-2 text-sm text-red-600">{error}</FormError>}
       <ul className="mt-2 space-y-2">
         {items.map((item) => {
           if (item.kind === 'bundle') {

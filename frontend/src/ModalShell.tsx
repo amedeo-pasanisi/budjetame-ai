@@ -42,6 +42,47 @@ function unlockPageScroll(): void {
   }
 }
 
+// What Tab can land on inside a panel. A control under a `hidden` ancestor
+// is skipped by the browser's own Tab order too; layout-based checks
+// (offsetParent) are avoided so the rule reads the same under jsdom.
+const TABBABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+
+function tabbableIn(panel: HTMLElement): HTMLElement[] {
+  return Array.from(panel.querySelectorAll<HTMLElement>(TABBABLE)).filter(
+    (element) => element.closest('[hidden]') === null,
+  )
+}
+
+/** Keep Tab inside the panel (WCAG 2.4.3; `aria-modal` promises it): the
+ * browser walks the controls in between, and only the two ends — or a
+ * focus that is somewhere outside, on the page behind — are redirected. */
+function containTab(event: KeyboardEvent, panel: HTMLElement): void {
+  const tabbable = tabbableIn(panel)
+  if (tabbable.length === 0) {
+    event.preventDefault()
+    panel.focus()
+    return
+  }
+  const first = tabbable[0]
+  const last = tabbable[tabbable.length - 1]
+  const active = document.activeElement
+  const outside = active === null || active === panel || !panel.contains(active)
+  if (event.shiftKey && (outside || active === first)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && ((outside && active !== panel) || active === last)) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
 /** The shared modal shell (issue #41; ADR-0008), used by every modal. The
  * dialog centers vertically on every screen size, fully inside the viewport
  * with rounded corners on all sides and a small side margin on phones; tall
@@ -50,28 +91,48 @@ function unlockPageScroll(): void {
  * without saving. The page behind is scroll-locked while open. With modals
  * stacked (ADR-0013), Escape closes only the topmost: the shell registers
  * itself in a module-level stack and its keydown listener yields when it is
- * not the topmost, so one keypress closes exactly one modal. */
+ * not the topmost, so one keypress closes exactly one modal.
+ *
+ * The shell also owns the keyboard focus (WCAG 2.4.3, 4.1.2): opening moves
+ * it into the dialog — onto the panel itself, so a screen reader announces
+ * the dialog's name, unless a field inside already took it (autoFocus) —
+ * Tab stays within the topmost modal, and closing hands the focus back to
+ * the control that opened it. */
 export function ModalShell({ label, onClose, children }: ModalShellProps) {
+  const panelRef = useRef<HTMLDivElement>(null)
   const modalIdRef = useRef(0)
   if (modalIdRef.current === 0) {
     modalIdRef.current = ++nextModalId
   }
+  // The place in the stack is taken once per mount, apart from the listener
+  // below: that effect re-runs whenever the parent passes a new onClose,
+  // and re-registering there moved an outer modal back on top of the inner
+  // one it had just opened — Escape and Tab then answered for the wrong
+  // modal.
   useEffect(() => {
     const id = modalIdRef.current
     openModals.push(id)
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && openModals[openModals.length - 1] === id) {
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
     return () => {
-      window.removeEventListener('keydown', onKeyDown)
       const index = openModals.indexOf(id)
       if (index !== -1) {
         openModals.splice(index, 1)
       }
     }
+  }, [])
+  useEffect(() => {
+    const id = modalIdRef.current
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (openModals[openModals.length - 1] !== id) {
+        return
+      }
+      if (event.key === 'Escape') {
+        onClose()
+      } else if (event.key === 'Tab' && panelRef.current !== null) {
+        containTab(event, panelRef.current)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
   // Lock the page behind the modal so the list cannot scroll out from under
   // the draft — once per mount, deliberately apart from the effect above:
@@ -80,6 +141,22 @@ export function ModalShell({ label, onClose, children }: ModalShellProps) {
   useEffect(() => {
     lockPageScroll()
     return unlockPageScroll
+  }, [])
+  // Take the focus on open and give it back on close — once per mount, for
+  // the same reason as the lock. The opener is restored only while it is
+  // still in the document: a row deleted from inside its own modal has no
+  // control left to return to.
+  useEffect(() => {
+    const opener = document.activeElement
+    const panel = panelRef.current
+    if (panel !== null && !panel.contains(opener)) {
+      panel.focus()
+    }
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus()
+      }
+    }
   }, [])
 
   return (
@@ -94,10 +171,13 @@ export function ModalShell({ label, onClose, children }: ModalShellProps) {
        * never reach it. */}
       <div className="absolute inset-0 bg-slate-900/50" onClick={onClose} aria-hidden="true" />
       <div
+        ref={panelRef}
+        // Focusable by script only: where the focus lands on open.
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        className="relative mx-4 flex max-h-[92svh] w-full max-w-sm flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-xl"
+        className="relative mx-4 flex max-h-[92svh] w-full max-w-sm flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-xl focus:outline-none"
       >
         <div className="overflow-y-auto p-4">{children}</div>
       </div>

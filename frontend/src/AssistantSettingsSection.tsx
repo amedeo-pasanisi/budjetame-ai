@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import { FieldError } from './FieldError'
 import {
   ASSISTANT_PROVIDERS,
@@ -269,7 +270,9 @@ export function AssistantSettingsSection() {
         </div>
 
         {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>
+          <FormError as="div" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {error}
+          </FormError>
         )}
 
         <div className="flex gap-3">

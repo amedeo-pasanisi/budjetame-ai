@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   ApiError,
   CategoryMergeConflict,
@@ -276,7 +277,7 @@ export function CategoryForm({
         />
       </div>
 
-      {error !== null && <p className="text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError>{error}</FormError>}
 
       {mergeOffer !== null && category !== undefined && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
