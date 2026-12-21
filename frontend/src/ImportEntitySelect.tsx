@@ -11,7 +11,7 @@ type ImportEntitySelectProps = {
   value: string
   onChange: (name: string) => void
   options: ImportEntityOption[]
-  entity: string
+  entity: 'wallet' | 'category'
   onAdd: (prefillName: string) => void
   required?: boolean
   errorProps?: { 'aria-invalid'?: true; 'aria-describedby'?: string }
@@ -74,7 +74,7 @@ export function ImportEntitySelect({
             {option.label}
           </option>
         ))}
-        <option value={SENTINEL_VALUE}>{formatMessage({ id: 'importEntitySelect.add' }, { entity })}</option>
+        <option value={SENTINEL_VALUE}>{formatMessage({ id: `entitySelect.add.${entity}` })}</option>
       </select>
     </div>
   )

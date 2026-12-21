@@ -26,8 +26,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.change_notifier import ChangeNotifier
 from app.deps import bearer_scheme, get_change_notifier
-from app.models import Account
-from app.security import decode_access_token
+from app.security import account_for_token
 
 router = APIRouter(tags=["changes"])
 
@@ -44,13 +43,11 @@ def _account_id_or_401(
 ) -> int:
     """The id of the Account behind a valid bearer token, or 401 — the rule
     of `get_current_account`, in a session that ends here."""
-    account_id = (
-        decode_access_token(credentials.credentials) if credentials is not None else None
-    )
-    if account_id is not None:
+    if credentials is not None:
         with sessions() as session:
-            if session.get(Account, account_id) is not None:
-                return account_id
+            account = account_for_token(session, credentials.credentials)
+            if account is not None:
+                return account.id
     raise HTTPException(
         status_code=401,
         detail="Incorrect email or password",

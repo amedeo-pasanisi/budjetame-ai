@@ -29,8 +29,10 @@ import {
   clearStack,
   entryKey,
   expireEntries,
+  pauseEntry,
   pushEntry,
   removeEntry,
+  resumeEntry,
   type DeletedEntity,
   type UndoEntry,
 } from './undoStack'
@@ -106,6 +108,15 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     setStack((current) => removeEntry(current, key))
   }, [])
 
+  // A toast holding the pointer or the focus stops its entry's window,
+  // and restarts it with the time left when it lets go (WCAG 2.2.1).
+  const handlePause = useCallback((key: string) => {
+    setStack((current) => pauseEntry(current, key, Date.now()))
+  }, [])
+  const handleResume = useCallback((key: string) => {
+    setStack((current) => resumeEntry(current, key, Date.now()))
+  }, [])
+
   // Periodically expire entries that have outlived their window.
   useEffect(() => {
     const timer = setInterval(() => {
@@ -126,6 +137,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         stack={stack}
         onUndo={handleUndo}
         onDismiss={handleDismiss}
+        onPause={handlePause}
+        onResume={handleResume}
         error={error}
         onDismissError={() => setError(null)}
       />

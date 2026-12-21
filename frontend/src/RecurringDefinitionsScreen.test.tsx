@@ -351,7 +351,7 @@ describe.each(SIDES)(
         fetchAll.mockRejectedValue(new Error('down'))
         renderScreen()
 
-        expect(await screen.findByText(`Could not load your ${noun}s.`)).toBeInTheDocument()
+        expect(await screen.findByText(`Could not load your ${noun}s.`)).toHaveAttribute('role', 'alert')
       })
     })
 
@@ -438,7 +438,7 @@ describe.each(SIDES)(
 
         expect(
           await within(dialog).findByText(`A ${noun} with this name already exists.`),
-        ).toBeInTheDocument()
+        ).toHaveAttribute('role', 'alert')
         // The modal stays open with the draft intact.
         expect(within(dialog).getByLabelText('Name')).toHaveValue('Rent')
       })

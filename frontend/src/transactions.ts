@@ -1,3 +1,5 @@
+import type { IntlShape } from 'react-intl'
+
 import type { Transaction } from './api'
 
 /** Expense/Income move money in and out of one Wallet; only Transfer touches
@@ -37,16 +39,19 @@ export function descriptionText(description: string | null): string | null {
 export function transactionTitle(
   transaction: Transaction,
   categoryName: string | null,
+  intl: Pick<IntlShape, 'formatMessage'>,
 ): string {
-  if (transaction.type === 'opening_balance') return 'Opening balance'
+  if (transaction.type === 'opening_balance') {
+    return intl.formatMessage({ id: 'transactions.rowTitle.openingBalance' })
+  }
   const description = descriptionText(transaction.description)
   const parts: string[] = []
   if (categoryName !== null) parts.push(categoryName)
   if (description !== null) parts.push(description)
   if (parts.length > 0) return parts.join(' · ')
-  if (transaction.type === 'expense') return 'Expense'
-  if (transaction.type === 'income') return 'Income'
-  return 'Transfer'
+  if (transaction.type === 'expense') return intl.formatMessage({ id: 'txForm.type.expense' })
+  if (transaction.type === 'income') return intl.formatMessage({ id: 'txForm.type.income' })
+  return intl.formatMessage({ id: 'txForm.type.transfer' })
 }
 
 /** True when the Transaction carries a coordinate pair (a Geographic

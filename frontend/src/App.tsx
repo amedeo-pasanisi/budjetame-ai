@@ -82,8 +82,23 @@ function App() {
   // setLocale() is kept in sync so every format helper sees the right locale.
   // This state lives here (not in AppShell) so the IntlProvider wrapping the
   // entire app tree re-renders when the locale changes (issue #117).
-  const [locale, setLanguageState] = useState('en')
+  // Until an Account says otherwise — on the auth and reset screens — the
+  // browser's language decides, by the same rule as the auto-detect below:
+  // an Italian browser reads Italian. Signed in, the Account's stored
+  // language is authoritative (syncLocale).
+  const [locale, setLanguageState] = useState<'en' | 'it'>(() =>
+    navigator.language.startsWith('it') ? 'it' : 'en',
+  )
   const autoDetectDone = useRef(false)
+
+  // The document says which language it is in (WCAG 3.1.1): index.html
+  // ships lang="en", so without this a screen reader reads the Italian UI
+  // with English pronunciation. The module-level locale of the format
+  // helpers follows the same value, the signed-out initial one included.
+  useEffect(() => {
+    document.documentElement.lang = locale
+    setLocale(locale)
+  }, [locale])
 
   /** Sync locale from account and auto-detect once on first load (issue #114). */
   const syncLocale = useCallback(
@@ -158,13 +173,12 @@ function App() {
     await signInWith(register(email, password))
   }
 
+  // A rejected Google token (clock skew, wrong origin) leaves the user on
+  // the auth screen with the password form as the fallback — and, like the
+  // other two doors, lets the rejection through: the auth screen says it
+  // (it was swallowed here, and the screen stayed silent).
   const handleGoogleSignIn = async (idToken: string): Promise<void> => {
-    try {
-      await signInWith(googleSignIn(idToken))
-    } catch {
-      // A rejected Google token (clock skew, wrong origin) leaves the user
-      // on the auth screen; the password form remains the fallback.
-    }
+    await signInWith(googleSignIn(idToken))
   }
 
   const handleForgotPassword = async (email: string): Promise<void> => {
@@ -316,15 +330,23 @@ function AppShellBody({
   })
 
   /** Switch tabs, lazily mounting the target and hiding the previous ones. */
-  const activate = (tab: Tab) => {
+  const activate = (next: Tab) => {
     // A hidden panel keeps its DOM — focus included: blur the active element
     // so the focus ring and the soft keyboard don't linger on the tab that
-    // was left behind.
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur()
+    // was left behind. Only when the focus is inside the panel being
+    // hidden: a keyboard user who activated a bottom-nav button must find
+    // the focus still on it (WCAG 2.4.3), not thrown back to the top of
+    // the page.
+    const active = document.activeElement
+    if (
+      next !== tab &&
+      active instanceof HTMLElement &&
+      active.closest(`[data-tab="${tab}"]`) !== null
+    ) {
+      active.blur()
     }
-    setTab(tab)
-    setVisited((current) => (current[tab] ? current : { ...current, [tab]: true }))
+    setTab(next)
+    setVisited((current) => (current[next] ? current : { ...current, [next]: true }))
   }
 
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -484,7 +506,10 @@ function AppShellBody({
 
       {/* Five tabs (issue #56 added Recurring): one bottom row on a phone,
        * full-width, five equal columns. */}
-      <nav className="fixed inset-x-0 bottom-0 border-t border-slate-200 bg-white">
+      <nav
+        aria-label={formatMessage({ id: 'app.navLabel' })}
+        className="fixed inset-x-0 bottom-0 border-t border-slate-200 bg-white"
+      >
         <div className="mx-auto grid max-w-sm grid-cols-5 gap-0.5 px-2 py-1.5">
           <TabButton active={tab === 'dashboard'} onClick={() => activate('dashboard')}>
             {formatMessage({ id: 'app.tab.dashboard' })}
@@ -523,6 +548,9 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
+      // Colour alone marks the active tab on screen; this says it to a
+      // screen reader (WCAG 1.4.1, 4.1.2).
+      aria-current={active ? 'page' : undefined}
       className={`truncate rounded-lg px-0.5 py-2 text-[11px] font-medium ${
         active ? 'bg-indigo-600 text-white' : 'text-slate-600'
       }`}

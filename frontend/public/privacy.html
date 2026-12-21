@@ -23,65 +23,196 @@
   }
   a { color: #4f46e5; }
   ul { margin: 8px 0; padding-left: 24px; }
-  .updated { color: #94a3b8; font-size: 0.85rem; margin-top: 40px; }
+  li { margin: 6px 0; }
+  .updated { color: #64748b; font-size: 0.85rem; margin-top: 40px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Privacy Policy — Budjetame <span class="badge">Last updated 2026-09-02</span></h1>
+  <h1>Privacy Policy — Budjetame <span class="badge">Last updated 2026-12-19</span></h1>
   <p class="muted">Budjetame is a personal finance app for the web and Android.</p>
 
-  <p>This policy explains what data Budjetame processes and how. By using
-  Budjetame you agree to this policy.</p>
+  <p>This notice explains which personal data Budjetame processes, why,
+  who receives it and what rights you have (articles 13 and 14 of the EU
+  General Data Protection Regulation, GDPR).</p>
 
-  <h2>Data controller</h2>
-  <p>Budjetame is operated by its developer, Amedeo Pasanisi. For any
-  privacy question or request, email
+  <h2>Who is responsible</h2>
+  <p>The data controller is the developer of Budjetame, Amedeo Pasanisi.
+  For any privacy question or request, write to
   <a href="mailto:amedeo.pasa@gmail.com">amedeo.pasa@gmail.com</a>.</p>
 
-  <h2>What we collect</h2>
+  <h2>What we process, why, and on what legal basis</h2>
   <ul>
-    <li><strong>Account data</strong> — when you register we store your
-    email address and a salted password hash; when you sign in with Google
-    we store the email address of your Google account. Your session token
-    is valid for 90 days.</li>
+    <li><strong>Account data</strong> — your email address, a salted hash
+    of your password (none if you only sign in with Google), the language
+    you chose, and whether your email address was ever confirmed (by a
+    Google sign-in or a password reset). <em>Why:</em> to create your
+    account and sign you in. <em>Basis:</em> performance of the contract
+    with you (art. 6(1)(b) GDPR).</li>
     <li><strong>Financial data you enter</strong> — wallets, transactions
-    (expenses, incomes, transfers), categories, recurring definitions, and
-    import/export files. This data belongs to your account and is never
-    shared with anyone.</li>
+    (amount, date, description, category), recurring costs and incomes,
+    draft transactions, and the files you import. The names you
+    give to contact wallets may be other people's names. <em>Why:</em> to
+    store this data and show it back to you with balances and budget
+    figures. <em>Basis:</em> performance of the contract (art. 6(1)(b)).</li>
     <li><strong>Location data (optional)</strong> — a transaction may
-    carry coordinates that you attach explicitly, with a "use my location"
-    button or by picking a spot on the map. The coordinates are stored
-    with that transaction for as long as the transaction exists. Location
-    is never collected in the background.</li>
+    carry coordinates, a place name and a Google place identifier, only
+    when you attach them yourself with the "use my location" button or by
+    picking a spot on the map. Location is never collected in the
+    background. <em>Basis:</em> performance of the contract, at your
+    request (art. 6(1)(b)).</li>
+    <li><strong>Contact links (optional)</strong> — the name you type on
+    an invitation, and the link between your contact wallet and another
+    person's. See "What another user can see" below. <em>Basis:</em>
+    performance of the contract, at your request (art. 6(1)(b)).</li>
+    <li><strong>Assistant settings (optional)</strong> — the provider and
+    model you chose and your API key for that provider. The key is stored
+    encrypted, is never shown again and is left out of every export and
+    backup. The conversation with the Assistant is not stored on our
+    servers. <em>Basis:</em> performance of the contract, at your request
+    (art. 6(1)(b)).</li>
+    <li><strong>Password-reset requests</strong> — a single-use code,
+    stored only as a hash, that expires after 30 minutes. <em>Basis:</em>
+    performance of the contract (art. 6(1)(b)).</li>
+    <li><strong>Security and technical data</strong> — the IP address of
+    your device, the date and time and the address requested appear in the
+    server's technical logs; the number of recent sign-in, registration
+    and password-reset attempts per email address and per IP address is
+    kept in memory for about one hour to stop password guessing and
+    unwanted emails. <em>Basis:</em> our legitimate interest in keeping the
+    service secure (art. 6(1)(f)).</li>
+  </ul>
+  <p>We do not sell data, we do not show ads, we do not profile you, and
+  we do not use analytics or tracking software. No decision about you is
+  taken by automated means.</p>
+
+  <h2>What is stored on your device</h2>
+  <p>Budjetame sets no cookies. After you sign in, the web app keeps one
+  item in your browser's local storage: the session token that keeps you
+  signed in (valid for 90 days, removed when you sign out). It is
+  strictly necessary for the service, so no consent banner is shown. If
+  you choose "Continue with Google", Google's sign-in component is loaded
+  at that moment and may store its own cookies in your browser.</p>
+
+  <h2>What another user can see</h2>
+  <p>Your data is visible only to you, with one exception that you
+  control. If you link one of your contact wallets to another person's
+  account with an invitation, then:</p>
+  <ul>
+    <li>the person who opens the invitation sees the name you typed on
+    it;</li>
+    <li>each transaction you record on that linked contact wallet is
+    proposed to the other person as a draft, with its <strong>date,
+    amount and description</strong>, and so is a later change to it or
+    its deletion. Category, location and recurring links are never passed
+    on;</li>
+    <li>once the other person approves a draft, their copy belongs to
+    their account: it stays there if you later cut the link or delete
+    your account.</li>
+  </ul>
+  <p>Your email address is never shown to another user.</p>
+
+  <h2>Who receives data</h2>
+  <ul>
+    <li><strong>Hosting</strong> — the application and its database run on
+    Oracle Cloud Infrastructure, on servers in the European Union.</li>
+    <li><strong>Email delivery</strong> — when you ask for a password
+    reset, your email address and the reset link pass through the mail
+    service that delivers the message.</li>
+    <li><strong>Google (sign-in)</strong> — only if you choose "Continue
+    with Google": Google Ireland Ltd. / Google LLC receives your IP
+    address and browser data and tells us your Google account's email
+    address. We store nothing else from Google.</li>
+    <li><strong>Maps</strong> — only when you open the map to pick a
+    place: the map and the place search are provided by Google Maps
+    Platform (Google receives your IP address, the areas you look at and
+    what you search for) or, where Google Maps is not enabled, by
+    OpenStreetMap (the OpenStreetMap Foundation, United Kingdom, receives
+    your IP address and the map areas you look at). The "open in Maps"
+    link on a transaction opens Google Maps with that place.</li>
+    <li><strong>The Assistant's provider</strong> — only if you set up the
+    Assistant: each message is sent, with your own API key, to the
+    provider you chose (Anthropic, OpenRouter or Google Gemini). It
+    carries what you say or type, the names of your wallets (contact
+    wallets included), your categories, the name, amount and interval of
+    your recurring costs and incomes, and the drafts of the open
+    conversation. Your transactions, balances and locations are not sent.
+    The provider processes this data under the terms of your own account
+    with it.</li>
+    <li><strong>Dictation</strong> — only if you use the microphone in the
+    Assistant: speech is turned into text by your browser, which in most
+    browsers (Chrome included) sends the audio to the browser maker's
+    servers. Budjetame receives only the text.</li>
   </ul>
 
-  <h2>How we use data</h2>
-  <p>Only to provide the service: to store your data, show it back to you,
-  derive balances and budget figures, and authenticate you. We do not sell
-  data, we do not show ads, and we do not use analytics or tracking
-  software.</p>
+  <h2>Transfers outside the European Union</h2>
+  <p>Google, Anthropic and OpenRouter are based in the United States.
+  Data reaches them only through the optional features listed above.
+  Google LLC and Anthropic take part in the EU–US Data Privacy Framework
+  or offer standard contractual clauses; for the Assistant, the terms of
+  your own account with the provider apply. The United Kingdom
+  (OpenStreetMap) is covered by an adequacy decision of the European
+  Commission.</p>
 
-  <h2>Storage and security</h2>
-  <p>Data is stored on servers in the European Union and transmitted over
-  encrypted connections (HTTPS). Passwords are stored as salted hashes;
-  session tokens are kept encrypted on your device.</p>
+  <h2>How long we keep data</h2>
+  <ul>
+    <li>Your account and everything in it: until you delete the account.
+    We do not delete inactive accounts.</li>
+    <li>Password-reset codes: valid for 30 minutes; deleted when used or
+    when you ask for a new one.</li>
+    <li>Attempt counters: about one hour, in memory only.</li>
+    <li>Technical server logs: up to a fixed size (about 30 MB per
+    service); the oldest entries are then overwritten.</li>
+    <li>Backups of the database, if any, are overwritten within 30
+    days.</li>
+  </ul>
 
-  <h2>Deletion</h2>
-  <p>You can delete your account and all its data at any time from the app
-  (Settings → Delete account) or the web app's settings. Deletion is
-  immediate and permanent. You can also ask us to delete your data by
-  email.</p>
+  <h2>Deleting your account</h2>
+  <p>You can delete your account and all its data at any time from
+  Settings → Delete account. The deletion takes effect immediately in the
+  live database and cannot be undone; copies in backups and logs expire
+  as described above. Transactions that another user approved from a
+  contact link stay in that user's account. You can also ask us to delete
+  your data by email.</p>
+
+  <h2>Your rights</h2>
+  <p>Under the GDPR you have the right to:</p>
+  <ul>
+    <li><strong>access</strong> your data and receive a copy
+    (<strong>portability</strong>): Settings → "Export all" downloads
+    everything in a spreadsheet at any time;</li>
+    <li>have inaccurate data <strong>corrected</strong>: you can edit
+    everything you entered in the app; to change the email address of your
+    account, write to us;</li>
+    <li>have your data <strong>erased</strong>, as described above;</li>
+    <li>ask us to <strong>restrict</strong> the processing, or
+    <strong>object</strong> to processing based on our legitimate interest
+    (the security data above);</li>
+    <li><strong>lodge a complaint</strong> with the data protection
+    authority of the EU country where you live or work — in Italy, the
+    Garante per la protezione dei dati personali
+    (<a href="https://www.garanteprivacy.it">garanteprivacy.it</a>).</li>
+  </ul>
+  <p>To exercise a right, write to
+  <a href="mailto:amedeo.pasa@gmail.com">amedeo.pasa@gmail.com</a>; we
+  answer within one month. Providing your data is voluntary, but without
+  an email address we cannot create an account.</p>
+
+  <h2>Security</h2>
+  <p>Data travels over encrypted connections (HTTPS). Passwords are
+  stored as salted hashes and the Assistant key is stored encrypted.
+  Resetting your password signs out every device.</p>
 
   <h2>Children</h2>
-  <p>Budjetame is not directed at children under 13 and does not knowingly
-  collect their data.</p>
+  <p>Budjetame is not directed at children under 14 and does not
+  knowingly collect their data.</p>
 
   <h2>Changes</h2>
-  <p>If this policy changes, the updated version is published at this
+  <p>If this notice changes, the updated version is published at this
   address with a new "last updated" date.</p>
 
   <p class="updated">Contact: amedeo.pasa@gmail.com</p>
+  <p class="updated"><a href="/privacy.it.html" hreflang="it" lang="it">Leggi in italiano</a></p>
 </main>
 </body>
 </html>

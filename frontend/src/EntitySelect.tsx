@@ -1,4 +1,5 @@
 import { type ChangeEvent } from 'react'
+import { useIntl } from 'react-intl'
 
 export type EntitySelectOption = { id: number; label: string }
 
@@ -8,15 +9,20 @@ export type EntitySelectOption = { id: number; label: string }
  * value, the way a user picks it by its label. */
 export const SENTINEL_VALUE = '__add__'
 
+/** The entities a select can create inline. Each has its own catalog
+ * sentence for the sentinel (`entitySelect.add.<kind>`) rather than a noun
+ * dropped into a template: the Locale decides the whole phrase. */
+export type EntityKind = 'wallet' | 'category' | 'recurringCost' | 'recurringIncome'
+
 type EntitySelectProps = {
   id: string
   label: string
   value: number | ''
   onChange: (value: number | '') => void
   options: EntitySelectOption[]
-  /** The entity's singular name for the sentinel's label, e.g. "category"
-   * renders "＋ Add category…". */
-  entity: string
+  /** Which entity the sentinel creates, e.g. "category" renders
+   * "＋ Add category…" in the Locale. */
+  entity: EntityKind
   /** Opens the entity's create modal, hosted by the screen. Picking the
    * sentinel never changes the field's value: the select reverts to what it
    * showed, and the new entity's id is set here only when the inner modal
@@ -53,6 +59,7 @@ export function EntitySelect({
   disabled = false,
   errorProps,
 }: EntitySelectProps) {
+  const { formatMessage } = useIntl()
   const handleChange = (event: ChangeEvent<HTMLSelectElement>) => {
     if (event.target.value === SENTINEL_VALUE) {
       // Revert on the DOM node directly: the field's value does not change,
@@ -79,13 +86,13 @@ export function EntitySelect({
         {...errorProps}
         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
       >
-        {!required && <option value="">None</option>}
+        {!required && <option value="">{formatMessage({ id: 'entitySelect.none' })}</option>}
         {options.map((option) => (
           <option key={option.id} value={option.id}>
             {option.label}
           </option>
         ))}
-        <option value={SENTINEL_VALUE}>＋ Add {entity}…</option>
+        <option value={SENTINEL_VALUE}>{formatMessage({ id: `entitySelect.add.${entity}` })}</option>
       </select>
     </div>
   )

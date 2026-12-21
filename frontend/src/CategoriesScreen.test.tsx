@@ -420,13 +420,14 @@ describe('CategoriesScreen Category form submit-and-validate (ADR-0029, issue #1
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Banana' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create category' }))
 
-    // The existing form-level banner renders exactly as today; server
-    // facts never become inline Field Errors (role=alert), so the two
+    // The form-level banner is the only announcement; server facts never
+    // become inline Field Errors (no field is marked invalid), so the two
     // error kinds never mix.
     expect(
       await within(dialog).findByText('A category with this name already exists.'),
-    ).toBeInTheDocument()
-    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    ).toHaveAttribute('role', 'alert')
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1)
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
     expect(screen.getByRole('dialog', { name: 'New category' })).toBeInTheDocument()
   })
 })
@@ -573,7 +574,7 @@ describe('CategoriesScreen merge confirm flow (issue #45)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Merge' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tap again to confirm' }))
 
-    expect(await within(dialog).findByText('Could not merge the categories.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Could not merge the categories.')).toHaveAttribute('role', 'alert')
     expect(screen.getByRole('dialog', { name: 'Edit category' })).toBeInTheDocument()
     expect(within(dialog).getByText(/Merge apple into Banana/)).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Banana')

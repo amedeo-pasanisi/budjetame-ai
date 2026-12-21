@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   TOKEN_KEY,
   fetchBudget,
@@ -161,7 +162,7 @@ export function DashboardScreen({
     return (
       <>
         <h2 className="font-semibold text-slate-900">{formatMessage({ id: 'dashboard.title' })}</h2>
-        <p className="mt-2 text-sm text-red-600">{loadError}</p>
+        <FormError className="mt-2 text-sm text-red-600">{loadError}</FormError>
       </>
     )
   }
@@ -268,7 +269,7 @@ function BudgetCard({
   return (
     <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       {error !== null ? (
-        <p className="text-sm text-red-600">{error}</p>
+        <FormError>{error}</FormError>
       ) : budget === null ? (
         <p className="text-sm text-slate-500">{formatMessage({ id: 'dashboard.loading' })}</p>
       ) : (
@@ -666,7 +667,7 @@ function TrendCard({
         </div>
       </div>
 
-      {error !== null && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError className="mt-3 text-sm text-red-600">{error}</FormError>}
       {!loaded ? (
         <p className="mt-4 text-sm text-slate-500">{formatMessage({ id: 'dashboard.loading' })}</p>
       ) : empty ? (
@@ -850,7 +851,10 @@ function TrendChart({ months, kind }: { months: MonthBucket[]; kind: TrendView }
           width={contentWidth}
           height={CHART_HEIGHT}
           className="block"
-          role="img"
+          // A group, not an image: `img` makes its children presentational,
+          // which pruned the column buttons below from the accessibility
+          // tree (WCAG 4.1.2) — focusable, yet nameless to a screen reader.
+          role="group"
           aria-label={formatMessage({ id: 'dashboard.trend.ariaLabel' }, { kind: formatMessage({ id: VIEW_LABEL_LOWER[kind] }) })}
         >
           {scale.ticks.map((tick) => {

@@ -32,8 +32,15 @@ export type UndoEntry = DeletedEntity & {
    * description, the Wallet's or definition's name — null when the
    * Transaction has none. */
   label: string | null
-  /** Monotonic creation timestamp (ms since epoch) for ordering. */
+  /** When the 10-second window started (ms since epoch). A pause moves
+   * it forward by the time paused, so the window is always
+   * `createdAt + UNDO_WINDOW_MS` for an entry that is running. */
   createdAt: number
+  /** When the window was paused (ms since epoch); absent while it runs.
+   * The toast pauses its entry while it holds the pointer or the keyboard
+   * focus (WCAG 2.2.1 Timing Adjustable): ten seconds are not enough to
+   * reach Undo with a screen reader or a switch. */
+  pausedAt?: number
 }
 
 /** The max number of toasts visible at once. */
@@ -77,8 +84,41 @@ export function removeEntry(stack: UndoEntry[], key: string): UndoEntry[] {
   return stack.filter((entry) => entryKey(entry) !== key)
 }
 
+/** How much of the window an entry has left (ms), never negative. A
+ * paused entry has what it had when the pause began. */
+export function remainingMs(entry: UndoEntry, now: number): number {
+  const elapsed = (entry.pausedAt ?? now) - entry.createdAt
+  return Math.max(0, UNDO_WINDOW_MS - elapsed)
+}
+
+/** Stop an entry's window at `now`. No-op when the key is not in the
+ * stack or the entry is already paused — the first pause counts. */
+export function pauseEntry(stack: UndoEntry[], key: string, now: number): UndoEntry[] {
+  return stack.map((entry) =>
+    entryKey(entry) === key && entry.pausedAt === undefined
+      ? { ...entry, pausedAt: now }
+      : entry,
+  )
+}
+
+/** Restart a paused entry's window at `now` with the time it had left.
+ * No-op when the key is not in the stack or the entry is not paused. */
+export function resumeEntry(stack: UndoEntry[], key: string, now: number): UndoEntry[] {
+  if (!stack.some((entry) => entryKey(entry) === key && entry.pausedAt !== undefined)) {
+    return stack
+  }
+  return stack.map((entry) => {
+    if (entryKey(entry) !== key || entry.pausedAt === undefined) {
+      return entry
+    }
+    const { pausedAt, ...running } = entry
+    return { ...running, createdAt: entry.createdAt + (now - pausedAt) }
+  })
+}
+
 /** Remove expired entries from the stack. An entry is expired when its
- * createdAt is older than now - UNDO_WINDOW_MS. Returns the new stack
+ * createdAt is older than now - UNDO_WINDOW_MS; a paused entry never is.
+ * Returns the new stack
  * (without the expired ones) and the list of expired entries. */
 export function expireEntries(
   stack: UndoEntry[],
@@ -88,7 +128,7 @@ export function expireEntries(
   const expired: UndoEntry[] = []
   const remaining: UndoEntry[] = []
   for (const entry of stack) {
-    if (entry.createdAt < cutoff) {
+    if (entry.pausedAt === undefined && entry.createdAt < cutoff) {
       expired.push(entry)
     } else {
       remaining.push(entry)

@@ -1074,8 +1074,9 @@ describe('TransactionForm submit-and-validate (ADR-0029, issue #103)', () => {
     fireEvent.click(saveButton())
 
     // The existing banner stays the only home for server-side facts.
-    expect(await screen.findByText('Could not save the transaction.')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(await screen.findByText('Could not save the transaction.')).toHaveAttribute('role', 'alert')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
     expect(screen.queryByText('Enter an amount')).not.toBeInTheDocument()
   })
 })

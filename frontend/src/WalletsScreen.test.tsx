@@ -698,10 +698,12 @@ describe('Wallet form submit-and-validate (ADR-0029, issue #107)', () => {
 
     expect(
       await within(dialog).findByText('A wallet with this name already exists.'),
-    ).toBeInTheDocument()
+    ).toHaveAttribute('role', 'alert')
     // Server rejections keep the form-level banner (ADR-0029); Field Errors
-    // (role=alert) never appear — the two error kinds never mix.
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // never appear — the banner is the only alert and no field is marked
+    // invalid.
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
   })
 })
 
@@ -807,7 +809,7 @@ describe('WalletsScreen delete with Undo (ADR-0034)', () => {
     await screen.findByRole('region', { name: 'Contatti' })
     fireEvent.click(screen.getByRole('button', { name: /Portafogli congelati \(1\)/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Modifica Old Card' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Edit wallet' })
+    const dialog = await screen.findByRole('dialog', { name: 'Modifica portafoglio' })
     expect(within(dialog).getByText(/può essere eliminato definitivamente/)).toBeInTheDocument()
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Elimina portafoglio' }))

@@ -204,7 +204,7 @@ describe('SettingsModal (issue #84)', () => {
 
       expect(
         await screen.findByText('Could not save the Assistant Settings. Please try again.'),
-      ).toBeInTheDocument()
+      ).toHaveAttribute('role', 'alert')
     })
 
     it('removes the settings and shows "Not configured"', async () => {
@@ -468,7 +468,7 @@ describe('SettingsModal (issue #84)', () => {
 
     // Success screen
     expect(screen.getByText('Restore complete')).toBeInTheDocument()
-    expect(screen.getByText(/replaced with the backup/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/replaced with the backup/)
   })
 
   it('shows warning on origin mismatch and can dismiss', async () => {
@@ -493,7 +493,7 @@ describe('SettingsModal (issue #84)', () => {
     })
 
     // Warning text shown
-    expect(screen.getByText(/different@email/)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/different@email/)
 
     // Dismiss
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -520,6 +520,22 @@ describe('SettingsModal (issue #84)', () => {
       expect(screen.getByText('Restore failed')).toBeInTheDocument()
     })
 
-    expect(screen.getByText('Invalid file format')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid file format')
+  })
+
+  it('announces that the Restore is running (WCAG 4.1.3)', async () => {
+    const { restoreBackup } = await import('./api')
+    ;(restoreBackup as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}))
+
+    renderModal()
+
+    const input = document.querySelector('input[type="file"]')
+    if (!input) throw new Error('File input not found')
+    fireEvent.change(input, { target: { files: [new File(['fake-content'], 'backup.xlsx')] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from backup' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /Restoring….*Replacing your data from the backup file\./,
+    )
   })
 })

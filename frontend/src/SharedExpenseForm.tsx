@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   TOKEN_KEY,
   formatEuros,
@@ -625,7 +626,7 @@ export function SharedExpenseForm({
             })}
       </p>
 
-      {error !== null && <p className="text-sm text-red-600">{error}</p>}
+      {error !== null && <FormError>{error}</FormError>}
 
       <div className="flex gap-3">
         <button

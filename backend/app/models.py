@@ -129,6 +129,11 @@ class Account(Base):
     model id and the Assistant Key encrypted with AES-GCM under the server's
     `assistant_key_secret`. The three are set and removed together; the key
     is write-only — never in an API response, a Backup, an Export or a log.
+
+    `email_proven` says whether the email's owner ever showed up (a Google
+    sign-in, or the link of a reset email): registration takes the email on
+    trust (ADR-0021, amended). `session_epoch` is the epoch its session
+    tokens must carry; raising it signs every open session out.
     """
 
     __tablename__ = "accounts"
@@ -136,6 +141,8 @@ class Account(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    email_proven: Mapped[bool] = mapped_column(default=False, server_default=false())
+    session_epoch: Mapped[int] = mapped_column(default=0, server_default="0")
     language: Mapped[str] = mapped_column(String(5), default="en")
     assistant_provider: Mapped[str | None] = mapped_column(String(20), nullable=True)
     assistant_model: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -90,7 +90,7 @@ describe('LoginForm sign-up mode (issue #82)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
 
     await waitFor(() =>
-      expect(screen.getByText('An Account with this email already exists.')).toBeInTheDocument(),
+      expect(screen.getByText('An Account with this email already exists.')).toHaveAttribute('role', 'alert'),
     )
   })
 
@@ -104,6 +104,22 @@ describe('LoginForm sign-up mode (issue #82)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
 
     await waitFor(() => expect(screen.getByText('Check the fields and try again.')).toBeInTheDocument())
+  })
+
+  it('says to wait when the server has stopped counting attempts (429)', async () => {
+    const onLogin = vi.fn().mockRejectedValue(new ApiError('Too many', 429))
+    renderForm({ onLogin })
+
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'x@example.com' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a-wrong-guess' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    await waitFor(() =>
+      expect(screen.getByText('Too many attempts. Wait a few minutes and try again.')).toHaveAttribute(
+        'role',
+        'alert',
+      ),
+    )
   })
 
   it('sign-in mode still submits through onLogin', async () => {
@@ -137,6 +153,102 @@ describe('LoginForm Google sign-in (issue #81)', () => {
   })
 })
 
+describe('LoginForm rejected Google sign-in', () => {
+  it('says the sign-in did not work instead of doing nothing', async () => {
+    const onGoogleSignIn = vi.fn().mockRejectedValue(new ApiError('Invalid Google token', 401))
+    renderForm({ onGoogleSignIn })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Google' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not sign in with Google. Try again, or use your email and password.',
+    )
+  })
+
+  it('takes the message away on the next attempt', async () => {
+    let settle: () => void = () => {}
+    const onGoogleSignIn = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))
+    renderForm({ onGoogleSignIn })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Google' }))
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Google' }))
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    settle()
+  })
+
+  it('says it in Italian', async () => {
+    renderWithIntl(
+      <LoginForm
+        onLogin={noop}
+        onSignUp={noop}
+        onGoogleSignIn={vi.fn().mockRejectedValue(new Error('rejected'))}
+        onForgotPassword={noop}
+      />,
+      { locale: 'it' },
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Google' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Impossibile accedere con Google. Riprova, oppure usa email e password.',
+    )
+  })
+})
+
+describe('LoginForm privacy notice (GDPR art. 13)', () => {
+  it('links the notice from the sign-in screen, in a new tab', () => {
+    renderForm()
+
+    const link = screen.getByRole('link', { name: /Privacy Policy/ })
+    expect(link).toHaveAttribute('href', '/privacy.html')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveAccessibleName('Privacy Policy (opens in a new tab)')
+  })
+
+  it('in sign-up mode says what creating an Account confirms, with the notice linked in the sentence', () => {
+    renderForm()
+
+    fireEvent.click(screen.getByRole('button', { name: /sign up/i }))
+
+    const link = screen.getByRole('link', { name: /Privacy Policy/ })
+    expect(link).toHaveAttribute('href', '/privacy.html')
+    expect(link.closest('p')).toHaveTextContent(
+      /^By creating an account you confirm you have read the Privacy Policy/,
+    )
+  })
+
+  it('keeps the link on the forgot-password view', () => {
+    renderForm()
+
+    fireEvent.click(screen.getByRole('button', { name: /reset it/i }))
+
+    expect(screen.getByRole('link', { name: /Privacy Policy/ })).toBeInTheDocument()
+  })
+
+  it('links the Italian notice for an Italian visitor', () => {
+    renderWithIntl(
+      <LoginForm onLogin={noop} onSignUp={noop} onGoogleSignIn={noop} onForgotPassword={noop} />,
+      { locale: 'it' },
+    )
+
+    const link = screen.getByRole('link', { name: /Informativa sulla privacy/ })
+    expect(link).toHaveAttribute('href', '/privacy.it.html')
+    expect(link).toHaveAccessibleName('Informativa sulla privacy (si apre in una nuova scheda)')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Registrati' }))
+
+    expect(
+      screen.getByRole('link', { name: /Informativa sulla privacy/ }).closest('p'),
+    ).toHaveTextContent(/^Creando un account confermi di aver letto l'Informativa sulla privacy/)
+  })
+})
+
 describe('LoginForm forgot-password (issue #83)', () => {
   it('offers the reset link in sign-in mode and opens the email-only view', () => {
     renderForm()
@@ -159,7 +271,7 @@ describe('LoginForm forgot-password (issue #83)', () => {
     await waitFor(() =>
       expect(onForgotPassword).toHaveBeenCalledWith('lost@example.com'),
     )
-    expect(screen.getByText(/Check your inbox/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/Check your inbox/)
   })
 
   it('returns to sign-in from the forgot view', () => {

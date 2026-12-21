@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useIntl } from 'react-intl'
 
+import { FormError } from './FormError'
 import {
   PAGE_LIMIT,
   approveDraftBundle,
@@ -1005,14 +1006,14 @@ export function TransactionsScreen({
         />
       ) : (
         <>
-          {loadError !== null && <p className="mt-2 text-sm text-red-600">{loadError}</p>}
+          {loadError !== null && <FormError className="mt-2 text-sm text-red-600">{loadError}</FormError>}
           {exportError !== null && (
-            <p className="mt-2 text-sm text-red-600">{exportError}</p>
+            <FormError className="mt-2 text-sm text-red-600">{exportError}</FormError>
           )}
           {savedWarning !== null && (
-            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <FormError className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
               {savedWarning}
-            </p>
+            </FormError>
           )}
 
           {/* Toolbar row (issue #92): the search input takes the width and
@@ -1338,7 +1339,7 @@ export function TransactionsScreen({
                     >
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium text-slate-900">
-                          {transactionTitle(transaction, category)}
+                          {transactionTitle(transaction, category, intl)}
                         </span>
                         <span className="block truncate text-xs text-slate-500">
                           {formatLedgerDate(transaction.date)} · {walletLabel}

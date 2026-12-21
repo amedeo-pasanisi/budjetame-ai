@@ -187,6 +187,20 @@ def linked_accounts(session: Session, account_id: int) -> set[int]:
     return {sides[1].account_id for sides in others if sides is not None}
 
 
+def cut_all(session: Session, account_id: int) -> set[int]:
+    """Cut every Contact link of the Account and withdraw every invitation
+    it has out; the pending mirrored Drafts between it and each other side
+    go with the link. Both sides keep their Wallets and Transactions.
+    Returns the Accounts that were on the other side, to signal after the
+    caller's commit."""
+    others = linked_accounts(session, account_id)
+    session.execute(delete(ContactLink).where(_of_account(account_id)))
+    session.execute(
+        delete(ContactInvitation).where(ContactInvitation.account_id == account_id)
+    )
+    return others
+
+
 def link_states(session: Session, wallets: list[Wallet]) -> dict[int, WalletLinkState]:
     """The link state of each of the given Wallets, by Wallet id. A Wallet
     with neither a link nor an invitation is absent: `WalletLinkState()`."""

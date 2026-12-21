@@ -53,7 +53,7 @@ from app.services.recurring import (
     kind_of,
 )
 from app.services.rules import RuleError
-from app.services.scoping import NotOwned, owned_or_raise
+from app.services.scoping import NotOwned, ensure_id_was_issued, owned_or_raise
 
 
 class TransactionRuleError(RuleError):
@@ -796,12 +796,15 @@ def undo_transaction(
     2. Check that the target id is not already taken.
     3. For each Recurring link it carried, verify the pinned Occurrence
        is still unpaid (not paid by another Transaction).
-    4. Lock the touched Wallets, re-insert with the original id via raw SQL,
-       and re-sync the Postgres sequence so future auto_ids never collide.
+    4. Lock the touched Wallets and re-insert with the original id via raw
+       SQL. The sequence needs no re-sync: the id is one it already gave
+       out (`ensure_id_was_issued`).
 
-    Raises NotOwned (→ 403) for missing or foreign entities.
+    Raises NotOwned (→ 403) for missing or foreign entities, and for an id
+    no Transaction ever had.
     Raises TransactionRuleError (→ 422) for pin-taken or id-collision.
     """
+    ensure_id_was_issued(session, Transaction, transaction_id)
     # Resolve and validate Wallet(s)
     if type == TransactionType.TRANSFER.value:
         if source_wallet_id is None or destination_wallet_id is None:
@@ -950,15 +953,6 @@ def undo_transaction(
         link.transaction_id = transaction_id
         session.add(link)
     session.flush()
-
-    # Re-sync the sequence: set to max(id) so future auto-generated ids
-    # never collide with the restored id
-    session.execute(
-        text(
-            "SELECT setval(pg_get_serial_sequence('transactions', 'id'), "
-            "COALESCE((SELECT MAX(id) FROM transactions), 1))"
-        )
-    )
 
     if commit:
         session.commit()

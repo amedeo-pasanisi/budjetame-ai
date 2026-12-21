@@ -28,6 +28,7 @@ export const enMessages = {
   'app.tab.categories': 'Categories',
   'app.tab.recurring': 'Recurring',
   'app.assistantLabel': 'Assistant',
+  'app.navLabel': 'Main',
 
   // -- Assistant modal (ADR-0035, issue #132) --
   'assistant.title': 'Assistant',
@@ -333,7 +334,7 @@ export const enMessages = {
   'settings.language.en': 'English',
   'settings.language.it': 'Italiano',
   'settings.assistant': 'Assistant',
-  'settings.assistant.description': 'The provider, key and model your Assistant runs on. The key is stored encrypted on the server and never shown again.',
+  'settings.assistant.description': 'The provider, key and model your Assistant runs on. The key is stored encrypted on the server and never shown again. What you say or type goes to that provider with the names of your wallets, categories and recurring costs and incomes.',
   'settings.assistant.provider': 'Provider',
   'settings.assistant.provider.anthropic': 'Anthropic',
   'settings.assistant.provider.openrouter': 'OpenRouter',
@@ -693,6 +694,15 @@ export const enMessages = {
   'auth.error.signUp.other': 'Could not sign up. Please try again.',
   'auth.error.forgot': 'Could not send the reset link. Please try again.',
   'auth.error.generic': 'Something went wrong.',
+  'auth.error.tooMany': 'Too many attempts. Wait a few minutes and try again.',
+  'auth.error.google': 'Could not sign in with Google. Try again, or use your email and password.',
+  'auth.google.continue': 'Continue with Google',
+  'auth.google.hint': 'Google loads only after you choose it.',
+  'auth.google.loadError': 'Could not load Google sign-in. Use your email and password.',
+  'auth.privacy.signUp': 'By creating an account you confirm you have read the <link>Privacy Policy</link>.',
+  'privacy.link': 'Privacy Policy',
+  'privacy.newTab': '(opens in a new tab)',
+  'map.useCentre': 'Use the map centre',
 
   // -- Reset Password screen --
   'resetPassword.title': 'Choose a new password.',
@@ -735,7 +745,57 @@ export const enMessages = {
   // -- Import entity select --
   'importEntitySelect.none': 'None',
   'importEntitySelect.doesNotExist': '{name} (doesn\'t exist yet)',
-  'importEntitySelect.add': '＋ Add {entity}…',
+
+  // -- Entity selects (ADR-0013): the None option and the inline-create sentinel --
+  'entitySelect.none': 'None',
+  'entitySelect.add.wallet': '＋ Add wallet…',
+  'entitySelect.add.category': '＋ Add category…',
+  'entitySelect.add.recurringCost': '＋ Add recurring cost…',
+  'entitySelect.add.recurringIncome': '＋ Add recurring income…',
+
+  // -- Import screen (pick, Preview, done) --
+  'importScreen.title': 'Import',
+  'importScreen.back': 'Back',
+  'importScreen.cancel': 'Cancel',
+  'importScreen.done.warning': 'Imported — but the import made a Cash wallet negative.',
+  'importScreen.done.imported': 'Imported {count, plural, one {# transaction} other {# transactions}}.',
+  'importScreen.done.hint': 'They are now in your history; balances and the dashboard reflect them.',
+  'importScreen.pick.intro': 'Upload a <b>.csv</b> or <b>.xlsx</b> file with the fixed template: one flat sheet, columns <columns>date, type, amount, wallet, source wallet, destination wallet, category, description, location</columns>. Nothing is written until you confirm the preview.',
+  'importScreen.pick.file': 'File to import',
+  'importScreen.pick.reading': 'Reading file…',
+  'importScreen.pick.read': 'Read and validate',
+  'importScreen.preview.pickAgain': 'Pick another file',
+  'importScreen.preview.empty': 'No data rows found in this file.',
+  'importScreen.preview.ready': '{count} ready',
+  'importScreen.preview.duplicates': '{count, plural, one {# duplicate} other {# duplicates}}',
+  'importScreen.preview.problems': '{count, plural, one {# problem} other {# problems}}',
+  'importScreen.preview.importing': 'Importing…',
+  'importScreen.preview.nothing': 'Nothing to import',
+  'importScreen.preview.confirm': 'Import {count, plural, one {# row} other {# rows}}',
+  'importScreen.row.select': 'Select row {row}',
+  'importScreen.row.editSuffix': ', edit row {row}',
+  'importScreen.row.status.ok': 'Ready',
+  'importScreen.row.status.duplicate': 'Duplicate',
+  'importScreen.row.status.error': 'Problem',
+  'importScreen.row.duplicateNote': 'Already in the database or repeated in this file — this row will be skipped.',
+
+  // -- Map picker (Google adapter and provider seam) --
+  'map.search': 'Search for a place',
+  'map.search.placeholder': 'Search for a place…',
+  'map.loading': 'Loading Google Map…',
+  'map.lookingUp': 'Looking up…',
+  'map.loadError': 'Google Maps failed to load: {reason} You can switch the picker back to the free Leaflet map with <code>VITE_MAP_PROVIDER=leaflet</code>.',
+  'map.loadError.timeout': 'Timed out loading Google Maps (ad-blocker or network?).',
+  'map.loadError.script': 'Google Maps script failed to load.',
+  'map.loadError.generic': 'Google Maps failed to load.',
+  'map.misconfigured': 'Map provider misconfigured.',
+
+  // -- Interval text and the ledger row's fixed titles --
+  'interval.every.days': 'Every {count, plural, one {day} other {# days}}',
+  'interval.every.weeks': 'Every {count, plural, one {week} other {# weeks}}',
+  'interval.every.months': 'Every {count, plural, one {month} other {# months}}',
+  'interval.every.years': 'Every {count, plural, one {year} other {# years}}',
+  'transactions.rowTitle.openingBalance': 'Opening balance',
 
   // -- Undo toast stack (one stack for every kind, ADR-0034) --
   'undoToast.transactionDeleted': 'Transaction deleted',
@@ -771,6 +831,7 @@ export const itMessages: Record<string, string> = {
   'app.tab.categories': 'Categorie',
   'app.tab.recurring': 'Ricorrenti',
   'app.assistantLabel': 'Assistente',
+  'app.navLabel': 'Principale',
 
   // -- Assistant modal (ADR-0035, issue #132) --
   'assistant.title': 'Assistente',
@@ -1074,7 +1135,7 @@ export const itMessages: Record<string, string> = {
   'settings.language.en': 'English',
   'settings.language.it': 'Italiano',
   'settings.assistant': 'Assistente',
-  'settings.assistant.description': 'Il provider, la chiave e il modello su cui gira il tuo Assistente. La chiave è salvata cifrata sul server e non viene più mostrata.',
+  'settings.assistant.description': 'Il provider, la chiave e il modello su cui gira il tuo Assistente. La chiave è salvata cifrata sul server e non viene più mostrata. Ciò che dici o scrivi va a quel provider insieme ai nomi dei tuoi portafogli, delle categorie e dei costi e delle entrate ricorrenti.',
   'settings.assistant.provider': 'Provider',
   'settings.assistant.provider.anthropic': 'Anthropic',
   'settings.assistant.provider.openrouter': 'OpenRouter',
@@ -1433,6 +1494,17 @@ export const itMessages: Record<string, string> = {
   'auth.error.signUp.other': 'Impossibile registrarsi. Riprova.',
   'auth.error.forgot': 'Impossibile inviare il link di reset. Riprova.',
   'auth.error.generic': 'Qualcosa è andato storto.',
+  'auth.error.tooMany': 'Troppi tentativi. Aspetta qualche minuto e riprova.',
+  'auth.error.google': 'Impossibile accedere con Google. Riprova, oppure usa email e password.',
+  'auth.google.continue': 'Continua con Google',
+  'auth.google.hint': 'Google viene caricato solo dopo che lo scegli.',
+  'auth.google.loadError': 'Impossibile caricare l\'accesso con Google. Usa email e password.',
+  // The apostrophe is doubled: a single one before `<` would quote the tag
+  // (ICU MessageFormat) and print it instead of making the link.
+  'auth.privacy.signUp': 'Creando un account confermi di aver letto l\'\'<link>Informativa sulla privacy</link>.',
+  'privacy.link': 'Informativa sulla privacy',
+  'privacy.newTab': '(si apre in una nuova scheda)',
+  'map.useCentre': 'Usa il centro della mappa',
 
   // -- Reset Password screen --
   'resetPassword.title': 'Scegli una nuova password.',
@@ -1475,7 +1547,57 @@ export const itMessages: Record<string, string> = {
   // -- Import entity select --
   'importEntitySelect.none': 'Nessuno',
   'importEntitySelect.doesNotExist': '{name} (non esiste ancora)',
-  'importEntitySelect.add': '＋ Aggiungi {entity}…',
+
+  // -- Entity selects (ADR-0013): the None option and the inline-create sentinel --
+  'entitySelect.none': 'Nessuno',
+  'entitySelect.add.wallet': '＋ Aggiungi portafoglio…',
+  'entitySelect.add.category': '＋ Aggiungi categoria…',
+  'entitySelect.add.recurringCost': '＋ Aggiungi uscita ricorrente…',
+  'entitySelect.add.recurringIncome': '＋ Aggiungi entrata ricorrente…',
+
+  // -- Import screen (pick, Preview, done) --
+  'importScreen.title': 'Importa',
+  'importScreen.back': 'Indietro',
+  'importScreen.cancel': 'Annulla',
+  'importScreen.done.warning': 'Importato — ma l\'importazione ha reso negativo un portafoglio Contanti.',
+  'importScreen.done.imported': '{count, plural, one {# transazione importata} other {# transazioni importate}}.',
+  'importScreen.done.hint': 'Ora sono nella tua cronologia; i saldi e la Home ne tengono conto.',
+  'importScreen.pick.intro': 'Carica un file <b>.csv</b> o <b>.xlsx</b> con il modello fisso: un unico foglio, colonne <columns>date, type, amount, wallet, source wallet, destination wallet, category, description, location</columns>. Nulla viene scritto finché non confermi l\'anteprima.',
+  'importScreen.pick.file': 'File da importare',
+  'importScreen.pick.reading': 'Lettura del file…',
+  'importScreen.pick.read': 'Leggi e convalida',
+  'importScreen.preview.pickAgain': 'Scegli un altro file',
+  'importScreen.preview.empty': 'Nessuna riga di dati trovata in questo file.',
+  'importScreen.preview.ready': '{count, plural, one {# pronta} other {# pronte}}',
+  'importScreen.preview.duplicates': '{count, plural, one {# duplicato} other {# duplicati}}',
+  'importScreen.preview.problems': '{count, plural, one {# problema} other {# problemi}}',
+  'importScreen.preview.importing': 'Importazione…',
+  'importScreen.preview.nothing': 'Niente da importare',
+  'importScreen.preview.confirm': 'Importa {count, plural, one {# riga} other {# righe}}',
+  'importScreen.row.select': 'Seleziona riga {row}',
+  'importScreen.row.editSuffix': ', modifica riga {row}',
+  'importScreen.row.status.ok': 'Pronta',
+  'importScreen.row.status.duplicate': 'Duplicato',
+  'importScreen.row.status.error': 'Problema',
+  'importScreen.row.duplicateNote': 'Già nel database o ripetuta in questo file — questa riga verrà saltata.',
+
+  // -- Map picker (Google adapter and provider seam) --
+  'map.search': 'Cerca un luogo',
+  'map.search.placeholder': 'Cerca un luogo…',
+  'map.loading': 'Caricamento di Google Maps…',
+  'map.lookingUp': 'Ricerca in corso…',
+  'map.loadError': 'Impossibile caricare Google Maps: {reason} Puoi riportare il selettore alla mappa gratuita Leaflet con <code>VITE_MAP_PROVIDER=leaflet</code>.',
+  'map.loadError.timeout': 'Tempo scaduto durante il caricamento di Google Maps (ad-blocker o rete?).',
+  'map.loadError.script': 'Lo script di Google Maps non si è caricato.',
+  'map.loadError.generic': 'Google Maps non si è caricato.',
+  'map.misconfigured': 'Il provider della mappa non è configurato correttamente.',
+
+  // -- Interval text and the ledger row's fixed titles --
+  'interval.every.days': 'Ogni {count, plural, one {giorno} other {# giorni}}',
+  'interval.every.weeks': 'Ogni {count, plural, one {settimana} other {# settimane}}',
+  'interval.every.months': 'Ogni {count, plural, one {mese} other {# mesi}}',
+  'interval.every.years': 'Ogni {count, plural, one {anno} other {# anni}}',
+  'transactions.rowTitle.openingBalance': 'Saldo iniziale',
 
   // -- Undo toast stack --
   'undoToast.transactionDeleted': 'Transazione eliminata',

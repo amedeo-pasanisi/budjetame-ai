@@ -279,7 +279,7 @@ describe('Drafts block (ADR-0036)', () => {
     const block = await screen.findByRole('region', { name: 'Drafts' })
     fireEvent.click(within(block).getByRole('button', { name: 'Discard' }))
 
-    expect(await screen.findByText('Could not discard the draft.')).toBeInTheDocument()
+    expect(await screen.findByText('Could not discard the draft.')).toHaveAttribute('role', 'alert')
     expect(screen.getByText('Food · Esselunga')).toBeInTheDocument()
   })
 
@@ -337,7 +337,7 @@ describe('Drafts block (ADR-0036)', () => {
     const block = await screen.findByRole('region', { name: 'Drafts' })
     fireEvent.click(within(block).getByRole('button', { name: 'Approve' }))
 
-    expect(await screen.findByText('Could not approve the draft.')).toBeInTheDocument()
+    expect(await screen.findByText('Could not approve the draft.')).toHaveAttribute('role', 'alert')
     expect(within(block).getByText('Food · Esselunga')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -597,7 +597,7 @@ describe('Drafts block (ADR-0036)', () => {
     // A failure that is not a rule error reads in Italian.
     approveMock.mockRejectedValueOnce(new Error('boom'))
     fireEvent.click(within(screen.getByRole('region', { name: 'Bozze' })).getByRole('button', { name: 'Approva' }))
-    expect(await screen.findByText('Impossibile approvare la bozza.')).toBeInTheDocument()
+    expect(await screen.findByText('Impossibile approvare la bozza.')).toHaveAttribute('role', 'alert')
 
     // Edit opens the Italian form directly, pre-filled, and its Save goes
     // through Approve with the edited payload.

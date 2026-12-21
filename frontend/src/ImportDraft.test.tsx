@@ -392,7 +392,7 @@ describe('Import Draft lifecycle (issue #43)', () => {
     await openPreview(view)
 
     // Verify the problem row: the unknown wallet becomes a known one.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     fireEvent.change(within(dialog).getByLabelText('Wallet'), { target: { value: 'Cash' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -404,7 +404,7 @@ describe('Import Draft lifecycle (issue #43)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Transactions' }))
 
     expect(await screen.findByRole('button', { name: 'Import 3 rows' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit row 4' })).toHaveTextContent('Ready')
+    expect(screen.getByRole('button', { name: /, edit row 4$/ })).toHaveTextContent('Ready')
     expect(validateImportRowMock).toHaveBeenCalledTimes(1)
   })
 })
@@ -494,7 +494,7 @@ describe('on-resume re-check (issue #76)', () => {
     // The row flipped to Ready and joined the selection; the sticky bar's
     // counts refreshed to match.
     await screen.findByText('3 ready')
-    expect(screen.getByRole('button', { name: 'Edit row 4' })).toHaveTextContent('Ready')
+    expect(screen.getByRole('button', { name: /, edit row 4$/ })).toHaveTextContent('Ready')
     expect(screen.getByRole('checkbox', { name: 'Select row 4' })).toBeChecked()
     expect(screen.getByText('1 duplicate')).toBeInTheDocument()
     expect(screen.getByText('0 problems')).toBeInTheDocument()
@@ -509,12 +509,12 @@ describe('on-resume re-check (issue #76)', () => {
     await resume(view)
 
     await screen.findByText('2 duplicates')
-    expect(screen.getByRole('button', { name: 'Edit row 4' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: /, edit row 4$/ })).toHaveTextContent(
       'Duplicate',
     )
     expect(screen.getByRole('checkbox', { name: 'Select row 4' })).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: 'Select row 4' })).not.toBeChecked()
-    const row4 = screen.getByRole('button', { name: 'Edit row 4' })
+    const row4 = screen.getByRole('button', { name: /, edit row 4$/ })
     expect(
       within(row4).getByText(/Already in the database or repeated in this file/),
     ).toBeInTheDocument()
@@ -529,7 +529,7 @@ describe('on-resume re-check (issue #76)', () => {
     await resume(view)
 
     await screen.findByText("Unknown expense category 'Food'")
-    expect(screen.getByRole('button', { name: 'Edit row 4' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: /, edit row 4$/ })).toHaveTextContent(
       'Problem',
     )
     expect(screen.queryByText("Unknown wallet 'Unknown'")).not.toBeInTheDocument()
@@ -545,7 +545,7 @@ describe('on-resume re-check (issue #76)', () => {
     await openPreview(view)
 
     // Hand-verify the problem row: it becomes Ready through the editor.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     fireEvent.change(within(dialog).getByLabelText('Wallet'), { target: { value: 'Cash' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -559,9 +559,9 @@ describe('on-resume re-check (issue #76)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Transactions' }))
 
     expect(await screen.findByRole('button', { name: 'Import 3 rows' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit row 4' })).toHaveTextContent('Ready')
+    expect(screen.getByRole('button', { name: /, edit row 4$/ })).toHaveTextContent('Ready')
     expect(screen.getByRole('checkbox', { name: 'Select row 4' })).toBeChecked()
-    expect(screen.getByRole('button', { name: 'Edit row 3' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: /, edit row 3$/ })).toHaveTextContent(
       'Duplicate',
     )
     expect(revalidateImportRowsMock).not.toHaveBeenCalled()
@@ -677,11 +677,11 @@ describe('on-resume re-check (issue #76)', () => {
     // The re-checkable row flipped to Ready; the unparseable row kept its
     // exact message and status.
     await screen.findByRole('button', { name: 'Import 2 rows' })
-    expect(screen.getByRole('button', { name: 'Edit row 2' })).toHaveTextContent('Ready')
+    expect(screen.getByRole('button', { name: /, edit row 2$/ })).toHaveTextContent('Ready')
     expect(
       screen.getByText("Invalid date '31-02-2026' (use YYYY-MM-DD)"),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit row 3' })).toHaveTextContent('Problem')
+    expect(screen.getByRole('button', { name: /, edit row 3$/ })).toHaveTextContent('Problem')
   })
 
   it('re-checks a hand-edited problem row against its edited values', async () => {
@@ -698,7 +698,7 @@ describe('on-resume re-check (issue #76)', () => {
     const view = renderShell()
     await openPreview(view)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit row 4' }))
+    fireEvent.click(screen.getByRole('button', { name: /, edit row 4$/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit row 4' })
     fireEvent.change(within(dialog).getByLabelText('Amount (€)'), {
       target: { value: '13.00' },
@@ -731,9 +731,9 @@ describe('on-resume re-check (issue #76)', () => {
     const view = renderShell()
     await resume(view)
 
-    expect(await screen.findByText('Could not re-validate the rows.')).toBeInTheDocument()
+    expect(await screen.findByText('Could not re-validate the rows.')).toHaveAttribute('role', 'alert')
     expect(screen.getByText("Unknown wallet 'Unknown'")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit row 4' })).toHaveTextContent('Problem')
+    expect(screen.getByRole('button', { name: /, edit row 4$/ })).toHaveTextContent('Problem')
     expect(screen.getByRole('button', { name: 'Import 2 rows' })).toBeInTheDocument()
   })
 })

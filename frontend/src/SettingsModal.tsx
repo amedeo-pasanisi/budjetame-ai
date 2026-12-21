@@ -1,8 +1,11 @@
 import { useState, useRef } from 'react'
 import { useIntl } from 'react-intl'
+
 import { AssistantSettingsSection } from './AssistantSettingsSection'
 import { DeleteAccountButton } from './DeleteAccountButton'
+import { FormError, FormStatus } from './FormError'
 import { ModalShell } from './ModalShell'
+import { PrivacyNoticeLink } from './PrivacyNoticeLink'
 import { TOKEN_KEY, exportBackup, restoreBackup } from './api'
 
 type SettingsModalProps = {
@@ -90,7 +93,7 @@ export function SettingsModal({ email, language, onChangeLanguage, onDeleteAccou
         setRestoreStep('done')
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Restore failed'
+      const message = err instanceof Error ? err.message : formatMessage({ id: 'settings.restore.errorTitle' })
       setRestoreError(message)
       setRestoreStep('error')
     }
@@ -165,8 +168,10 @@ export function SettingsModal({ email, language, onChangeLanguage, onDeleteAccou
   if (restoreStep === 'restoring') {
     return (
       <ModalShell label={formatMessage({ id: 'settings.title' })} onClose={onClose}>
-        <h2 className="text-lg font-semibold text-slate-900">{formatMessage({ id: 'settings.restore.restoring' })}</h2>
-        <p className="mt-2 text-sm text-slate-700">{formatMessage({ id: 'settings.restore.restoringText' })}</p>
+        <FormStatus as="div">
+          <h2 className="text-lg font-semibold text-slate-900">{formatMessage({ id: 'settings.restore.restoring' })}</h2>
+          <p className="mt-2 text-sm text-slate-700">{formatMessage({ id: 'settings.restore.restoringText' })}</p>
+        </FormStatus>
       </ModalShell>
     )
   }
@@ -185,9 +190,9 @@ export function SettingsModal({ email, language, onChangeLanguage, onDeleteAccou
             ✕
           </button>
         </div>
-        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+        <FormError as="div" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
           {restoreWarning}
-        </div>
+        </FormError>
         <p className="mt-2 text-xs text-slate-500">
           {formatMessage({ id: 'settings.restore.warningText' })}
         </p>
@@ -218,9 +223,9 @@ export function SettingsModal({ email, language, onChangeLanguage, onDeleteAccou
             ✕
           </button>
         </div>
-        <p className="mt-2 text-sm text-slate-700">
+        <FormStatus className="mt-2 text-sm text-slate-700">
           {formatMessage({ id: 'settings.restore.doneText' })}
-        </p>
+        </FormStatus>
         <div className="mt-4">
           <button
             type="button"
@@ -249,9 +254,9 @@ export function SettingsModal({ email, language, onChangeLanguage, onDeleteAccou
           </button>
         </div>
         {restoreError && (
-          <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <FormError as="div" className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
             {restoreError}
-          </div>
+          </FormError>
         )}
         <p className="mt-2 text-xs text-slate-500">
           {formatMessage({ id: 'settings.restore.errorText' })}
@@ -354,6 +359,13 @@ export function SettingsModal({ email, language, onChangeLanguage, onDeleteAccou
           <DeleteAccountButton onDelete={onDeleteAccount} onDeleted={onDeleted} />
         </div>
       </div>
+
+      {/* The privacy notice stays one tap away after sign-up (GDPR art. 12:
+       * easily accessible), beside the rights it describes — export above,
+       * erasure just above. */}
+      <p className="mt-6 border-t border-slate-200 pt-4 text-center text-xs text-slate-500">
+        <PrivacyNoticeLink />
+      </p>
     </ModalShell>
   )
 }
