@@ -48,6 +48,17 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      # Pally (Fontshare FFL) is git-ignored — the licence forbids a public
+      # repository. CI restores it from a secret: base64 of
+      # Pally-Variable.woff2 (~47 KB, under GitHub's 48 KB secret limit).
+      # An empty secret builds without it; the CSS falls back to the system font.
+      - name: Restore the Pally webfont from the secret
+        if: ${{ secrets.PALLY_VARIABLE_WOFF2_B64 != '' }}
+        env:
+          PALLY_VARIABLE_WOFF2_B64: ${{ secrets.PALLY_VARIABLE_WOFF2_B64 }}
+        run: |
+          mkdir -p frontend/src/assets/fonts
+          printf '%s' "$PALLY_VARIABLE_WOFF2_B64" | base64 -d > frontend/src/assets/fonts/Pally-Variable.woff2
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -83,6 +94,17 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      # Pally (Fontshare FFL) is git-ignored — the licence forbids a public
+      # repository. CI restores it from a secret: base64 of
+      # Pally-Variable.woff2 (~47 KB, under GitHub's 48 KB secret limit).
+      # An empty secret builds without it; the CSS falls back to the system font.
+      - name: Restore the Pally webfont from the secret
+        if: ${{ secrets.PALLY_VARIABLE_WOFF2_B64 != '' }}
+        env:
+          PALLY_VARIABLE_WOFF2_B64: ${{ secrets.PALLY_VARIABLE_WOFF2_B64 }}
+        run: |
+          mkdir -p frontend/src/assets/fonts
+          printf '%s' "$PALLY_VARIABLE_WOFF2_B64" | base64 -d > frontend/src/assets/fonts/Pally-Variable.woff2
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

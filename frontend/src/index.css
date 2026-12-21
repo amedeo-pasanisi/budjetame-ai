@@ -1,1 +1,16 @@
 @import "tailwindcss";
+
+/* Pally (Fontshare, ITF Free Font License): one variable file covers
+   400–700. The woff2 is git-ignored (see .gitignore); when it is missing
+   Vite only warns and the stack below falls through to the system font. */
+@font-face {
+  font-family: 'Pally';
+  src: url('./assets/fonts/Pally-Variable.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: 'Pally', ui-sans-serif, system-ui, sans-serif;
+}

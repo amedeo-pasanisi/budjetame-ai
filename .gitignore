@@ -27,3 +27,9 @@ budget_import.csv
 # Local scratch (notes, throwaway prototypes, test postgres data)
 .scratch/
 .claude/settings.local.json
+
+# Pally (Fontshare FFL): the licence forbids redistribution through a public
+# repository, so the font file stays out of git. Locally: copy
+# Pally-Variable.woff2 from the Fontshare download here. CI writes it from the
+# PALLY_VARIABLE_WOFF2_B64 secret before the frontend image build.
+frontend/src/assets/fonts/
